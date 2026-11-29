@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.0...0.5.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **install:** ship the stdio MCP files inside main.js so BRAT installs get bin/ ([9968966](https://github.com/kauadrar/obsidian-openpencil/commit/996896625ef34ee26afc6f8d691d87f768a3c192))
+
 ## [0.5.0](https://github.com/kauadrar/obsidian-openpencil/compare/0.4.1...0.5.0) (2026-11-29)
 
 
