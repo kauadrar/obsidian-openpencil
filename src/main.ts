@@ -743,16 +743,12 @@ function toDroppedFile(file: TFile, bytes: ArrayBuffer): File {
   return new File([bytes], file.name, { type: MIME_BY_EXT[file.extension.toLowerCase()] ?? 'application/octet-stream' })
 }
 
-/** Copies text to the clipboard. Falls back to a hidden textarea when the Clipboard API is refused. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // Refused (no permission or no focus): try the fallback.
-  }
+/**
+ * Copies text from a click. The copy runs synchronously inside the user's gesture: a textarea and execCommand first
+ * (Obsidian's WebView allows that without a permission prompt), then the Clipboard API if that fails. An async step
+ * before the copy would lose the gesture, which is why an earlier version did nothing.
+ */
+function copyText(text: string): boolean {
   const area = document.createElement('textarea')
   area.value = text
   area.setAttribute('readonly', '')
@@ -760,9 +756,17 @@ async function copyText(text: string): Promise<boolean> {
   area.style.opacity = '0'
   document.body.appendChild(area)
   area.select()
-  const ok = document.execCommand('copy')
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
   area.remove()
-  return ok
+  if (ok) return true
+  // Fallback: the Clipboard API, started from the same gesture (no await before it).
+  void navigator.clipboard?.writeText(text).catch(() => undefined)
+  return Boolean(navigator.clipboard?.writeText)
 }
 
 /** The vault's folder on this computer, for the stdio config path (desktop only). */
@@ -884,14 +888,12 @@ class OpenPencilSettingTab extends PluginSettingTab {
       .setDesc('Paste into an MCP client that launches a stdio server (Claude Desktop, Cursor, and others). Drag to select part of it; Copy takes the whole snippet.')
       .addButton((btn) =>
         btn.setButtonText('Copy').onClick(() => {
-          void copyText(buildSnippet()).then((ok) => {
-            if (!ok) {
-              new Notice('Could not copy. Select the snippet and copy it by hand.')
-              return
-            }
-            btn.setButtonText('Copied')
-            window.setTimeout(() => btn.setButtonText('Copy'), 1500)
-          })
+          if (!copyText(buildSnippet())) {
+            new Notice('Could not copy. Select the snippet and copy it by hand.')
+            return
+          }
+          btn.setButtonText('Copied')
+          window.setTimeout(() => btn.setButtonText('Copy'), 1500)
         }),
       )
 
