@@ -18,9 +18,15 @@ test('with Obsidian closed, a live-only tool says so instead of guessing', () =>
   assert.match(r.message, /needs Obsidian to be running/)
 })
 
-test('the live-only list covers selection, viewport, documents, undo and eval', () => {
-  for (const t of ['set_selection', 'set_viewport', 'zoom_to_fit', 'switch_page', 'eval', 'undo', 'list_documents']) {
+test('the live-only list covers selection, viewport, switching, undo and eval', () => {
+  for (const t of ['set_selection', 'set_viewport', 'zoom_to_fit', 'switch_page', 'eval', 'undo']) {
     assert.equal(LIVE_ONLY_TOOLS.has(t), true, t)
   }
   assert.equal(LIVE_ONLY_TOOLS.has('get_node'), false)
+})
+
+test('document commands are not live-only: they work on the vault files with Obsidian closed', () => {
+  for (const t of ['create_document', 'open_document', 'save_document', 'close_document', 'list_documents']) {
+    assert.equal(LIVE_ONLY_TOOLS.has(t), false, t)
+  }
 })
