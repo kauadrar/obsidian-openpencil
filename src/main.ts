@@ -20,7 +20,7 @@ import type * as EditorModule from './editor/index'
 import { PLUGIN_COMMANDS } from './commands'
 import { createDesignEmbedExtension, DesignEmbedManager, processDesignEmbeds } from './embeds'
 import { DEFAULT_SETTINGS, sanitizeSettings, type OpenPencilSettings } from './settings'
-import { ensureEditorUnpacked } from './unpack'
+import { ensureEditorUnpacked, ensureStdioUnpacked } from './unpack'
 import { EditorLoadError, editorFailureText } from './editor-failure'
 import { isBlockedOnMobile } from './editor/mobile-policy'
 import { loadEditorBlobs, type LoadedEditor } from './android/blob-loader'
@@ -115,6 +115,9 @@ export default class OpenPencilPlugin extends Plugin {
 
     if (Platform.isDesktopApp) {
       const { McpServerController } = await import('./mcp/server')
+      // The stdio bin and its runtime files ship inside main.js; unpack them once per version so the client can run them.
+      const dirForStdio = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`
+      void ensureStdioUnpacked(this.app.vault.adapter, dirForStdio).catch((err) => console.error('[openpencil] stdio files could not be unpacked', err))
       this.mcpServer = new McpServerController({
         sendRPC: createMcpRpcSender(this.createMcpHost()),
         loadRegisterTools: async () => (await this.loadEditor()).registerMcpTools,

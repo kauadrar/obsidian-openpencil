@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build && node scripts/notices.mjs && node scripts/pack-editor.mjs && node scripts/build-main.mjs && node scripts/copy-assets.mjs",
+    "build": "vite build && node scripts/notices.mjs && node scripts/pack-editor.mjs && node scripts/build-stdio.mjs && node scripts/pack-stdio.mjs && node scripts/build-main.mjs && node scripts/copy-assets.mjs",
     "typecheck": "vue-tsc --noEmit",
     "install-to-vault": "node scripts/install-to-vault.mjs",
     "prepare": "husky",
