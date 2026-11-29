@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.1...0.5.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **stdio:** send the document with live calls, so the plugin can find it ([5963106](https://github.com/kauadrar/obsidian-openpencil/commit/5963106b0163714f0fb556e5a75d9d1c62c720a1))
+
 ## [0.5.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.0...0.5.1) (2026-11-29)
 
 
