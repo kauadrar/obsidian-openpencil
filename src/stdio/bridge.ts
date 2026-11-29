@@ -1,0 +1,51 @@
+// The stdio MCP bridge (spec 34): one process a client launches with command and args. A tool call goes to the
+// running Obsidian plugin when its endpoint answers (no auth header, 127.0.0.1 only); otherwise it runs on the .fig
+// file on disk. Node-only: it is the bin entry, not part of the plugin bundle.
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+export interface BridgeOptions {
+  port: number
+  /** Directory the file-scoped tools may read and write. */
+  root: string
+}
+
+/** Whether the plugin's endpoint on `port` answers. A short probe; no auth header is sent. */
+export async function liveReachable(port: number, timeoutMs = 800): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'ping' }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return res.status !== 0
+  } catch {
+    return false
+  }
+}
+
+/** The file a call names, resolved inside the allowed root. Refuses paths outside it. */
+export function documentPath(root: string, name: unknown): string {
+  if (typeof name !== 'string' || !name.trim()) throw new Error('Missing document path')
+  const full = resolve(root, name.trim())
+  if (!full.startsWith(resolve(root) + '/') && full !== resolve(root)) {
+    throw new Error(`Document is outside the allowed folder: ${name}`)
+  }
+  if (!existsSync(full)) throw new Error(`Design file not found: ${name}`)
+  return full
+}
+
+/** Runs one tool on a .fig file on disk, through the core's headless executor. Writes the file back when it changed. */
+export async function runOnDisk(
+  tool: string,
+  args: Record<string, unknown>,
+  file: string,
+  execute: (data: Uint8Array, ext: 'fig' | 'pen', command: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>,
+): Promise<unknown> {
+  const data = new Uint8Array(readFileSync(file))
+  const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
+  const result = await execute(data, ext, tool, args)
+  if (result.updatedBytes) writeFileSync(file, result.updatedBytes)
+  return result.output
+}
