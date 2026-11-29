@@ -9,7 +9,8 @@
     "install-to-vault": "node scripts/install-to-vault.mjs",
     "prepare": "husky",
     "smoke": "node scripts/smoke.mjs",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "build:stdio": "node scripts/build-stdio.mjs"
   },
   "dependencies": {
     "@open-pencil/canvaskit": "0.17.0",
