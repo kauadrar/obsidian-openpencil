@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.3](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.2...0.5.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **stdio:** document files work anywhere in the vault, on disk ([69099ef](https://github.com/kauadrar/obsidian-openpencil/commit/69099ef774b53a4e1e765d61d992814ab91538a0))
+* **stdio:** run requests in arrival order ([cbaee8c](https://github.com/kauadrar/obsidian-openpencil/commit/cbaee8c612efae9baeb3885b4366d6e4a7d8b0ec))
+
 ## [0.5.2](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.1...0.5.2) (2026-11-29)
 
 
