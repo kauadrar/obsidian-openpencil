@@ -7,8 +7,20 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { executeHeadlessTool } from './headless'
+
+/** The real implementations the router runs with. */
+function routerDeps(): RouterDeps {
+  return {
+    liveReachable,
+    routeTool,
+    callLive,
+    documentPath,
+    runOnDisk: (tool, args, file) => runOnDisk(tool, args, file, executeHeadlessTool),
+  }
+}
 import { documentPath, liveReachable, runOnDisk } from './bridge'
 import { routeTool } from './route'
+import { routeRpc, type RouterDeps } from './router'
 import { callLive } from './session'
 
 function argValue(flag: string): string | undefined {
@@ -34,33 +46,10 @@ async function main(): Promise<void> {
   registerTools(server, {
     policy: stdioPolicy(),
     mcpRoot: designRoot,
-    sendRPC: async (body) => routeRpc(port, designRoot, body, argValue('--file')),
+    sendRPC: async (body) => routeRpc(routerDeps(), port, designRoot, body, argValue('--file')),
   })
 
   await server.connect(new StdioServerTransport())
-}
-
-/**
- * One RPC from the tool layer. Live calls go to the plugin's endpoint with no auth header; disk calls run on the
- * file the call names, through the headless executor. Returns the RPC result shape the tool layer expects.
- */
-async function routeRpc(port: number, root: string, body: Record<string, unknown>, file?: string): Promise<unknown> {
-  // A core tool arrives as command 'tool' with its name and arguments inside args (see the plugin's adapter).
-  const command = typeof body.command === 'string' ? body.command : ''
-  const outer = (body.args ?? {}) as Record<string, unknown>
-  const tool = command === 'tool' ? String(outer.name ?? '') : command
-  const args = (command === 'tool' ? ((outer.args ?? {}) as Record<string, unknown>) : outer)
-  const document = command === 'tool' ? outer.document_id : args.document_id
-  const live = await liveReachable(port)
-  const route = routeTool(tool, live)
-  if (route.kind === 'live') {
-    // The plugin is a streamable HTTP session: callLive opens it once and reuses it.
-    return { ok: true, result: await callLive(port, tool, args) }
-  }
-  if (route.kind === 'unavailable') throw new Error(route.message)
-  const target = file ?? documentPath(root, document ?? args.path)
-  const output = await runOnDisk(tool, args, target, executeHeadlessTool)
-  return { ok: true, result: output }
 }
 
 main().catch((err) => {
