@@ -1,14 +1,9 @@
 #!/usr/bin/env node
 // Smoke test against a live Obsidian instance running the in-plugin MCP server.
-// Usage: MCP_TOKEN=<token> [MCP_URL=http://127.0.0.1:3978/mcp] node scripts/smoke-mcp.mjs
+// Usage: [MCP_URL=http://127.0.0.1:3978/mcp] node scripts/smoke-mcp.mjs
 import assert from 'node:assert/strict'
 
 const url = process.env.MCP_URL ?? 'http://127.0.0.1:3978/mcp'
-const token = process.env.MCP_TOKEN
-if (!token) {
-  console.error('Missing MCP_TOKEN env var')
-  process.exit(1)
-}
 
 let sessionId = null
 let nextId = 1
@@ -17,7 +12,6 @@ async function rpc(method, params = {}) {
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
-    authorization: `Bearer ${token}`,
   }
   if (sessionId) headers['mcp-session-id'] = sessionId
   const res = await fetch(url, {

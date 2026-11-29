@@ -4,26 +4,19 @@ import { ALL_TOOLS } from '@open-pencil/core/tools'
 import { createToolDescriptors } from '@open-pencil/mcp/tools'
 import { McpServer } from '@modelcontextprotocol/server'
 import { registerTools } from '@open-pencil/mcp'
-import { McpServerController, generateMcpToken, isAllowedHost, isValidBearerToken } from '../src/mcp/server.ts'
+import { McpServerController, isAllowedHost } from '../src/mcp/server.ts'
 import { createMcpRpcSender } from '../src/mcp/adapter.ts'
 
-test('Host and Bearer token helpers validate strictly', () => {
+test('Host check validates strictly', () => {
   assert.equal(isAllowedHost('127.0.0.1:3978', 3978), true)
   assert.equal(isAllowedHost('localhost:3978', 3978), true)
   assert.equal(isAllowedHost('evil.com:3978', 3978), false)
   assert.equal(isAllowedHost('127.0.0.1:9999', 3978), false)
   assert.equal(isAllowedHost(undefined, 3978), false)
 
-  const token = generateMcpToken()
-  assert.equal(token.length, 48)
-  assert.equal(isValidBearerToken(`Bearer ${token}`, token), true)
-  assert.equal(isValidBearerToken(`Bearer wrong`, token), false)
-  assert.equal(isValidBearerToken(undefined, token), false)
-  assert.equal(isValidBearerToken(`Bearer ${token}`, ''), false)
 })
 
-test('McpServerController enforces Host, Origin, and Bearer auth', async () => {
-  const token = generateMcpToken()
+test('McpServerController enforces Host and Origin, and needs no auth header', async () => {
   const controller = new McpServerController({
     sendRPC: async () => ({ ok: true }),
     loadRegisterTools: async () => (mcpServer, sendRPC) => {
@@ -34,59 +27,38 @@ test('McpServerController enforces Host, Origin, and Bearer auth', async () => {
     },
   })
 
-  const status = await controller.start(0, token)
-  // Bind with port 0: read actual port from status or test on a known free port
-  await controller.stop()
-
+  // Bind on a known free port; the endpoint needs no auth header.
   const port = 39891
-  const started = await controller.start(port, token)
+  const started = await controller.start(port)
   assert.equal(started.running, true)
   assert.equal(started.address, `http://127.0.0.1:${port}/mcp`)
 
   try {
-    // 1. Missing auth -> 401
-    const unauth = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    // 1. No Authorization header is needed: the initialize request is handled (not 401).
+    const noAuth = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
     })
-    assert.equal(unauth.status, 401)
+    assert.equal(noAuth.status, 200)
 
-    // 2. Wrong auth -> 401
-    const wrongAuth = await fetch(`http://127.0.0.1:${port}/mcp`, {
+    // 2. A stray Authorization header is ignored, not rejected.
+    const withStray = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: 'Bearer wrong-token',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer anything' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
     })
-    assert.equal(wrongAuth.status, 401)
+    assert.equal(withStray.status, 200)
 
     // 3. Browser Origin header -> 403
     const withOrigin = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${token}`,
-        origin: 'https://evil.example',
-      },
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
     })
     assert.equal(withOrigin.status, 403)
 
-    // 4. Token regeneration invalidates old token immediately
-    const newToken = generateMcpToken()
-    controller.setToken(newToken)
-    const oldTokenRes = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
-    })
-    assert.equal(oldTokenRes.status, 401)
+    // A foreign Host header is covered by the isAllowedHost test above: fetch sets the real Host itself.
   } finally {
     await controller.stop()
   }
@@ -222,7 +194,6 @@ test('createMcpRpcSender exercises all 12 document/app tools and headless core t
 })
 
 test('MCP initialize succeeds and returns mcp-session-id', async () => {
-  const token = generateMcpToken()
   const controller = new McpServerController({
     sendRPC: async () => ({ ok: true }),
     loadRegisterTools: async () => (mcpServer, sendRPC) => {
@@ -233,7 +204,7 @@ test('MCP initialize succeeds and returns mcp-session-id', async () => {
     },
   })
   const port = 39892
-  const started = await controller.start(port, token)
+  const started = await controller.start(port)
   assert.equal(started.running, true)
 
   try {
@@ -242,7 +213,6 @@ test('MCP initialize succeeds and returns mcp-session-id', async () => {
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
-        authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
