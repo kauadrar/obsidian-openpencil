@@ -2,6 +2,8 @@
 // the node test runner can load it. It carries no auth header and no token.
 
 export interface ClientConfigInput {
+  /** The vault folder the design files are in, for the disk fallback. */
+  vaultPath?: string
   /** The vault folder on this computer, or '' when unknown. */
   vaultBase: string
   /** The plugin's folder inside the vault, such as .obsidian/plugins/openpencil-editor. */
@@ -17,7 +19,7 @@ export function buildClientConfig(input: ClientConfigInput): string {
       mcpServers: {
         'openpencil-obsidian': {
           command: 'node',
-          args: [bin, '--port', String(input.port)],
+          args: input.vaultPath ? [bin, '--port', String(input.port), '--vault', input.vaultPath] : [bin, '--port', String(input.port)],
         },
       },
     },

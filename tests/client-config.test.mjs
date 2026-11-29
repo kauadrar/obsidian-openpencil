@@ -12,6 +12,11 @@ test('the snippet launches the stdio bin with the port and no auth header', () =
   assert.doesNotMatch(text, /authorization|bearer|token/i)
 })
 
+test('the snippet passes the vault path so the disk fallback finds the design files', () => {
+  const text = buildClientConfig({ vaultBase: '/Users/me/vault', pluginDir: 'p', port: 3978, vaultPath: '/Users/me/vault' })
+  assert.deepEqual(JSON.parse(text).mcpServers['openpencil-obsidian'].args.slice(-2), ['--vault', '/Users/me/vault'])
+})
+
 test('the snippet follows a changed port', () => {
   const text = buildClientConfig({ vaultBase: '', pluginDir: 'p', port: 4000 })
   assert.deepEqual(JSON.parse(text).mcpServers['openpencil-obsidian'].args.slice(1), ['--port', '4000'])

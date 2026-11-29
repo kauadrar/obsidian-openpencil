@@ -743,6 +743,28 @@ function toDroppedFile(file: TFile, bytes: ArrayBuffer): File {
   return new File([bytes], file.name, { type: MIME_BY_EXT[file.extension.toLowerCase()] ?? 'application/octet-stream' })
 }
 
+/** Copies text to the clipboard. Falls back to a hidden textarea when the Clipboard API is refused. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Refused (no permission or no focus): try the fallback.
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  const ok = document.execCommand('copy')
+  area.remove()
+  return ok
+}
+
 /** The vault's folder on this computer, for the stdio config path (desktop only). */
 function vaultBase(plugin: OpenPencilPlugin): string {
   const adapter = plugin.app.vault.adapter as { getBasePath?: () => string }
@@ -831,6 +853,7 @@ class OpenPencilSettingTab extends PluginSettingTab {
         vaultBase: vaultBase(this.plugin),
         pluginDir: this.plugin.manifest.dir ?? `.obsidian/plugins/${this.plugin.manifest.id}`,
         port: this.plugin.settings.mcpPort,
+        vaultPath: vaultBase(this.plugin),
       })
 
     new Setting(containerEl)
@@ -861,7 +884,11 @@ class OpenPencilSettingTab extends PluginSettingTab {
       .setDesc('Paste into an MCP client that launches a stdio server (Claude Desktop, Cursor, and others). Drag to select part of it; Copy takes the whole snippet.')
       .addButton((btn) =>
         btn.setButtonText('Copy').onClick(() => {
-          void navigator.clipboard.writeText(buildSnippet()).then(() => {
+          void copyText(buildSnippet()).then((ok) => {
+            if (!ok) {
+              new Notice('Could not copy. Select the snippet and copy it by hand.')
+              return
+            }
             btn.setButtonText('Copied')
             window.setTimeout(() => btn.setButtonText('Copy'), 1500)
           })
