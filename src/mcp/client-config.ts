@@ -1,29 +1,17 @@
 // The MCP client config snippet (spec 34): a stdio server the client launches with command and args. Pure, so
-// the node test runner can load it. It carries no auth header and no token.
+// the node test runner can load it. It carries no auth header and no token. The bin finds the vault and the port
+// from its own plugin folder, so the snippet needs only the bin's path; --port is added only when it is set.
 
 export interface ClientConfigInput {
-  /** The vault folder the design files are in, for the disk fallback. */
-  vaultPath?: string
-  /** The vault folder on this computer, or '' when unknown. */
-  vaultBase: string
-  /** The plugin's folder inside the vault, such as .obsidian/plugins/openpencil-editor. */
+  /** The plugin's folder inside the vault, such as .obsidian/plugins/openpencil-editor (its bin/ holds the bin). */
   pluginDir: string
-  port: number
+  /** A port to pass explicitly, or none to use the plugin's saved setting. */
+  port?: number
 }
 
-/** The snippet a client pastes: the stdio command, the bin path inside the plugin folder, and the port. */
+/** The snippet a client pastes: the stdio command and the bin's path in the plugin folder. */
 export function buildClientConfig(input: ClientConfigInput): string {
-  const bin = `${input.vaultBase}/${input.pluginDir}/bin/openpencil-mcp.mjs`
-  return JSON.stringify(
-    {
-      mcpServers: {
-        'openpencil-obsidian': {
-          command: 'node',
-          args: input.vaultPath ? [bin, '--port', String(input.port), '--vault', input.vaultPath] : [bin, '--port', String(input.port)],
-        },
-      },
-    },
-    null,
-    2,
-  )
+  const bin = `${input.pluginDir}/bin/openpencil-mcp.mjs`
+  const args = input.port !== undefined ? [bin, '--port', String(input.port)] : [bin]
+  return JSON.stringify({ mcpServers: { 'openpencil-obsidian': { command: 'node', args } } }, null, 2)
 }

@@ -38,6 +38,17 @@ design editor, inside an Obsidian tab, the way the Excalidraw plugin handles `.e
 > **Keep backups of Figma files.** OpenPencil warns that saving a complex Figma `.fig` can lose
 > fidelity when it is reopened in Figma. Autosave overwrites the file in place.
 
+## Connect an AI client (MCP)
+
+On desktop, OpenPencil runs a local MCP server while Obsidian is open. Copy the **Client config snippet** from **Settings → OpenPencil Editor** into an MCP client that launches a stdio server (Claude Desktop, Cursor, and others). The snippet starts the bin that ships with the plugin (`bin/openpencil-mcp.mjs` in the plugin folder), and the bin finds your vault from its own location.
+
+- **Obsidian open:** tool calls use the live design, including the current selection and viewport.
+- **Obsidian closed:** tool calls read and write the `.fig` files in your vault's `Design` folder directly. Tools that need live state say that Obsidian is not running.
+- **Port:** the bin uses the port from settings. Pass `--port <n>` only to override it.
+- **No token:** the server has no auth header and listens on 127.0.0.1 only; browsers are refused by the Origin check.
+
+Build the bin with `npm run build:stdio` if you run from source.
+
 ## Known limitations
 
 - **Android and iOS:** the editor is read-only. Designs open as a preview: you can look at them, pan and zoom, but not edit, copy, duplicate, delete or reorder layers. Creating a new design and Save as .fig are not offered, since mobile writes no files. If the editor cannot load on a device, the plugin shows a notice with the error.

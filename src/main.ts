@@ -854,10 +854,7 @@ class OpenPencilSettingTab extends PluginSettingTab {
     // The client launches the stdio bridge (spec 34): no auth header, the port from settings.
     const buildSnippet = () =>
       buildClientConfig({
-        vaultBase: vaultBase(this.plugin),
-        pluginDir: this.plugin.manifest.dir ?? `.obsidian/plugins/${this.plugin.manifest.id}`,
-        port: this.plugin.settings.mcpPort,
-        vaultPath: vaultBase(this.plugin),
+        pluginDir: `${vaultBase(this.plugin)}/${this.plugin.manifest.dir ?? `.obsidian/plugins/${this.plugin.manifest.id}`}`,
       })
 
     new Setting(containerEl)
