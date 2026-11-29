@@ -26,6 +26,7 @@ import { isBlockedOnMobile } from './editor/mobile-policy'
 import { loadEditorBlobs, type LoadedEditor } from './android/blob-loader'
 import { readEditorFiles } from './android/editor-files'
 import { withTimeout } from './timeout'
+import { buildClientConfig } from './mcp/client-config'
 import { createMcpRpcSender, type McpDocumentSummary, type McpHost } from './mcp/adapter'
 import type { McpServerController, McpServerStatus } from './mcp/server'
 
@@ -742,6 +743,12 @@ function toDroppedFile(file: TFile, bytes: ArrayBuffer): File {
   return new File([bytes], file.name, { type: MIME_BY_EXT[file.extension.toLowerCase()] ?? 'application/octet-stream' })
 }
 
+/** The vault's folder on this computer, for the stdio config path (desktop only). */
+function vaultBase(plugin: OpenPencilPlugin): string {
+  const adapter = plugin.app.vault.adapter as { getBasePath?: () => string }
+  return adapter.getBasePath?.() ?? ''
+}
+
 class OpenPencilSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: OpenPencilPlugin) {
     super(app, plugin)
@@ -818,19 +825,13 @@ class OpenPencilSettingTab extends PluginSettingTab {
     const statusSetting = new Setting(containerEl).setName('Server status').setDesc(statusText)
 
     let snippetCodeEl: HTMLElement | null = null
+    // The client launches the stdio bridge (spec 34): no auth header, the port from settings.
     const buildSnippet = () =>
-      JSON.stringify(
-        {
-          mcpServers: {
-            'openpencil-obsidian': {
-              type: 'http',
-              url: `http://127.0.0.1:${this.plugin.settings.mcpPort}/mcp`,
-            },
-          },
-        },
-        null,
-        2,
-      )
+      buildClientConfig({
+        vaultBase: vaultBase(this.plugin),
+        pluginDir: this.plugin.manifest.dir ?? `.obsidian/plugins/${this.plugin.manifest.id}`,
+        port: this.plugin.settings.mcpPort,
+      })
 
     new Setting(containerEl)
       .setName('Port')
@@ -857,7 +858,7 @@ class OpenPencilSettingTab extends PluginSettingTab {
 
     const snippetSetting = new Setting(containerEl)
       .setName('Client config snippet')
-      .setDesc('Paste into Claude Code or another StreamableHTTP MCP client.')
+      .setDesc('Paste into an MCP client that launches a stdio server (Claude Desktop, Cursor, and others). Drag to select part of it; Copy takes the whole snippet.')
       .addButton((btn) =>
         btn.setButtonText('Copy').onClick(() => {
           void navigator.clipboard.writeText(buildSnippet()).then(() => {
@@ -868,7 +869,6 @@ class OpenPencilSettingTab extends PluginSettingTab {
       )
 
     const pre = snippetSetting.settingEl.createEl('pre', { cls: 'openpencil-mcp-snippet' })
-    pre.style.userSelect = 'all'
     pre.style.overflowX = 'auto'
     pre.style.marginTop = '8px'
     snippetCodeEl = pre.createEl('code', { text: buildSnippet() })
