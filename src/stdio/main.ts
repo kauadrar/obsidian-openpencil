@@ -1,7 +1,8 @@
 // The stdio MCP entry point (spec 34). Clients launch it with command and args. It lists the OpenPencil tools,
 // routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends an
 // auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
-import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { configuredPort, pluginDirFromBin, vaultFromPluginDir } from './paths'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
@@ -21,36 +22,18 @@ function stdioPolicy(): { disabledTools: string[]; allowEval: boolean; scope: 'd
   return { disabledTools: disabled, allowEval: process.env.OPENPENCIL_MCP_EVAL === '1', scope: 'document' }
 }
 
-/** The port: --port, else the plugin's saved setting (data.json), else the default 3978. */
-function configuredPort(): number {
-  const fromArg = Number.parseInt(argValue('--port') ?? '', 10)
-  if (Number.isInteger(fromArg) && fromArg >= 1024 && fromArg <= 65535) return fromArg
-  const vault = argValue('--vault') ?? process.env.OPENPENCIL_VAULT
-  if (vault) {
-    try {
-      const data = JSON.parse(readFileSync(`${vault}/.obsidian/plugins/openpencil-editor/data.json`, 'utf8'))
-      if (Number.isInteger(data.mcpPort)) return data.mcpPort
-    } catch {
-      // No saved settings: the default applies.
-    }
-  }
-  return 3978
-}
-
 async function main(): Promise<void> {
-  const port = configuredPort()
-  // Where design files are: --file names one file outright; --vault looks in its Design folder; else --root or the
-  // working directory.
-  const root = argValue('--root') ?? process.cwd()
-  const vault = argValue('--vault') ?? process.env.OPENPENCIL_VAULT
-  const designRoot = vault ? `${vault}/Design` : root
+  const pluginDir = pluginDirFromBin(import.meta.url)
+  const port = configuredPort(argValue('--port'), pluginDir)
+  // Design files are in the vault's Design folder; --file names one file outright; --root overrides the folder.
+  const designRoot = argValue('--root') ?? join(vaultFromPluginDir(pluginDir), 'Design')
   const server = new McpServer({ name: 'openpencil', version: '0.5.0' })
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk.
   registerTools(server, {
     policy: stdioPolicy(),
-    mcpRoot: root,
+    mcpRoot: designRoot,
     sendRPC: async (body) => routeRpc(port, designRoot, body, argValue('--file')),
   })
 
