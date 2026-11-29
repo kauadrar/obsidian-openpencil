@@ -113,16 +113,12 @@ export default class OpenPencilPlugin extends Plugin {
     }
 
     if (Platform.isDesktopApp) {
-      const { generateMcpToken, McpServerController } = await import('./mcp/server')
-      if (!this.settings.mcpToken) {
-        this.settings = sanitizeSettings({ ...this.settings, mcpToken: generateMcpToken() })
-        await this.saveData(this.settings)
-      }
+      const { McpServerController } = await import('./mcp/server')
       this.mcpServer = new McpServerController({
         sendRPC: createMcpRpcSender(this.createMcpHost()),
         loadRegisterTools: async () => (await this.loadEditor()).registerMcpTools,
       })
-      void this.mcpServer.start(this.settings.mcpPort, this.settings.mcpToken)
+      void this.mcpServer.start(this.settings.mcpPort)
     }
   }
 
@@ -174,7 +170,7 @@ export default class OpenPencilPlugin extends Plugin {
       if (leaf.view instanceof DesignView) leaf.view.applySettings(this.settings)
     }
     if (this.mcpServer && this.settings.mcpPort !== prevPort) {
-      await this.mcpServer.start(this.settings.mcpPort, this.settings.mcpToken)
+      await this.mcpServer.start(this.settings.mcpPort)
     }
   }
 
@@ -189,19 +185,9 @@ export default class OpenPencilPlugin extends Plugin {
     )
   }
 
-  async regenerateMcpToken(): Promise<string> {
-    if (!Platform.isDesktopApp) return this.settings.mcpToken
-    const { generateMcpToken } = await import('./mcp/server')
-    const token = generateMcpToken()
-    this.settings = sanitizeSettings({ ...this.settings, mcpToken: token })
-    await this.saveData(this.settings)
-    this.mcpServer?.setToken(token)
-    return token
-  }
-
   async restartMcpServer(): Promise<McpServerStatus> {
     if (!this.mcpServer) return this.getMcpStatus()
-    return await this.mcpServer.start(this.settings.mcpPort, this.settings.mcpToken)
+    return await this.mcpServer.start(this.settings.mcpPort)
   }
 
   private createMcpHost(): McpHost {
@@ -839,9 +825,6 @@ class OpenPencilSettingTab extends PluginSettingTab {
             'openpencil-obsidian': {
               type: 'http',
               url: `http://127.0.0.1:${this.plugin.settings.mcpPort}/mcp`,
-              headers: {
-                Authorization: `Bearer ${this.plugin.settings.mcpToken}`,
-              },
             },
           },
         },
@@ -870,20 +853,6 @@ class OpenPencilSettingTab extends PluginSettingTab {
               })
             }
           }),
-      )
-
-    new Setting(containerEl)
-      .setName('Auth token')
-      .setDesc(
-        'Warning: the token is stored in data.json inside your vault; syncing or publishing the vault will carry it.',
-      )
-      .addButton((btn) =>
-        btn.setButtonText('Regenerate token').onClick(() => {
-          void this.plugin.regenerateMcpToken().then(() => {
-            if (snippetCodeEl) snippetCodeEl.setText(buildSnippet())
-            new Notice('MCP auth token regenerated')
-          })
-        }),
       )
 
     const snippetSetting = new Setting(containerEl)

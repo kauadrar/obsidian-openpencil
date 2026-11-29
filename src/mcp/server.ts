@@ -1,5 +1,5 @@
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server'
 import type { RPCSender } from './adapter'
 
@@ -16,24 +16,10 @@ export interface McpServerOptions {
   onStatusChange?: (status: McpServerStatus) => void
 }
 
-export function generateMcpToken(): string {
-  return randomBytes(24).toString('hex')
-}
-
 export function isAllowedHost(hostHeader: string | undefined, port: number): boolean {
   if (!hostHeader) return false
   const normalized = hostHeader.trim().toLowerCase()
   return normalized === `localhost:${port}` || normalized === `127.0.0.1:${port}`
-}
-
-export function isValidBearerToken(authHeader: string | undefined, expectedToken: string): boolean {
-  if (!authHeader || !expectedToken) return false
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim())
-  if (!match) return false
-  const provided = Buffer.from(match[1], 'utf8')
-  const expected = Buffer.from(expectedToken, 'utf8')
-  if (provided.length !== expected.length) return false
-  return timingSafeEqual(provided, expected)
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: Record<string, unknown>): void {
@@ -99,7 +85,6 @@ async function writeWebResponse(res: ServerResponse, webRes: Response): Promise<
 
 export class McpServerController {
   private server: Server | null = null
-  private token = ''
   private status: McpServerStatus = {
     running: false,
     port: 3978,
@@ -119,10 +104,6 @@ export class McpServerController {
 
   getStatus(): McpServerStatus {
     return { ...this.status }
-  }
-
-  setToken(token: string): void {
-    this.token = token
   }
 
   private setStatus(next: McpServerStatus): void {
@@ -170,11 +151,6 @@ export class McpServerController {
       return
     }
 
-    if (!isValidBearerToken(req.headers.authorization, this.token)) {
-      sendJson(res, 401, { error: 'Unauthorized' })
-      return
-    }
-
     const sessionIdHeader = req.headers['mcp-session-id']
     const sessionId = Array.isArray(sessionIdHeader) ? sessionIdHeader[0] : sessionIdHeader
     let session = sessionId ? this.sessions.get(sessionId) : undefined
@@ -193,9 +169,8 @@ export class McpServerController {
     await writeWebResponse(res, webRes)
   }
 
-  async start(port: number, token: string): Promise<McpServerStatus> {
+  async start(port: number): Promise<McpServerStatus> {
     await this.stop()
-    this.token = token
 
     return await new Promise((resolve) => {
       const server = http.createServer((req, res) => {
