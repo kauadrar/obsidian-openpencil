@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.5.0](https://github.com/kauadrar/obsidian-openpencil/compare/0.4.1...0.5.0) (2026-11-29)
+
+
+### Features
+
+* **mcp:** build the client config for the stdio bridge ([35a29b8](https://github.com/kauadrar/obsidian-openpencil/commit/35a29b8fafa8976f661c5eea600c7c1e664a9e5c))
+* **mcp:** remove the auth token from the server, settings and snippet ([602a6ac](https://github.com/kauadrar/obsidian-openpencil/commit/602a6ac585c0a69c0ef99d4ec10b441e3e662c77))
+* **mcp:** the client config needs only the bin path; README covers connecting ([efb6416](https://github.com/kauadrar/obsidian-openpencil/commit/efb6416699c9c8e9c25a89dd59009ed93313430e))
+* **settings:** selectable client config for the stdio bridge ([ff0b73c](https://github.com/kauadrar/obsidian-openpencil/commit/ff0b73c427061ac19fbcb3d278e3bc6bf54e3319))
+* **settings:** update port description to include --port option for MCP server ([480f2a3](https://github.com/kauadrar/obsidian-openpencil/commit/480f2a36a9cd68a18f0a31f8db40eb414c68a3d0))
+* **stdio:** find the vault and port from the plugin folder; --port optional ([7c40bcc](https://github.com/kauadrar/obsidian-openpencil/commit/7c40bcce7059d7bc20d763e21727dfb1d716ff53))
+* **stdio:** routing and disk helpers for the stdio MCP bridge ([b3e20c7](https://github.com/kauadrar/obsidian-openpencil/commit/b3e20c70b48155a5d9bf797da9c25873184f7653))
+* **stdio:** the stdio MCP bin, live or from disk, with no auth header ([d847a30](https://github.com/kauadrar/obsidian-openpencil/commit/d847a303ebbce31524e27c428513e5d0200ee6cf))
+
+
+### Bug Fixes
+
+* **settings:** copy the config snippet inside the click gesture ([9b53cbe](https://github.com/kauadrar/obsidian-openpencil/commit/9b53cbe06cad4a767471b0f5dcce1ab1cd825b6c))
+* **settings:** let a drag select part of the client config snippet ([efa7093](https://github.com/kauadrar/obsidian-openpencil/commit/efa7093b83eac43fc30c026f43d7a296dd411036))
+* **stdio:** find design files from the vault, and make Copy reliable ([21c4f8f](https://github.com/kauadrar/obsidian-openpencil/commit/21c4f8f091d09d8ba0c6abc0d2af6931be9803b5))
+* **stdio:** open a real MCP session to the plugin for live calls ([85491f3](https://github.com/kauadrar/obsidian-openpencil/commit/85491f3f2a81de72d938b48c26bbd37e82484c1b))
+* **stdio:** ship css-tree's runtime data beside the bin, so it runs with no node_modules ([0024545](https://github.com/kauadrar/obsidian-openpencil/commit/0024545ad9646cae50721534d9d7efc134b25192))
+
 ## [0.4.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.4.0...0.4.1) (2026-11-24)
 
 
