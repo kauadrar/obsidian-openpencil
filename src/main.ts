@@ -898,6 +898,9 @@ class OpenPencilSettingTab extends PluginSettingTab {
       )
 
     const pre = snippetSetting.settingEl.createEl('pre', { cls: 'openpencil-mcp-snippet' })
+    // Selectable by a drag: the text must not be user-select: none, which Obsidian's own rules could impose.
+    pre.style.userSelect = 'text'
+    pre.style.setProperty('-webkit-user-select', 'text')
     pre.style.overflowX = 'auto'
     pre.style.marginTop = '8px'
     snippetCodeEl = pre.createEl('code', { text: buildSnippet() })

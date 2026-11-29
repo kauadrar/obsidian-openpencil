@@ -2112,3 +2112,12 @@
   cursor: pointer;
   color: var(--op-accent, var(--interactive-accent));
 }
+
+/* The client config snippet: a drag selects part of it (Obsidian's setting rows must not switch selection off). */
+.op-snippet-select,
+.setting-item .openpencil-mcp-snippet,
+.setting-item .openpencil-mcp-snippet code {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
