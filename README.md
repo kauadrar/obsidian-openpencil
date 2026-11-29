@@ -40,10 +40,11 @@ design editor, inside an Obsidian tab, the way the Excalidraw plugin handles `.e
 
 ## Connect an AI client (MCP)
 
-On desktop, OpenPencil runs a local MCP server while Obsidian is open. Copy the **Client config snippet** from **Settings → OpenPencil Editor** into an MCP client that launches a stdio server (Claude Desktop, Cursor, and others). The snippet starts the bin that ships with the plugin (`bin/openpencil-mcp.mjs` in the plugin folder), and the bin finds your vault from its own location.
+On desktop, OpenPencil runs a local MCP server while Obsidian is open. Copy the **Client config snippet** from **Settings → OpenPencil Editor** into an MCP client that launches a stdio server (Claude Desktop, Cursor, Claude Code, and others). The snippet starts the bin that ships with the plugin (`bin/openpencil-mcp.mjs` in the plugin folder). The bin finds your vault root from its own location (three folders above the plugin folder); `--vault <path>` overrides it.
 
-- **Obsidian open:** tool calls use the live design, including the current selection and viewport.
-- **Obsidian closed:** tool calls read and write the `.fig` files in your vault's `Design` folder directly. Tools that need live state say that Obsidian is not running.
+- **Documents:** `.fig` and `.pen` files work anywhere in the vault. No `Design` folder is needed. `create_document`, `open_document`, `save_document`, `close_document` and `list_documents` work on the vault's files with Obsidian open or closed.
+- **Obsidian open:** editing tools use the live design, including the current selection and viewport.
+- **Obsidian closed:** editing tools read and write the file on disk. Tools that need live state (selection, viewport, switching pages, undo, redo, eval, settings) say that Obsidian is not running.
 - **Port:** the bin uses the port from settings. Pass `--port <n>` only to override it.
 - **No token:** the server has no auth header and listens on 127.0.0.1 only; browsers are refused by the Origin check.
 
