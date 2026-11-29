@@ -55,3 +55,25 @@ test('create, edit, save and list a .fig through the spawned stdio bin, anywhere
     again.stop()
   }
 })
+
+test('calls sent before the previous reply still run in order: a create, then a shape and a tree on the new file', { skip }, async () => {
+  const { vault, bin } = pluginVault()
+  const port = await freePort()
+  const docPath = 'Pipelined/p.fig'
+  const s = startBin(bin, port)
+  try {
+    await s.initialize()
+    const [created, shape, tree] = await Promise.all([
+      s.tool('create_document', { path: docPath }),
+      s.tool('create_shape', { document_id: docPath, type: 'TEXT', name: 'Hi', x: 0, y: 0, width: 100, height: 20 }),
+      s.tool('get_page_tree', { document_id: docPath }),
+    ])
+    assert.equal(created.isError, false, created.text)
+    assert.equal(shape.isError, false, shape.text)
+    assert.equal(tree.isError, false, tree.text)
+    assert.match(tree.text, /"TEXT"/)
+    assert.ok(fs.statSync(path.join(vault, docPath)).size > 0)
+  } finally {
+    s.stop()
+  }
+})

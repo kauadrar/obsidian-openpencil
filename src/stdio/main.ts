@@ -58,7 +58,42 @@ async function main(): Promise<void> {
     sendRPC: async (body) => routeRpc(routerDeps(vaultRoot), port, body),
   })
 
-  await server.connect(new StdioServerTransport())
+  const transport = new StdioServerTransport()
+  await server.connect(transport)
+  runRequestsInOrder(transport)
+}
+
+/**
+ * Runs the client's requests one at a time, in the order they arrive. A client may send a create and a shape before the
+ * create's reply, and the SDK can start the shape first; the shape must find the file the create made. Each request
+ * waits until its reply is sent. Notifications do not wait.
+ */
+function runRequestsInOrder(transport: StdioServerTransport): void {
+  type Msg = { id?: string | number; method?: string }
+  const dispatch = transport.onmessage as ((message: Msg, extra?: unknown) => void) | undefined
+  if (!dispatch) throw new Error('transport has no message handler')
+  const replied = new Map<string | number, () => void>()
+  const send = transport.send.bind(transport)
+  transport.send = (message) => {
+    const id = (message as Msg).id
+    if (id !== undefined && replied.has(id)) {
+      replied.get(id)?.()
+      replied.delete(id)
+    }
+    return send(message)
+  }
+  let chain: Promise<void> = Promise.resolve()
+  transport.onmessage = (message: Msg, extra?: unknown) => {
+    chain = chain.then(
+      () =>
+        new Promise<void>((resolve) => {
+          const isRequest = message.method !== undefined && message.id !== undefined
+          if (isRequest) replied.set(message.id as string | number, resolve)
+          else resolve()
+          dispatch(message, extra)
+        }),
+    )
+  }
 }
 
 main().catch((err) => {
