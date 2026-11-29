@@ -859,7 +859,7 @@ class OpenPencilSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Port')
-      .setDesc('Local TCP port on 127.0.0.1 (1024–65535). Changing it restarts the server.')
+      .setDesc('Local TCP port on 127.0.0.1 (1024–65535). Changing it restarts the server. You can also change the port passing --port to the MCP server.')
       .addText((text) =>
         text
           .setPlaceholder('3978')
