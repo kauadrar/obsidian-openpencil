@@ -19,7 +19,9 @@ export async function liveReachable(port: number, timeoutMs = 800): Promise<bool
       body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'ping' }),
       signal: AbortSignal.timeout(timeoutMs),
     })
-    return res.status !== 0
+    // A live plugin answers with a session error, not a crash: any response counts as reachable, and the real
+    // check is that a session opens (see session.ts). Only a failed connection means Obsidian is not running.
+    return res.status > 0
   } catch {
     return false
   }

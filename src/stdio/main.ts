@@ -8,6 +8,7 @@ import { registerTools } from '@open-pencil/mcp'
 import { executeHeadlessTool } from './headless'
 import { documentPath, liveReachable, runOnDisk } from './bridge'
 import { routeTool } from './route'
+import { callLive } from './session'
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag)
@@ -38,7 +39,11 @@ function configuredPort(): number {
 
 async function main(): Promise<void> {
   const port = configuredPort()
+  // Where design files are: --file names one file outright; --vault looks in its Design folder; else --root or the
+  // working directory.
   const root = argValue('--root') ?? process.cwd()
+  const vault = argValue('--vault') ?? process.env.OPENPENCIL_VAULT
+  const designRoot = vault ? `${vault}/Design` : root
   const server = new McpServer({ name: 'openpencil', version: '0.5.0' })
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
@@ -46,7 +51,7 @@ async function main(): Promise<void> {
   registerTools(server, {
     policy: stdioPolicy(),
     mcpRoot: root,
-    sendRPC: async (body) => routeRpc(port, root, body),
+    sendRPC: async (body) => routeRpc(port, designRoot, body, argValue('--file')),
   })
 
   await server.connect(new StdioServerTransport())
@@ -56,7 +61,7 @@ async function main(): Promise<void> {
  * One RPC from the tool layer. Live calls go to the plugin's endpoint with no auth header; disk calls run on the
  * file the call names, through the headless executor. Returns the RPC result shape the tool layer expects.
  */
-async function routeRpc(port: number, root: string, body: Record<string, unknown>): Promise<unknown> {
+async function routeRpc(port: number, root: string, body: Record<string, unknown>, file?: string): Promise<unknown> {
   // A core tool arrives as command 'tool' with its name and arguments inside args (see the plugin's adapter).
   const command = typeof body.command === 'string' ? body.command : ''
   const outer = (body.args ?? {}) as Record<string, unknown>
@@ -66,19 +71,12 @@ async function routeRpc(port: number, root: string, body: Record<string, unknown
   const live = await liveReachable(port)
   const route = routeTool(tool, live)
   if (route.kind === 'live') {
-    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }),
-    })
-    // The plugin answers with a JSON-RPC envelope; its result is what the client should see.
-    const envelope = (await res.json()) as { result?: unknown; error?: { message?: string } }
-    if (envelope.error) throw new Error(envelope.error.message ?? 'Plugin error')
-    return { ok: true, result: envelope.result }
+    // The plugin is a streamable HTTP session: callLive opens it once and reuses it.
+    return { ok: true, result: await callLive(port, tool, args) }
   }
   if (route.kind === 'unavailable') throw new Error(route.message)
-  const file = documentPath(root, document ?? args.path)
-  const output = await runOnDisk(tool, args, file, executeHeadlessTool)
+  const target = file ?? documentPath(root, document ?? args.path)
+  const output = await runOnDisk(tool, args, target, executeHeadlessTool)
   return { ok: true, result: output }
 }
 
