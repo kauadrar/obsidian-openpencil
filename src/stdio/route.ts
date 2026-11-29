@@ -2,21 +2,20 @@
 // goes to the running Obsidian plugin when its endpoint answers; otherwise it runs on the .fig file on disk, and a
 // tool that needs live state says Obsidian is not running instead of guessing.
 
-/** Tools that need the live editor: selection, viewport, open documents, undo and eval. Spec 34, Product Lead. */
+/**
+ * Tools that need the running editor: the selection, the viewport, which page or tab is showing, undo and redo, eval,
+ * and the plugin's settings. Document files are not in this list: the stdio bin works on them on disk (create, open,
+ * save, list and close, under the vault root), so they work with Obsidian closed too.
+ */
 export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'set_selection',
   'set_viewport',
   'zoom_to_fit',
   'switch_page',
-  'eval',
-  'open_document',
-  'close_document',
   'activate_document',
-  'save_document',
+  'eval',
   'undo',
   'redo',
-  'list_documents',
-  'list_recent_documents',
   'get_settings',
   'update_settings',
 ])

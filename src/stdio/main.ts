@@ -2,23 +2,32 @@
 // routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends an
 // auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
 import { join } from 'node:path'
-import { configuredPort, pluginDirFromBin, vaultFromPluginDir } from './paths'
+import { configuredPort, pluginDirFromBin } from './paths'
+import { createDocumentFile, listDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
+import { blankFigBytes } from './blank-fig'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { executeHeadlessTool } from './headless'
 
-/** The real implementations the router runs with. */
-function routerDeps(): RouterDeps {
+/** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
+function routerDeps(vaultRoot: string): RouterDeps {
   return {
     liveReachable,
     routeTool,
     callLive,
-    documentPath,
-    runOnDisk: (tool, args, file) => runOnDisk(tool, args, file, executeHeadlessTool),
+    vault: {
+      listDesignFiles: () => listDesignFiles(vaultRoot),
+      createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
+      readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
+      writeDocumentFile,
+    },
+    executeTool: executeHeadlessTool,
+    blankDocument: blankFigBytes,
   }
 }
-import { documentPath, liveReachable, runOnDisk } from './bridge'
+
+import { liveReachable } from './bridge'
 import { routeTool } from './route'
 import { routeRpc, type RouterDeps } from './router'
 import { callLive } from './session'
@@ -37,16 +46,16 @@ function stdioPolicy(): { disabledTools: string[]; allowEval: boolean; scope: 'd
 async function main(): Promise<void> {
   const pluginDir = pluginDirFromBin(import.meta.url)
   const port = configuredPort(argValue('--port'), pluginDir)
-  // Design files are in the vault's Design folder; --file names one file outright; --root overrides the folder.
-  const designRoot = argValue('--root') ?? join(vaultFromPluginDir(pluginDir), 'Design')
+  // The vault root: derived from the plugin folder (the bin lives in <vault>/.obsidian/plugins/<id>/bin). --vault overrides.
+  const vaultRoot = resolveVaultRoot(argValue('--vault'), pluginDir)
   const server = new McpServer({ name: 'openpencil', version: '0.5.0' })
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk.
   registerTools(server, {
     policy: stdioPolicy(),
-    mcpRoot: designRoot,
-    sendRPC: async (body) => routeRpc(routerDeps(), port, designRoot, body, argValue('--file')),
+    mcpRoot: vaultRoot,
+    sendRPC: async (body) => routeRpc(routerDeps(vaultRoot), port, body),
   })
 
   await server.connect(new StdioServerTransport())

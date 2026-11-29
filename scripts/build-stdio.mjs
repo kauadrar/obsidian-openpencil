@@ -26,7 +26,8 @@ await build({
 const out = 'bin/openpencil-mcp.mjs'
 let code = readFileSync(out, 'utf8')
 const before = code.split('"mdn-data/css/').length - 1
-code = code.replace('require4("../package.json")', 'require4("../data/css-tree-package.json")')
+// Any alias of css-tree's own version read (require4, require5, ...) points at the shipped copy.
+code = code.replace(/(require\d*)\("\.\.\/package\.json"\)/g, '$1("../data/css-tree-package.json")')
 code = code.replace(/"mdn-data\/css\/([a-z-]+\.json)"/g, '"../data/mdn-data/css/$1"')
 if (before === 0) throw new Error('no mdn-data requires found to rewrite; the bundle changed')
 writeFileSync(out, code)

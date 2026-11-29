@@ -1,0 +1,60 @@
+// Document files for the stdio bin (spec 34), on disk under the vault root. The bin works on .fig and .pen files
+// anywhere in the vault: no Design folder. Nothing here needs Obsidian running. Node-only.
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+
+const DESIGN_EXTENSIONS = new Set(['.fig', '.pen'])
+
+/** The vault root: an explicit override, else the vault three folders above the plugin folder. */
+export function resolveVaultRoot(override: string | undefined, pluginDir: string): string {
+  return resolve(override ?? join(dirname(dirname(dirname(pluginDir)))))
+}
+
+/** A path inside the vault, resolved from `name` (relative to the vault root, or absolute inside it). Throws outside it. */
+export function vaultFile(vaultRoot: string, name: unknown): string {
+  if (typeof name !== 'string' || !name.trim()) throw new Error('Missing document path')
+  const root = resolve(vaultRoot)
+  const full = resolve(root, name.trim())
+  if (full !== root && !full.startsWith(root + sep)) {
+    throw new Error(`Document is outside the vault: ${name}`)
+  }
+  return full
+}
+
+/** The design files under the vault, as paths relative to it, skipping Obsidian's own folder. */
+export function listDesignFiles(vaultRoot: string): string[] {
+  const root = resolve(vaultRoot)
+  const out: string[] = []
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      if (name === '.obsidian' || name.startsWith('.')) continue
+      const full = join(dir, name)
+      if (statSync(full).isDirectory()) walk(full)
+      else if (DESIGN_EXTENSIONS.has(name.slice(name.lastIndexOf('.')).toLowerCase())) out.push(relative(root, full).split(sep).join('/'))
+    }
+  }
+  walk(root)
+  return out.sort()
+}
+
+/** Creates an empty document file if it is not there. Returns its vault-relative path. Throws if it already exists. */
+export function createDocumentFile(vaultRoot: string, name: string, bytes: Uint8Array): string {
+  const withExt = /\.(fig|pen)$/i.test(name) ? name : `${name}.fig`
+  const file = vaultFile(vaultRoot, withExt)
+  if (existsSync(file)) throw new Error(`File already exists: ${withExt}`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, bytes)
+  return relative(resolve(vaultRoot), file).split(sep).join('/')
+}
+
+/** Reads a document file that exists. Throws a clear error when it does not. */
+export function readDocumentFile(vaultRoot: string, name: unknown): { file: string; data: Uint8Array } {
+  const file = vaultFile(vaultRoot, name)
+  if (!existsSync(file)) throw new Error(`Design file not found: ${name}`)
+  return { file, data: new Uint8Array(readFileSync(file)) }
+}
+
+/** Writes a document file's bytes, in place. The file must exist. */
+export function writeDocumentFile(file: string, data: Uint8Array): void {
+  writeFileSync(file, data)
+}
