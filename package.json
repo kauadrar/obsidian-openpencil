@@ -27,7 +27,7 @@
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@types/node": "^26.6.6",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "ai": "^7.0.179",
     "esbuild": "^0.28.2",
     "husky": "^9.1.7",
