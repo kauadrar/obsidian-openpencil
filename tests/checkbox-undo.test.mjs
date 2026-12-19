@@ -38,21 +38,25 @@ test('undo reverts a boolean override tick on an instance', { skip: !bundleBuilt
       const inst = ed.createInstanceFromComponent(comp.id, 200, 200)
       ed.select([inst])
     })
-    await page.waitForTimeout(300)
     const checkbox = page.locator('.op-instance-prop input[type="checkbox"]').first()
+    await checkbox.waitFor()
     const assigned = () => page.evaluate(() => {
       const ed = window.smokeEditor
       const inst = [...ed.graph.getAllNodes()].find((n) => n.type === 'INSTANCE')
       return Object.values(inst.componentPropertyAssignments)[0]
     })
+    // Polls until the value is what the step expects (or gives up, so the assertion below reports the mismatch).
+    const settle = async (read, want) => {
+      for (let i = 0; i < 50 && (await read()) !== want; i++) await new Promise((r) => setTimeout(r, 20))
+    }
     assert.equal(await checkbox.isChecked(), false)
     await checkbox.click()
-    await page.waitForTimeout(150)
+    await settle(assigned, 'true')
     assert.equal(await assigned(), 'true', 'the tick sets the override')
     // The editor's undo is Cmd+Z on macOS and Ctrl+Z elsewhere (detectPlatform in the editor's keyboard module).
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
-    await page.waitForTimeout(150)
     // Undo removes the override, so the instance is back on the property's default (unticked).
+    await settle(assigned, undefined)
     assert.equal(await assigned(), undefined, 'Cmd/Ctrl+Z undoes the tick')
     assert.equal(await checkbox.isChecked(), false)
   } finally {

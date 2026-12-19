@@ -67,7 +67,6 @@ test('the editor loads from blob URLs in an opaque-origin frame, renders a .fig 
             surface.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: box.left + 40, clientY: box.top + 40 }))
             await new Promise((r) => setTimeout(r, 300))
             out.menus = menus
-            await new Promise((r) => setTimeout(r, 2000))
             out.origin = String(location.origin)
             out.layers = [...m.editor.graph.getAllNodes()].length
             out.canvas = !!document.querySelector('canvas')
