@@ -15,7 +15,7 @@ export interface VaultOps {
 }
 
 export interface RouterDeps {
-  blankDocument: () => Promise<Uint8Array>
+  blankDocument: (path: string) => Promise<Uint8Array>
   liveReachable: (port: number) => Promise<boolean>
   routeTool: (tool: string, live: boolean) => Route
   callLive: (port: number, tool: string, args: unknown) => Promise<unknown>
@@ -72,7 +72,8 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
     case 'list_recent_documents':
       return { files: vault.listRecentFiles() }
     case 'create_document': {
-      const path = vault.createDocumentFile(String(args.path ?? args.name ?? args.file ?? ''), await deps.blankDocument())
+      const requested = String(args.path ?? args.name ?? args.file ?? '')
+      const path = vault.createDocumentFile(requested, await deps.blankDocument(requested))
       return { path, name: path.split('/').pop(), open: false, active: false, dirty: false }
     }
     case 'open_document': {

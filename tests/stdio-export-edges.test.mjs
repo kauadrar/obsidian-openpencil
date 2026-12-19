@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import { freePort, pluginVault, startBin } from './support/stdio-vault.mjs'
 
 const built = fs.existsSync(new URL('../bin/openpencil-mcp.mjs', import.meta.url))
@@ -40,15 +41,17 @@ test('export_image of a path outside the vault is refused and names the path', {
   }
 })
 
-// Known gap: create_document writes .fig bytes for any extension (src/stdio/router.ts, blankDocument), so a new .pen
-// cannot be read back. Spec 35 requires .pen to match .fig. Open until Product Manager decides how new .pen starts.
-test('export_image on a new .pen file returns a PNG', { skip, todo: 'create_document writes .fig bytes for .pen paths' }, async () => {
-  const s = await start()
+// The core in use (0.17.0, and 0.18.0 too) can read .pen but not write it, so a new .pen is refused with a clear error and
+// no file is left behind. Until Product Manager picks a .pen writer (spec 35 open point), this is the behaviour.
+test('create_document on a new .pen refuses with a clear message and writes no file', { skip }, async () => {
+  const { vault, bin } = pluginVault()
+  const s = startBin(bin, await freePort())
+  await s.initialize()
   try {
-    await s.tool('create_document', { path: 'design/p.pen' })
-    await s.tool('create_shape', { document_id: 'design/p.pen', type: 'RECTANGLE', name: 'Box', x: 0, y: 0, width: 50, height: 40 })
-    const r = await s.tool('export_image', { document_id: 'design/p.pen' })
-    assert.equal(r.isError, false, r.text)
+    const c = await s.tool('create_document', { path: 'design/p.pen' })
+    assert.equal(c.isError, true)
+    assert.match(c.text, /cannot write \.pen files/)
+    assert.equal(fs.existsSync(path.join(vault, 'design', 'p.pen')), false)
   } finally {
     s.stop()
   }

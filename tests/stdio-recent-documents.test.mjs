@@ -25,10 +25,11 @@ test('list_recent_documents returns the declared files shape, newest first, and 
     assert.equal(empty.isError, false, empty.text)
     assert.deepEqual(v.parse(recentFilesResultSchema, JSON.parse(empty.text)).files, [], 'an empty vault gives an empty list')
 
-    for (const name of ['older.fig', 'newer.pen']) {
-      const made = await s.tool('create_document', { path: name })
-      assert.equal(made.isError, false, made.text)
-    }
+    // The .fig goes through create_document. The .pen is placed on disk: the core cannot write .pen files, and this test
+    // only checks the list, which reads names and times.
+    const made = await s.tool('create_document', { path: 'older.fig' })
+    assert.equal(made.isError, false, made.text)
+    fs.writeFileSync(path.join(vault, 'newer.pen'), '{}')
     // Set the times explicitly so the order does not depend on the clock.
     fs.utimesSync(path.join(vault, 'older.fig'), new Date('2026-01-01'), new Date('2026-01-01'))
     fs.utimesSync(path.join(vault, 'newer.pen'), new Date('2026-06-01'), new Date('2026-06-01'))
