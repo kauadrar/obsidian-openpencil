@@ -22,8 +22,10 @@ test('undo reverts a boolean override tick on an instance', { skip: !bundleBuilt
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${server.address().port}`
-  const browser = await chromium.launch()
+  // The launch sits inside the try, so a missing browser still closes the server (an open server hangs the test run).
+  let browser
   try {
+    browser = await chromium.launch()
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
     await page.goto(`${base}/smoke/index.html`)
     await page.waitForFunction(() => window.smokeReady === true, null, { timeout: 30000 })
@@ -53,7 +55,7 @@ test('undo reverts a boolean override tick on an instance', { skip: !bundleBuilt
     assert.equal(await assigned(), undefined, 'Cmd/Ctrl+Z undoes the tick')
     assert.equal(await checkbox.isChecked(), false)
   } finally {
-    await browser.close()
+    await browser?.close()
     server.close()
   }
 })
