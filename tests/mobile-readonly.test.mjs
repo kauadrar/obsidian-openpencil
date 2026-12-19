@@ -19,8 +19,10 @@ test('a mobile (previewOnly) editor refuses every edit from shortcuts, menus and
     res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' }).end(fs.readFileSync(file))
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  const browser = await chromium.launch()
+  // The launch sits inside the try, so a missing browser still closes the server (an open server hangs the test run).
+  let browser
   try {
+    browser = await chromium.launch()
     const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
     await page.goto(`http://127.0.0.1:${server.address().port}/smoke/index.html`)
     await page.waitForFunction(() => window.smokeReady === true, null, { timeout: 30000 })
@@ -56,7 +58,7 @@ test('a mobile (previewOnly) editor refuses every edit from shortcuts, menus and
     assert.equal(out.rectStillThere, true)
     assert.equal(out.unchanged, true, 'no edit changed the document')
   } finally {
-    await browser.close()
+    await browser?.close()
     server.close()
   }
 })
