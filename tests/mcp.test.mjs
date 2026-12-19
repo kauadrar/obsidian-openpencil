@@ -79,7 +79,7 @@ test('createMcpRpcSender dispatches document, app, and core tools', async () => 
     saveDocument: async (path) => {
       calls.push(['save', path])
     },
-    listRecentDocuments: () => ['a.fig'],
+    listRecentDocuments: () => [{ path: 'a.fig', name: 'a.fig', updated_at: '2026-12-19T00:00:00.000Z' }],
     undo: async () => true,
     redo: async () => false,
     getSettings: () => ({ mcpPort: 3978 }),
@@ -91,6 +91,11 @@ test('createMcpRpcSender dispatches document, app, and core tools', async () => 
   assert.deepEqual(await rpc({ command: 'list_documents', args: {} }), {
     ok: true,
     result: { documents: [{ path: 'a.fig', name: 'a.fig', open: true, active: true, dirty: false }] },
+  })
+  // list_recent_documents declares `files` (path, name, updated_at), not `documents`: the stdio SDK rejects any other key.
+  assert.deepEqual(await rpc({ command: 'list_recent_documents', args: {} }), {
+    ok: true,
+    result: { files: [{ path: 'a.fig', name: 'a.fig', updated_at: '2026-12-19T00:00:00.000Z' }] },
   })
   assert.deepEqual(await rpc({ command: 'undo', args: {} }), { ok: true, result: { undone: true } })
   assert.deepEqual(await rpc({ command: 'redo', args: {} }), { ok: true, result: { redone: false } })
@@ -164,7 +169,7 @@ test('createMcpRpcSender exercises all 12 document/app tools and headless core t
       return { path, name: path, open: true, active: true, dirty: false }
     },
     saveDocument: async () => {},
-    listRecentDocuments: () => ['a.fig'],
+    listRecentDocuments: () => [{ path: 'a.fig', name: 'a.fig', updated_at: '2026-12-19T00:00:00.000Z' }],
     undo: async () => true,
     redo: async () => true,
     getSettings: () => state.settings,
