@@ -4,7 +4,7 @@
 import { join } from 'node:path'
 import { configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
-import { blankDocumentBytes } from './blank-fig'
+import { blankFigBytes } from './blank-fig'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
@@ -25,7 +25,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
       writeDocumentFile,
     },
     executeTool: executeHeadlessTool,
-    blankDocument: blankDocumentBytes,
+    blankDocument: blankFigBytes,
   }
 }
 
