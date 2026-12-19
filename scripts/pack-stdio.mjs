@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib'
 const required = [
   'bin/openpencil-mcp.mjs',
   'bin/taffy.wasm',
+  'bin/canvaskit.wasm',
   'data/patch.json',
   'data/css-tree-package.json',
   'data/mdn-data/css/at-rules.json',

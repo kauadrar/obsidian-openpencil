@@ -45,6 +45,7 @@ mkdirSync('data', { recursive: true })
 // so the bundle needs no node_modules.
 const files = [
   ['node_modules/@open-pencil/taffy/dist/taffy.wasm', 'bin/taffy.wasm'],
+  ['node_modules/@open-pencil/canvaskit/dist/canvaskit.wasm', 'bin/canvaskit.wasm'],
   ['node_modules/css-tree/data/patch.json', 'data/patch.json'],
   ['node_modules/mdn-data/css/at-rules.json', 'data/mdn-data/css/at-rules.json'],
   ['node_modules/mdn-data/css/properties.json', 'data/mdn-data/css/properties.json'],
