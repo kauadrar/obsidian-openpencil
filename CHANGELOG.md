@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.5](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.4...0.5.5) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ci:** a missing browser no longer hangs the test run ([e8a81ae](https://github.com/kauadrar/obsidian-openpencil/commit/e8a81aef53c7e0948bbe7eca69f2fbc87c2f5751))
+* **stdio:** a new .pen starts from a blank pen.dev template ([eecac87](https://github.com/kauadrar/obsidian-openpencil/commit/eecac8778cabe979d8dafc94a57daa33699660e9))
+* **stdio:** drop the blank .pen template and its path argument ([da5cf87](https://github.com/kauadrar/obsidian-openpencil/commit/da5cf87ca3f69349f5b9ddc54a92562ed469ee73))
+* **stdio:** live core tools return their own output, not a wrapped reply ([7bf17ee](https://github.com/kauadrar/obsidian-openpencil/commit/7bf17ee77850a4397dcc417bada9ce249b476da7))
+* **stdio:** refuse to create a .pen the core cannot write ([203c137](https://github.com/kauadrar/obsidian-openpencil/commit/203c13752e6413365ad2d0532c1144e19afa5b83))
+* **stdio:** refuse to create a .pen, and say why an empty export has no image ([4fbdc5f](https://github.com/kauadrar/obsidian-openpencil/commit/4fbdc5f6b7d806b6e165c518cb1c3c7ef0f4c8a2))
+
 ## [0.5.4](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.3...0.5.4) (2026-12-19)
 
 
