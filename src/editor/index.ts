@@ -25,6 +25,7 @@ export type { ContextMenuEntry, Notify, PickImage, ResolveDropFiles, ShowContext
 import { createDefaultEditorState, createDocumentGraph, createEditor, type Editor, type Tool } from '@open-pencil/core'
 import { PAGE_DEFAULT_BACKGROUNDS } from '@open-pencil/core/constants'
 import { setPageBackgrounds, FigmaAPI } from '@open-pencil/core/figma-api'
+import { wireExportImage } from '../stdio/headless'
 import { ALL_TOOLS, CODEGEN_PROMPT, toolStandardJSONSchema, type ToolDef } from '@open-pencil/core/tools'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { registerTools, type RPCSender } from '../../node_modules/@open-pencil/mcp/src/tool/registration'
@@ -364,6 +365,7 @@ export async function executeEditorTool(
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   const figma = new FigmaAPI(editor.graph)
+  wireExportImage(figma, editor.graph)
   await tool.loadFonts(figma, args)
 
   if (!tool.mutates) {
@@ -418,6 +420,7 @@ export async function executeHeadlessTool(
     graph = (await penFormat.readDocument({ data })).graph
   }
   const figma = new FigmaAPI(graph)
+  wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   await tool.loadFonts(figma, args)

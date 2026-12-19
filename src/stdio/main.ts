@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
+import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
@@ -45,6 +46,8 @@ function stdioPolicy(): { disabledTools: string[]; allowEval: boolean; scope: 'd
 }
 
 async function main(): Promise<void> {
+  // CanvasKit's binary is shipped beside the bin (bin/canvaskit.wasm, see scripts/build-stdio.mjs), not in node_modules.
+  setCanvasKitLocator((file) => new URL(`./${file}`, import.meta.url).href)
   const pluginDir = pluginDirFromBin(import.meta.url)
   const port = configuredPort(argValue('--port'), pluginDir)
   // The vault root: derived from the plugin folder (the bin lives in <vault>/.obsidian/plugins/<id>/bin). --vault overrides.
