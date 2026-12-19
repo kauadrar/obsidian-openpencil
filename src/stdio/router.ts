@@ -6,6 +6,9 @@
 import type { Route } from './route-types'
 import type { RecentFile } from './vault-files'
 
+// The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
+const PEN_CREATE_REFUSAL = 'OpenPencil cannot create .pen files yet. Create a .fig file instead.'
+
 export interface VaultOps {
   listDesignFiles: () => string[]
   listRecentFiles: () => RecentFile[]
@@ -15,7 +18,7 @@ export interface VaultOps {
 }
 
 export interface RouterDeps {
-  blankDocument: (path: string) => Promise<Uint8Array>
+  blankDocument: () => Promise<Uint8Array>
   liveReachable: (port: number) => Promise<boolean>
   routeTool: (tool: string, live: boolean) => Route
   callLive: (port: number, tool: string, args: unknown) => Promise<unknown>
@@ -73,7 +76,8 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
       return { files: vault.listRecentFiles() }
     case 'create_document': {
       const requested = String(args.path ?? args.name ?? args.file ?? '')
-      const path = vault.createDocumentFile(requested, await deps.blankDocument(requested))
+      if (requested.toLowerCase().endsWith('.pen')) throw new Error(PEN_CREATE_REFUSAL)
+      const path = vault.createDocumentFile(requested, await deps.blankDocument())
       return { path, name: path.split('/').pop(), open: false, active: false, dirty: false }
     }
     case 'open_document': {

@@ -41,15 +41,31 @@ test('export_image of a path outside the vault is refused and names the path', {
   }
 })
 
-// A new .pen is a blank pen.dev document: it reads back through the stdio bin (the core reads .pen, cannot write it).
-test('a new .pen file reads back: get_page_tree answers with its page', { skip }, async () => {
-  const s = await start()
+// The core (0.17.0, and 0.18.0 too) reads .pen but cannot write it, so create_document refuses a new .pen with the
+// Product Manager's message and writes no file (spec 35, decisions).
+test('create_document on a new .pen refuses with the fixed message and writes no file', { skip }, async () => {
+  const { vault, bin } = pluginVault()
+  const s = startBin(bin, await freePort())
+  await s.initialize()
   try {
     const c = await s.tool('create_document', { path: 'design/p.pen' })
-    assert.equal(c.isError, false, c.text)
-    const tree = await s.tool('get_page_tree', { document_id: 'design/p.pen' })
-    assert.equal(tree.isError, false, tree.text)
-    assert.equal(JSON.parse(tree.text).page, 'Page 1')
+    assert.equal(c.isError, true)
+    assert.equal(JSON.parse(c.text).error, 'OpenPencil cannot create .pen files yet. Create a .fig file instead.')
+    assert.equal(fs.existsSync(path.join(vault, 'design', 'p.pen')), false)
+  } finally {
+    s.stop()
+  }
+})
+
+// An empty .fig has nothing to draw, so export_image answers with the core's error, not a blank PNG (spec 35 decisions).
+test('export_image on an empty .fig returns the error, not an image', { skip }, async () => {
+  const s = await start()
+  try {
+    const made = await s.tool('create_document', { path: 'design/empty.fig' })
+    assert.equal(made.isError, false, made.text)
+    const r = await s.tool('export_image', { document_id: 'design/empty.fig' })
+    assert.equal(JSON.parse(r.text).error, 'No visible nodes to export')
+    assert.equal(r.raw.result.content.some((c) => c.type === 'image'), false)
   } finally {
     s.stop()
   }

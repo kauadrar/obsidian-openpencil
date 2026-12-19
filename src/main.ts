@@ -287,13 +287,15 @@ export default class OpenPencilPlugin extends Plugin {
         throw new Error(`Document is not open: ${normalized}`)
       },
       createDocument: async (path: string): Promise<McpDocumentSummary> => {
+        // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the stdio router.
+        if (path.toLowerCase().endsWith('.pen')) throw new Error('OpenPencil cannot create .pen files yet. Create a .fig file instead.')
         const vaultPath = toVaultPath(vaultBase(this), path)
-        const normalized = normalizePath(vaultPath.endsWith('.fig') || vaultPath.endsWith('.pen') ? vaultPath : `${vaultPath}.fig`)
+        const normalized = normalizePath(vaultPath.endsWith('.fig') ? vaultPath : `${vaultPath}.fig`)
         if (this.app.vault.getAbstractFileByPath(normalized)) {
           throw new Error(`File already exists: ${normalized}`)
         }
         const mod = await this.loadEditor()
-        const bytes = await mod.createEmptyDesignBytes(normalized.endsWith('.pen') ? 'pen' : 'fig')
+        const bytes = await mod.createEmptyDesignBytes('fig')
         const file = await this.app.vault.createBinary(normalized, bytes.buffer as ArrayBuffer)
         const leaf = this.app.workspace.getLeaf('tab')
         await leaf.openFile(file)
