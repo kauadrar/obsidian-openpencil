@@ -49,7 +49,8 @@ test('undo reverts a boolean override tick on an instance', { skip: !bundleBuilt
     await checkbox.click()
     await page.waitForTimeout(150)
     assert.equal(await assigned(), 'true', 'the tick sets the override')
-    await page.keyboard.press('Meta+z')
+    // The editor's undo is Cmd+Z on macOS and Ctrl+Z elsewhere (detectPlatform in the editor's keyboard module).
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
     await page.waitForTimeout(150)
     // Undo removes the override, so the instance is back on the property's default (unticked).
     assert.equal(await assigned(), undefined, 'Cmd/Ctrl+Z undoes the tick')
