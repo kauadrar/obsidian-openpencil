@@ -3,7 +3,7 @@
 // auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
 import { join } from 'node:path'
 import { configuredPort, pluginDirFromBin } from './paths'
-import { createDocumentFile, listDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
+import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
@@ -18,6 +18,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
     callLive,
     vault: {
       listDesignFiles: () => listDesignFiles(vaultRoot),
+      listRecentFiles: () => listRecentDesignFiles(vaultRoot),
       createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
       writeDocumentFile,

@@ -27,7 +27,7 @@ import { loadEditorBlobs, type LoadedEditor } from './android/blob-loader'
 import { readEditorFiles } from './android/editor-files'
 import { withTimeout } from './timeout'
 import { buildClientConfig } from './mcp/client-config'
-import { createMcpRpcSender, type McpDocumentSummary, type McpHost } from './mcp/adapter'
+import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile } from './mcp/adapter'
 import type { McpServerController, McpServerStatus } from './mcp/server'
 
 export const VIEW_TYPE = 'openpencil-design'
@@ -207,7 +207,7 @@ export default class OpenPencilPlugin extends Plugin {
         .filter((view): view is DesignView => view instanceof DesignView)
 
     const findOpenView = (path: string): DesignView | undefined => {
-      const normalized = normalizePath(path)
+      const normalized = normalizePath(toVaultPath(vaultBase(this), path))
       return getOpenViews().find((view) => view.file?.path === normalized)
     }
 
@@ -233,14 +233,23 @@ export default class OpenPencilPlugin extends Plugin {
           })
       },
       openDocument: async (path: string): Promise<McpDocumentSummary> => {
-        const normalized = normalizePath(path)
+        const normalized = normalizePath(toVaultPath(vaultBase(this), path))
         const file = this.app.vault.getAbstractFileByPath(normalized)
         if (!(file instanceof TFile)) {
           throw new Error(`Design file not found: ${normalized}`)
         }
-        const leaf = this.app.workspace.getLeaf('tab')
-        await leaf.openFile(file)
-        return { path: file.path, name: file.name, open: true, active: true, dirty: false }
+        // A file already in a tab is activated, not opened a second time. Another tab keeps its unsaved changes.
+        let leaf = this.app.workspace
+          .getLeavesOfType(VIEW_TYPE)
+          .find((l) => l.view instanceof DesignView && l.view.file?.path === normalized)
+        if (!leaf) {
+          leaf = this.app.workspace.getLeaf('tab')
+          await leaf.openFile(file)
+        }
+        this.app.workspace.setActiveLeaf(leaf, { focus: true })
+        const active = this.app.workspace.getActiveViewOfType(DesignView)?.file?.path === normalized
+        const view = leaf.view instanceof DesignView ? leaf.view : undefined
+        return { path: file.path, name: file.name, open: true, active, dirty: view?.isDirty() ?? false }
       },
       closeDocument: async (path: string, unsaved = 'error'): Promise<void> => {
         const normalized = normalizePath(path)
@@ -299,14 +308,20 @@ export default class OpenPencilPlugin extends Plugin {
           throw new Error(`Design file not found: ${normalized}`)
         }
       },
-      listRecentDocuments: (): string[] => {
-        return this.app.workspace
-          .getLastOpenFiles()
-          .filter(
-            (p) =>
-              (p.toLowerCase().endsWith('.fig') || p.toLowerCase().endsWith('.pen')) &&
-              this.app.vault.getAbstractFileByPath(p) instanceof TFile,
-          )
+      listRecentDocuments: (): McpRecentFile[] => {
+        // Obsidian's own recent list (its order is taken as newest first). Hidden folders and missing files are dropped.
+        const seen = new Set<string>()
+        const out: McpRecentFile[] = []
+        for (const p of this.app.workspace.getLastOpenFiles()) {
+          if (seen.has(p) || p.split('/').some((part) => part.startsWith('.'))) continue
+          if (!(p.toLowerCase().endsWith('.fig') || p.toLowerCase().endsWith('.pen'))) continue
+          const file = this.app.vault.getAbstractFileByPath(p)
+          if (!(file instanceof TFile)) continue
+          seen.add(p)
+          out.push({ path: file.path, name: file.name, updated_at: new Date(file.stat.mtime).toISOString() })
+          if (out.length === 20) break
+        }
+        return out
       },
       undo: async (path?: string): Promise<boolean> => {
         const view = path ? findOpenView(path) : this.app.workspace.getActiveViewOfType(DesignView)
@@ -776,6 +791,16 @@ function copyText(text: string): boolean {
 function vaultBase(plugin: OpenPencilPlugin): string {
   const adapter = plugin.app.vault.adapter as { getBasePath?: () => string }
   return adapter.getBasePath?.() ?? ''
+}
+
+/**
+ * The stdio bin sends document paths as absolute paths on this computer (the SDK resolves them), but Obsidian looks
+ * files up by vault-relative path. Strips the vault folder when present; other paths pass through unchanged.
+ */
+function toVaultPath(base: string, path: string): string {
+  const p = path.replace(/\\/g, '/')
+  const root = base.replace(/\\/g, '/').replace(/\/+$/, '')
+  return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
 }
 
 class OpenPencilSettingTab extends PluginSettingTab {

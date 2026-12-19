@@ -8,6 +8,13 @@ export interface McpDocumentSummary {
   dirty: boolean
 }
 
+/** One recently used design file, in the shape list_recent_documents declares (`files`, newest first). */
+export interface McpRecentFile {
+  path: string
+  name: string
+  updated_at: string
+}
+
 export interface McpHost {
   listDocuments(): McpDocumentSummary[]
   openDocument(path: string): Promise<McpDocumentSummary>
@@ -15,7 +22,7 @@ export interface McpHost {
   activateDocument(path: string): Promise<void>
   createDocument(path: string): Promise<McpDocumentSummary>
   saveDocument(path: string): Promise<void>
-  listRecentDocuments(): string[]
+  listRecentDocuments(): McpRecentFile[]
   undo(path?: string): Promise<boolean>
   redo(path?: string): Promise<boolean>
   getSettings(): Record<string, unknown>
@@ -84,7 +91,7 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
       }
 
       case 'list_recent_documents':
-        result = { documents: host.listRecentDocuments() }
+        result = { files: host.listRecentDocuments() }
         break
 
       case 'undo': {

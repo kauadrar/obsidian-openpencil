@@ -1,12 +1,14 @@
-// The RPC router for the stdio bin (spec 34). Document commands work on the vault's files on disk. Core tools run on the
-// document the call names (its document_id or path, under the vault), and save back when they change it. Live-only tools
-// go to the running plugin when Obsidian is open. The router takes its dependencies as arguments, so it loads on its own
-// and the test runner can exercise the whole flow without starting the bin.
+// The RPC router for the stdio bin. Document commands go to the running plugin when its endpoint answers, so the open
+// tabs are the ones that change; with Obsidian closed they work on the vault's files on disk. Core tools run on the
+// document the call names (live when Obsidian is open, else on disk, saved back when changed). The router takes its
+// dependencies as arguments, so it loads on its own and the test runner can exercise the whole flow without the bin.
 
 import type { Route } from './route-types'
+import type { RecentFile } from './vault-files'
 
 export interface VaultOps {
   listDesignFiles: () => string[]
+  listRecentFiles: () => RecentFile[]
   createDocumentFile: (name: string, bytes: Uint8Array) => string
   readDocumentFile: (name: unknown) => { file: string; data: Uint8Array }
   writeDocumentFile: (file: string, data: Uint8Array) => void
@@ -22,6 +24,7 @@ export interface RouterDeps {
   executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
 }
 
+/** Document commands: live when Obsidian answers, else on disk. */
 export const DOCUMENT_FILE_COMMANDS: ReadonlySet<string> = new Set([
   'create_document',
   'open_document',
@@ -30,6 +33,9 @@ export const DOCUMENT_FILE_COMMANDS: ReadonlySet<string> = new Set([
   'list_documents',
   'list_recent_documents',
 ])
+
+export const OPEN_CLOSED_MESSAGE =
+  'Obsidian is not running, so no tab was opened. Calls that pass document_id still work on the file on disk.'
 
 /** Splits an RPC body into the tool, its arguments and the document it names. */
 function unwrap(body: Record<string, unknown>): { command: string; tool: string; args: Record<string, unknown>; document: unknown } {
@@ -42,21 +48,37 @@ function unwrap(body: Record<string, unknown>): { command: string; tool: string;
   return { command, tool: command, args: outer, document: outer.document_id ?? outer.path }
 }
 
-/** A document command, answered on disk. */
+/**
+ * The app's result from a plugin's MCP reply. The plugin answers with `content` text holding the JSON of its result;
+ * an `isError` reply becomes a thrown error with the plugin's message.
+ */
+export function appResult(mcp: unknown): unknown {
+  const reply = (mcp ?? {}) as { isError?: boolean; content?: Array<{ text?: string }> }
+  const text = reply.content?.[0]?.text ?? ''
+  if (reply.isError) throw new Error(text || 'Plugin error')
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+/** A document command, answered on disk (Obsidian is closed). */
 async function documentCommand(deps: RouterDeps, command: string, args: Record<string, unknown>): Promise<unknown> {
   const { vault } = deps
   switch (command) {
     case 'list_documents':
       return { documents: vault.listDesignFiles().map((path) => ({ path, name: path.split('/').pop(), open: false, active: false, dirty: false })) }
     case 'list_recent_documents':
-      return { documents: vault.listDesignFiles() }
+      return { files: vault.listRecentFiles() }
     case 'create_document': {
       const path = vault.createDocumentFile(String(args.path ?? args.name ?? args.file ?? ''), await deps.blankDocument())
-      return { path, name: path.split('/').pop(), open: true, active: true, dirty: false }
+      return { path, name: path.split('/').pop(), open: false, active: false, dirty: false }
     }
     case 'open_document': {
-      const { file } = vault.readDocumentFile(args.path ?? args.document_id ?? args.file)
-      return { path: file, opened: true }
+      // No tab can open with Obsidian closed, so this never reports success. A missing file still says so by name.
+      vault.readDocumentFile(args.path ?? args.document_id ?? args.file)
+      throw new Error(OPEN_CLOSED_MESSAGE)
     }
     case 'save_document': {
       // Documents are saved as they change (a core tool writes the file back), so saving confirms the file is there.
@@ -73,12 +95,13 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
 /** One RPC from the tool layer. */
 export async function routeRpc(deps: RouterDeps, port: number, body: Record<string, unknown>): Promise<unknown> {
   const { command, tool, args, document } = unwrap(body)
+  const live = await deps.liveReachable(port)
 
   if (command !== 'tool' && DOCUMENT_FILE_COMMANDS.has(command)) {
+    if (live) return { ok: true, result: appResult(await deps.callLive(port, command, args)) }
     return { ok: true, result: await documentCommand(deps, command, args) }
   }
 
-  const live = await deps.liveReachable(port)
   const route = deps.routeTool(tool, live)
   if (route.kind === 'live') {
     const liveArgs = command === 'tool' && document !== undefined ? { ...args, document_id: document } : args

@@ -47,8 +47,10 @@ test('create, edit, save and list a .fig through the spawned stdio bin, anywhere
   const again = startBin(bin, port)
   try {
     await again.initialize()
+    // Obsidian is closed here, so no tab can open: open_document must say so, not report success.
     const opened = await again.tool('open_document', { path: docPath })
-    assert.equal(opened.isError, false, opened.text)
+    assert.equal(opened.isError, true)
+    assert.match(opened.text, /Obsidian is not running, so no tab was opened/)
     const tree = await again.tool('get_page_tree', { document_id: docPath })
     assert.match(tree.text, /"name": "Hello"/, 'the reopened file still has the TEXT shape')
   } finally {

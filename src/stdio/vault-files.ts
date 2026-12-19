@@ -1,7 +1,7 @@
 // Document files for the stdio bin (spec 34), on disk under the vault root. The bin works on .fig and .pen files
 // anywhere in the vault: no Design folder. Nothing here needs Obsidian running. Node-only.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 const DESIGN_EXTENSIONS = new Set(['.fig', '.pen'])
 
@@ -35,6 +35,29 @@ export function listDesignFiles(vaultRoot: string): string[] {
   }
   walk(root)
   return out.sort()
+}
+
+/** One design file on disk, as list_recent_documents declares it. */
+export interface RecentFile {
+  path: string
+  name: string
+  updated_at: string
+}
+
+/**
+ * The newest design files on disk, by modified time, newest first, at most 20. With Obsidian closed there is no
+ * open order, so this is the file's own modified time (the reply says so).
+ */
+export function listRecentDesignFiles(vaultRoot: string): RecentFile[] {
+  const root = resolve(vaultRoot)
+  return listDesignFiles(root)
+    .map((path) => {
+      const stat = statSync(join(root, path))
+      return { path, name: basename(path), updated_at: stat.mtime.toISOString(), mtimeMs: stat.mtimeMs }
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+    .slice(0, 20)
+    .map(({ path, name, updated_at }) => ({ path, name, updated_at }))
 }
 
 /** Creates an empty document file if it is not there. Returns its vault-relative path. Throws if it already exists. */
