@@ -27,6 +27,7 @@ import { loadEditorBlobs, type LoadedEditor } from './android/blob-loader'
 import { readEditorFiles } from './android/editor-files'
 import { withTimeout } from './timeout'
 import { buildClientConfig } from './mcp/client-config'
+import { toVaultPath } from './mcp/vault-path'
 import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile } from './mcp/adapter'
 import type { McpServerController, McpServerStatus } from './mcp/server'
 
@@ -286,7 +287,8 @@ export default class OpenPencilPlugin extends Plugin {
         throw new Error(`Document is not open: ${normalized}`)
       },
       createDocument: async (path: string): Promise<McpDocumentSummary> => {
-        const normalized = normalizePath(path.endsWith('.fig') || path.endsWith('.pen') ? path : `${path}.fig`)
+        const vaultPath = toVaultPath(vaultBase(this), path)
+        const normalized = normalizePath(vaultPath.endsWith('.fig') || vaultPath.endsWith('.pen') ? vaultPath : `${vaultPath}.fig`)
         if (this.app.vault.getAbstractFileByPath(normalized)) {
           throw new Error(`File already exists: ${normalized}`)
         }
@@ -793,15 +795,6 @@ function vaultBase(plugin: OpenPencilPlugin): string {
   return adapter.getBasePath?.() ?? ''
 }
 
-/**
- * The stdio bin sends document paths as absolute paths on this computer (the SDK resolves them), but Obsidian looks
- * files up by vault-relative path. Strips the vault folder when present; other paths pass through unchanged.
- */
-function toVaultPath(base: string, path: string): string {
-  const p = path.replace(/\\/g, '/')
-  const root = base.replace(/\\/g, '/').replace(/\/+$/, '')
-  return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : p
-}
 
 class OpenPencilSettingTab extends PluginSettingTab {
   constructor(app: App, private plugin: OpenPencilPlugin) {
