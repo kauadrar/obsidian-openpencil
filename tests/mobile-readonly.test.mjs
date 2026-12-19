@@ -33,7 +33,6 @@ test('a mobile (previewOnly) editor refuses every edit from shortcuts, menus and
       const data = await mod.createBlankFig('Mobile')
       const m = await mod.mountEditor(host, { data, fileName: 'mobile.fig', extension: 'fig', onChange() {}, onSaveRequest() {}, previewOnly: true })
       const ed = m.editor
-      await new Promise((r) => setTimeout(r, 800))
       const page0 = ed.state.currentPageId
       const rect = ed.graph.createNode('RECTANGLE', page0, { name: 'R', x: 10, y: 10, width: 50, height: 50 })
       ed.select([rect.id])
@@ -48,7 +47,6 @@ test('a mobile (previewOnly) editor refuses every edit from shortcuts, menus and
       // A Delete key press reaches the window; the editor's keyboard is off on mobile and read-only refuses edits.
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', metaKey: true, bubbles: true }))
-      await new Promise((r) => setTimeout(r, 200))
       return { readOnly: ed.state.hostRestrictions.readOnly, layerEdits: ed.state.hostRestrictions.layerEdits, pathEdits: ed.state.hostRestrictions.pathEdits, tools: [...ed.state.hostRestrictions.tools ?? []].sort(), unchanged: snapshot() === before, rectStillThere: !!ed.graph.getNode(rect.id) }
     })
     assert.equal(out.readOnly, true)
