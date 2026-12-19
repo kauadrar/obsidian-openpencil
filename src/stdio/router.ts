@@ -66,6 +66,40 @@ export function appResult(mcp: unknown): unknown {
   }
 }
 
+/**
+ * The plain output of a core tool, from the plugin's MCP reply (spec 38). The plugin wraps each result as MCP content:
+ * JSON text, or an image block for export_image. registerTools wraps the router's value once more, so this returns
+ * the tool's own output, the same shape the disk path returns: an image as { mimeType, base64, byteLength }, other
+ * results as their parsed JSON, and text that is not JSON as the text. An `isError` reply throws the plugin's message.
+ */
+export function coreOutput(mcp: unknown): unknown {
+  const reply = (mcp ?? {}) as { isError?: boolean; content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }> }
+  const blocks = Array.isArray(reply.content) ? reply.content : []
+  if (blocks.length === 0) throw new Error('The plugin returned no result for this tool')
+  if (reply.isError) throw new Error(pluginErrorText(blocks[0].text))
+  // registerTools sends one image block per result, so the first image is the output; a text block beside it is not sent.
+  const image = blocks.find((b) => b.type === 'image' && typeof b.data === 'string')
+  if (image) return { mimeType: image.mimeType, base64: image.data, byteLength: Buffer.byteLength(image.data as string, 'base64') }
+  const text = blocks[0].text ?? ''
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+/** The message in a plugin error reply: its JSON `error` field when it has one, else the text itself. */
+function pluginErrorText(text: string | undefined): string {
+  if (!text) return 'Plugin error'
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown }
+    if (typeof parsed.error === 'string' && parsed.error) return parsed.error
+  } catch {
+    // Not JSON: the text is the message.
+  }
+  return text
+}
+
 /** A document command, answered on disk (Obsidian is closed). */
 async function documentCommand(deps: RouterDeps, command: string, args: Record<string, unknown>): Promise<unknown> {
   const { vault } = deps
@@ -110,7 +144,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   const route = deps.routeTool(tool, live)
   if (route.kind === 'live') {
     const liveArgs = command === 'tool' && document !== undefined ? { ...args, document_id: document } : args
-    return { ok: true, result: await deps.callLive(port, tool, liveArgs) }
+    return { ok: true, result: coreOutput(await deps.callLive(port, tool, liveArgs)) }
   }
   if (route.kind === 'unavailable') throw new Error(route.message)
 
