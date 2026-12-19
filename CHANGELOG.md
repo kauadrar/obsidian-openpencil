@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.4](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.3...0.5.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* **mcp:** list_recent_documents returns the declared files key ([d786152](https://github.com/kauadrar/obsidian-openpencil/commit/d786152dbdd76c881b8ec2bb624e5f0342982605))
+* **plugin:** create_document strips the vault folder from absolute paths ([d5f710d](https://github.com/kauadrar/obsidian-openpencil/commit/d5f710d40cc69390de96d35ce3386a130683a781))
+* **stdio:** export_image rasterises closed files with the core renderer ([d16d426](https://github.com/kauadrar/obsidian-openpencil/commit/d16d4269be687e081a487d0d4ead7d9137dccdba))
+* **stdio:** export_image works on the open editor and the headless path ([62dc31c](https://github.com/kauadrar/obsidian-openpencil/commit/62dc31c0e13de40a2e551d90ca77104126e19466))
+* **stdio:** open_document opens the tab, and never reports success closed ([1864bb9](https://github.com/kauadrar/obsidian-openpencil/commit/1864bb952a71a17ca65d4c17cf9f37f58a86c49c))
+
 ## [0.5.3](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.2...0.5.3) (2026-11-29)
 
 
