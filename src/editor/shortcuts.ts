@@ -2,8 +2,8 @@ import type { Editor } from '@open-pencil/core'
 import { useTypography } from '@open-pencil/vue/controls/typography'
 import { editorCommandShortcuts, useEditorCommands, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { hasDocumentTextSelection, type EditorShortcut } from '@open-pencil/vue/editor/keyboard'
-import { copySelection, currentPointerCanvasPoint, cutSelection, pasteProperties, pasteSelection } from './clipboard'
-import { pasteAnchor, replaceNotice, replaceSelectionFor } from './paste-rules'
+import { copySelection, currentPointerCanvasPoint, cutSelection, pasteProperties, pasteSelection, pasteToReplace } from './clipboard'
+import { pasteAnchor } from './paste-rules'
 import type { Notify } from './context'
 
 const COMMAND_SHORTCUTS: readonly EditorCommandId[] = [
@@ -86,15 +86,7 @@ export function createAppShortcuts(editor: Editor, onSave: () => void, notify?: 
     {
       id: 'paste-to-replace',
       keys: 'Mod+Shift+R',
-      run: () => {
-        // With nothing selected, paste to replace behaves as Paste here (spec 46).
-        const count = editor.state.selectedIds.size
-        if (replaceSelectionFor(count)) {
-          const note = replaceNotice(count)
-          if (note) notify?.(note)
-        }
-        void pasteSelection(editor, pasteAnchor(currentPointerCanvasPoint()), replaceSelectionFor(count))
-      },
+      run: () => void pasteToReplace(editor, pasteAnchor(currentPointerCanvasPoint()), notify ?? undefined),
     },
     { id: 'text-bold', keys: 'Mod+B', run: () => typography.toggleBold() },
     { id: 'text-italic', keys: 'Mod+I', run: () => typography.toggleItalic() },

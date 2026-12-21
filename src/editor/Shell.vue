@@ -21,7 +21,8 @@ import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model'
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
-import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, setPointerCanvasPoint } from './clipboard'
+import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
+import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
 import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
@@ -97,48 +98,23 @@ function buildContextMenu(event: MouseEvent, cursorPos?: { x: number; y: number 
   // Mobile is read-only (spec 25): no menu offers an edit action, so none is shown.
   if (props.previewOnly) return
   if (!showContextMenu) return
-  const hasSelection = props.editor.state.selectedIds.size > 0
-  const clipboardGroup: ContextMenuEntry[] = [
-    {
-      label: 'Copy',
-      shortcut: formatShortcut('Mod+C'),
-      disabled: !hasSelection,
-      action: () => void copySelection(props.editor),
-    },
-    {
-      label: 'Cut',
-      shortcut: formatShortcut('Mod+X'),
-      disabled: !hasSelection,
-      action: () => void cutSelection(props.editor),
-    },
-    {
-      label: 'Paste',
-      shortcut: formatShortcut('Mod+V'),
-      action: () => void pasteSelection(props.editor, cursorPos),
-    },
-    {
-      label: 'Copy as',
-      sub: [
-        {
-          label: 'Copy as SVG',
-          disabled: !hasSelection,
-          action: () => void copySelectionAsSVG(props.editor, notify ?? undefined),
-        },
-        {
-          label: 'Copy as PNG',
-          disabled: !hasSelection,
-          action: () => void copySelectionAsPNG(props.editor, notify ?? undefined),
-        },
-      ],
-    },
-    { separator: true },
-  ]
-  // Several layers can be renamed with a pattern (spec 47); one layer is renamed inline in Layers.
   const selectedCount = props.editor.state.selectedIds.size
-  const renameGroup: ContextMenuEntry[] =
-    openBatchRename && selectedCount > 1
-      ? [{ label: `Rename ${selectedCount} layers`, action: () => openBatchRename() }, { separator: true }]
-      : []
+  const clipboardGroup = clipboardMenuEntries({
+    hasSelection: selectedCount > 0,
+    format: formatShortcut,
+    actions: {
+      copy: () => void copySelection(props.editor),
+      cut: () => void cutSelection(props.editor),
+      copySVG: () => void copySelectionAsSVG(props.editor, notify ?? undefined),
+      copyPNG: () => void copySelectionAsPNG(props.editor, notify ?? undefined),
+      pasteHere: () => void pasteSelection(props.editor, cursorPos),
+      pasteToReplace: () => void pasteToReplace(props.editor, cursorPos, notify ?? undefined),
+      copyProperties: () => void copySelection(props.editor, true),
+      pasteProperties: () => void pasteProperties(props.editor, notify ?? undefined),
+    },
+  })
+  // Several layers can be renamed with a pattern (spec 47); one layer is renamed inline in Layers.
+  const renameGroup = renameMenuEntries(selectedCount, openBatchRename)
   const entries = canvasMenu.value.map((entry) => {
     if (entry.separator) return entry
     const node = props.editor.getSelectedNode()

@@ -5,7 +5,7 @@ import { exportBounds, MAX_RASTER_PIXELS, oversizedRaster, rasterSize } from '@o
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import type { Notify, WriteExport } from './context'
 import { buildExportFileName } from './export-name'
-import { COPY_PROPERTIES_FIRST, propertiesNotice } from './paste-rules'
+import { COPY_PROPERTIES_FIRST, propertiesNotice, replaceNotice, replaceSelectionFor } from './paste-rules'
 
 let lastCopied: ClipboardSnapshot | null = null
 let lastProperties: ClipboardSnapshot | null = null
@@ -95,6 +95,14 @@ export async function pasteSelection(editor: Editor, cursorPos?: Vector, replace
   if (lastCopied) {
     await editor.pasteSnapshot(lastCopied, cursorPos, replaceSelection ? { replaceSelection: true } : undefined)
   }
+}
+
+/** Paste to replace (spec 46): replaces the selection; with nothing selected it pastes here. Notes when several layers were replaced. */
+export async function pasteToReplace(editor: Editor, cursorPos?: Vector, notify?: Notify): Promise<void> {
+  const count = editor.state.selectedIds.size
+  const note = replaceNotice(count)
+  if (note) notify?.(note)
+  await pasteSelection(editor, cursorPos, replaceSelectionFor(count))
 }
 
 /** Pastes the copied look onto the selected layers, and says how many took it (spec 46). */
