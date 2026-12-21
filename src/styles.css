@@ -2646,3 +2646,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A labelled field that needs the full panel width: its label plus a select never fit a half-width grid cell,
+   which cut "Optical size" down to "Autc" (spec 45). */
+.op-shell .op-field-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.op-shell .op-field-row > .op-field {
+  width: 100%;
+  min-width: 0;
+}
+.op-shell .op-field-row .op-field-label {
+  flex: none;
+  white-space: nowrap;
+}
+.op-shell .op-field-row select {
+  min-width: 0;
+}

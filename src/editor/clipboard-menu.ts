@@ -24,9 +24,9 @@ export interface ClipboardMenuOptions {
 
 /**
  * Copy, Cut and Copy as, then Paste here and Paste to replace, then Copy properties and Paste
- * properties, each group closed by a separator. Paste to replace stays enabled with nothing selected:
- * it then pastes here (spec 46). Paste properties stays enabled with a selection even when nothing
- * was copied, so the "Copy properties first" note can say so.
+ * properties, each group closed by a separator. Paste to replace needs a selection: with nothing
+ * selected it is disabled, as OpenPencil's menu shows it. Paste properties stays enabled with a
+ * selection even when nothing was copied, so the "Copy properties first" note can say so.
  */
 export function clipboardMenuEntries(opts: ClipboardMenuOptions): ContextMenuEntry[] {
   const { hasSelection, format, actions } = opts
@@ -42,7 +42,7 @@ export function clipboardMenuEntries(opts: ClipboardMenuOptions): ContextMenuEnt
     },
     { separator: true },
     { label: 'Paste here', shortcut: format('Mod+V'), action: actions.pasteHere },
-    { label: 'Paste to replace', shortcut: format('Mod+Shift+R'), action: actions.pasteToReplace },
+    { label: 'Paste to replace', shortcut: format('Mod+Shift+R'), disabled: !hasSelection, action: actions.pasteToReplace },
     { separator: true },
     { label: 'Copy properties', shortcut: format('Mod+Alt+C'), disabled: !hasSelection, action: actions.copyProperties },
     { label: 'Paste properties', shortcut: format('Mod+Alt+V'), disabled: !hasSelection, action: actions.pasteProperties },

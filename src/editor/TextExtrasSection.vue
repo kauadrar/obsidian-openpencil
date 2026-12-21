@@ -78,7 +78,7 @@ function setMaxLines(lines: number) {
           @commit="(v: number) => setAxis(axis.tag, v)"
         />
       </div>
-      <div v-if="hasOpticalSize" class="op-grid2" style="margin-top: 4px">
+      <div v-if="hasOpticalSize" class="op-field-row" style="margin-top: 4px">
         <label class="op-field" title="Optical size">
           <span class="op-field-label">Optical size</span>
           <select

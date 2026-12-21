@@ -46,16 +46,19 @@ test('shortcuts shown on the items are the bound keys', () => {
   assert.equal(byLabel['Paste properties'], 'Mod+Alt+V')
 })
 
-test('with nothing selected, copy, cut, copy as and the properties items are disabled', () => {
+test('with nothing selected, copy, cut, copy as, paste to replace and the properties items are disabled', () => {
   const byLabel = Object.fromEntries(menu(false).filter((e) => !e.separator).map((e) => [e.label, e]))
-  for (const label of ['Copy', 'Cut', 'Copy properties', 'Paste properties']) assert.equal(byLabel[label].disabled, true, label)
+  for (const label of ['Copy', 'Cut', 'Paste to replace', 'Copy properties', 'Paste properties']) {
+    assert.equal(byLabel[label].disabled, true, label)
+  }
   assert.deepEqual(byLabel['Copy as'].sub.map((e) => e.disabled), [true, true])
 })
 
-test('paste items stay enabled with nothing selected: paste to replace then pastes here', () => {
+test('paste here stays enabled with nothing selected: it pastes at the pointer', () => {
   const byLabel = Object.fromEntries(menu(false).filter((e) => !e.separator).map((e) => [e.label, e]))
   assert.equal(byLabel['Paste here'].disabled, undefined)
-  assert.equal(byLabel['Paste to replace'].disabled, undefined)
+  // Paste to replace needs a selection, as OpenPencil's menu shows it.
+  assert.equal(byLabel['Paste to replace'].disabled, true)
 })
 
 test('each item runs its own action', () => {
