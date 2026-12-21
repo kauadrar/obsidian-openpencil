@@ -31,6 +31,7 @@ import FillField from './FillField.vue'
 import BindableValueRow from './BindableValueRow.vue'
 import PageVariables from './PageVariables.vue'
 import ComponentProperties from './ComponentProperties.vue'
+import ComponentAuthoring from './ComponentAuthoring.vue'
 import FramePresetSelect from './FramePresetSelect.vue'
 import FramePresetsPanel from './FramePresetsPanel.vue'
 import { readIcon } from '@open-pencil/scene-graph/icons'
@@ -1044,6 +1045,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
       </section>
 
       <ComponentProperties v-if="!isMulti && node && (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET')" />
+      <ComponentAuthoring v-if="!isMulti && node && (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET')" />
       <InstanceProperties v-if="!isMulti && node && node.type === 'INSTANCE'" />
       <EffectsSection />
       <ExportSection />
