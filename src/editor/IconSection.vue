@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Design panel's Icon section (spec 44): for a selected icon, its preview and name, a swap search,
 // its tint colour, its set options, Reset when its paths were edited, and Detach. Shown only for an icon.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 import { iconOptionApplies } from '@open-pencil/core/icons'
 import { useIcon, useIconSearch } from '@open-pencil/vue/controls/icon'
@@ -26,6 +26,7 @@ const swapResults = computed(() =>
 
 const swapOpen = ref(false)
 const error = ref<string | null>(null)
+const swapWrap = ref<HTMLElement | null>(null)
 
 // Previews for the swap results are drawn as they come into view.
 watch(visible, (names) => want(names))
@@ -34,6 +35,27 @@ function toggleSwap() {
   swapOpen.value = !swapOpen.value
   if (swapOpen.value) void loadSets()
 }
+
+/** Escape closes the swap search without applying anything, as OpenPencil's does. */
+function onSwapKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  swapOpen.value = false
+}
+
+// A click anywhere outside the panel closes it, so it never sits open over the panel.
+function onDocumentPointerDown(event: PointerEvent) {
+  if (!swapOpen.value) return
+  const wrap = swapWrap.value
+  if (wrap && event.target instanceof Node && wrap.contains(event.target)) return
+  swapOpen.value = false
+}
+watch(swapOpen, (open) => {
+  if (open) document.addEventListener('pointerdown', onDocumentPointerDown, true)
+  else document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+})
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown, true))
 
 async function pick(next: string) {
   error.value = null
@@ -59,7 +81,28 @@ function setOpacity(a: number) {
   <section v-if="frameId" class="op-prop op-icon-section">
     <div class="op-prop-head">
       <span>Icon</span>
-      <button type="button" class="op-text-btn" :disabled="disabled" @click="toggleSwap">Swap icon</button>
+      <!-- The swap panel is absolutely positioned, so it needs a positioned wrapper; without one it escaped to the
+           page bottom, below the viewport, and the click looked like it did nothing. -->
+      <div ref="swapWrap" class="op-add-wrap">
+        <button type="button" class="op-text-btn" :aria-expanded="swapOpen" :disabled="disabled" @click="toggleSwap">
+          Swap icon
+        </button>
+        <div v-if="swapOpen" class="op-add-menu op-icon-swap" @keydown="onSwapKeydown">
+          <input v-model="query" class="op-icon-search" type="search" placeholder="Search icons" aria-label="Search icons" />
+          <div v-if="failed" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
+          <div v-else-if="loading" class="op-icon-status">Searching…</div>
+          <ul v-else class="op-icon-results" role="menu">
+            <li v-for="r in swapResults" :key="r.name">
+              <button type="button" role="menuitem" class="op-add-item" @click="pick(r.name)">
+                <img v-if="r.src" :src="r.src" alt="" />
+                <span>{{ r.name }}</span>
+              </button>
+            </li>
+          </ul>
+          <button v-if="hasMore" type="button" class="op-text-btn" @click="loadMore()">Show more</button>
+          <div v-if="error" class="op-prop-error" role="alert">{{ error }}</div>
+        </div>
+      </div>
     </div>
     <div class="op-icon-head">
       <img v-if="previewSrc" class="op-icon-preview" :src="previewSrc" :alt="name ?? 'Icon'" />
@@ -68,22 +111,6 @@ function setOpacity(a: number) {
     <div v-if="note" class="op-prop-note" role="status">{{ note }}</div>
 
     <fieldset :disabled="disabled" class="op-icon-controls">
-      <div v-if="swapOpen" class="op-add-menu">
-        <input v-model="query" class="op-icon-search" type="search" placeholder="Search icons" aria-label="Search icons" />
-        <div v-if="failed" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
-        <div v-else-if="loading" class="op-icon-status">Searching…</div>
-        <ul v-else class="op-icon-results" role="menu">
-          <li v-for="r in swapResults" :key="r.name">
-            <button type="button" role="menuitem" class="op-add-item" @click="pick(r.name)">
-              <img v-if="r.src" :src="r.src" alt="" />
-              <span>{{ r.name }}</span>
-            </button>
-          </li>
-        </ul>
-        <button v-if="hasMore" type="button" class="op-text-btn" @click="loadMore()">Show more</button>
-        <div v-if="error" class="op-prop-error" role="alert">{{ error }}</div>
-      </div>
-
       <div v-if="color" class="op-paint">
         <ColorField :color="color" :opacity="color.a" @color="setTint" @opacity="setOpacity" />
       </div>

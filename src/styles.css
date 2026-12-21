@@ -2595,3 +2595,54 @@
   color: var(--op-text);
   font-size: 11px;
 }
+
+/* Icon section (spec 44). The section had no rule of its own, and .op-text-btn - used by Swap icon, Show more,
+   Reset to the original icon and Detach icon - had none either, so those links were unstyled text. */
+.op-shell .op-icon-section {
+  min-width: 0;
+}
+.op-shell .op-text-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--op-accent);
+  padding: 2px 0;
+  white-space: nowrap;
+}
+.op-shell .op-text-btn:hover {
+  text-decoration: underline;
+}
+.op-shell .op-text-btn:disabled {
+  color: var(--op-text-faint);
+  cursor: default;
+  text-decoration: none;
+}
+/* The swap search is a list, not a one-word menu: it needs its own width and a scrollable result area. */
+.op-shell .op-icon-swap {
+  width: 230px;
+  min-width: 230px;
+  max-width: min(280px, calc(100vw - 32px));
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.op-shell .op-icon-swap .op-icon-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+.op-shell .op-icon-swap .op-icon-results {
+  max-height: 220px;
+}
+.op-shell .op-icon-swap .op-add-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.op-shell .op-icon-swap .op-add-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -28,6 +28,7 @@ jobs:
       - run: npm run check:layout
       - run: npm run check:blend
       - run: npm run check:export
+      - run: npm run check:icons
       - uses: actions/upload-artifact@v7
         with:
           name: plugin
