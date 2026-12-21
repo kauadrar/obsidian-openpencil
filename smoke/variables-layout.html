@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Variables dialog layout check</title>
+  <link rel="stylesheet" href="../src/styles.css" />
+  <style>
+    body { margin: 0; font-family: system-ui; --background-primary:#fff; --background-secondary:#f6f6f6;
+      --background-modifier-border:#ddd; --background-modifier-hover:#eee; --text-normal:#111; --text-muted:#777;
+      --text-error:#c00; --text-accent:#7c3aed; --interactive-accent:#7c3aed; --text-on-accent:#fff;
+      --radius-m:8px; --radius-s:4px; --size-4-1:4px; --size-4-2:8px; --size-4-3:12px; --size-4-4:16px;
+      --size-4-8:32px; --font-ui-smaller:12px; --font-ui-small:13px; --font-medium:500; --font-semibold:600; }
+    #host { height: 100vh }
+    /* A stand-in for Obsidian's modal shell, so the dialog is measured in its real container. */
+    .op-variables-modal { position: fixed; inset: 10px auto auto 10px; max-height: 92vh; overflow: auto;
+      padding: 16px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); }
+  </style>
+</head>
+<body>
+  <div id="host" class="openpencil-host"></div>
+  <div id="modal" class="op-variables-modal"></div>
+  <script type="module">
+    const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+    const host = document.getElementById('host')
+    const blank = await mod.createBlankFig('variables-check')
+    const mounted = await mod.mountEditor(host, {
+      data: blank, fileName: 'variables-check.fig', extension: 'fig',
+      onChange() {}, onSaveRequest() {}, showContextMenu() {}, notify() {},
+    })
+    const editor = mounted.editor
+    window.smokeEditor = editor
+    editor.addCollection({
+      id: 'col:check', name: 'Theme', modes: [{ modeId: 'mode-1', name: 'Light' }],
+      defaultModeId: 'mode-1', variableIds: [],
+    })
+    editor.addMode('col:check', 'Dark')
+    editor.addMode('col:check', 'Mode 3')
+    // The SDK names added modes itself, so read the ids back instead of guessing them.
+    const modeIds = editor.getCollection('col:check').modes.map((m) => m.modeId)
+    const perMode = (values) => Object.fromEntries(modeIds.map((id, i) => [id, values[i % values.length]]))
+    editor.addVariable({
+      id: 'var:brand', name: 'Brand/Primary', type: 'COLOR', collectionId: 'col:check',
+      valuesByMode: perMode([
+        { r: 0.2, g: 0.4, b: 0.9, a: 1 }, { r: 0.9, g: 0.4, b: 0.2, a: 1 }, { r: 0.4, g: 0.9, b: 0.4, a: 1 },
+      ]),
+      description: '', hiddenFromPublishing: false,
+    })
+    editor.addVariable({
+      id: 'var:space', name: 'Spacing/Small', type: 'FLOAT', collectionId: 'col:check',
+      valuesByMode: perMode([4, 8, 12]), description: '', hiddenFromPublishing: false,
+    })
+    mod.mountVariablesDialog(document.getElementById('modal'), editor, {
+      readOnly: false, pickTokenFile: async () => null, saveTokenFiles: async () => 'nowhere',
+    })
+    await new Promise((r) => setTimeout(r, 400))
+    window.ready = true
+  </script>
+</body>
+</html>

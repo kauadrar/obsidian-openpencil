@@ -1,7 +1,7 @@
 // Spec 39: the Variables dialog's pure helpers (filter, names, file names, mode removal, token check).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterVariables, holdsTokens, modeRemovalError, variableNameError } from '../src/editor/variables-dialog.ts'
+import { filterVariables, holdsTokens, modeAttributeError, modeConditionKind, modeRemovalError, variableNameError } from '../src/editor/variables-dialog.ts'
 
 const VARS = [
   { id: '1', name: 'Brand/Primary', type: 'COLOR' },
@@ -38,4 +38,24 @@ test('holdsTokens is false for a file with no collections or composites', () => 
   assert.equal(holdsTokens({ collections: [], composites: [] }), false)
   assert.equal(holdsTokens({ collections: [{}], composites: [] }), true)
   assert.equal(holdsTokens({ collections: [], composites: [{}] }), true)
+})
+
+test('modeAttributeError accepts an HTML attribute name and refuses anything a selector would need escaped', () => {
+  assert.equal(modeAttributeError(''), null, 'empty clears the attribute')
+  assert.equal(modeAttributeError('   '), null)
+  assert.equal(modeAttributeError('data-theme'), null)
+  assert.equal(modeAttributeError('theme'), null)
+  assert.equal(modeAttributeError('_private'), null)
+  assert.equal(modeAttributeError('data-theme-2'), null)
+  assert.match(modeAttributeError('1bad') ?? '', /starting with a letter/)
+  assert.match(modeAttributeError('data theme') ?? '', /starting with a letter/)
+  assert.match(modeAttributeError('[data-theme]') ?? '', /starting with a letter/)
+})
+
+test('modeConditionKind reads a mode with no condition as switched manually', () => {
+  assert.equal(modeConditionKind(undefined), 'manual')
+  assert.equal(modeConditionKind(''), 'manual')
+  assert.equal(modeConditionKind('   '), 'manual')
+  assert.equal(modeConditionKind('[data-theme="dark"]'), 'custom')
+  assert.equal(modeConditionKind('@media (max-width: 640px)'), 'custom')
 })

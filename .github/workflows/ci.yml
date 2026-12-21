@@ -23,6 +23,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run smoke
+      - run: npm run check:variables
       - uses: actions/upload-artifact@v7
         with:
           name: plugin

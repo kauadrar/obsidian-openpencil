@@ -18,7 +18,10 @@ import ColorField from './ColorField.vue'
 import {
   filterVariables,
   holdsTokens,
+  modeAttributeError,
+  modeConditionKind,
   modeRemovalError,
+  NO_VARIABLES_TEXT,
   variableNameError,
   type VariableTypeFilter,
 } from './variables-dialog'
@@ -62,11 +65,31 @@ const shownVariables = computed(() => filterVariables(variables.value, '', typeF
 const newType = ref<VariableType>('COLOR')
 const editingCollection = ref('')
 const confirmDeleteCollection = ref(false)
+const switchAttribute = ref('')
+const attributeError = ref('')
+const conditionDrafts = ref<Record<string, string>>({})
+// Modes whose person picked Custom CSS but has not typed a condition yet, so the field stays open.
+const customModes = ref<string[]>([])
 
 const variableCount = computed(() => {
   void editor.state.sceneVersion
   return activeCollectionId.value ? editor.getVariablesForCollection(activeCollectionId.value).length : 0
 })
+
+// One line covers both an empty collection and a search with no hits, as OpenPencil's dialog does.
+const emptyText = NO_VARIABLES_TEXT
+
+// The switch attribute belongs to the active collection, so it follows the selection.
+watch(
+  activeCollectionId,
+  (id) => {
+    switchAttribute.value = (id && editor.getCollection(id)?.modeAttribute) || ''
+    attributeError.value = ''
+    conditionDrafts.value = {}
+    customModes.value = []
+  },
+  { immediate: true },
+)
 
 // Names in the active collection, for the duplicate-name check.
 function collectionNames(): string[] {
@@ -96,6 +119,11 @@ function commitCollectionName(id: string, value: string) {
   if (name) renameCollection(id, name)
 }
 
+function selectCollection(id: string) {
+  setActiveCollection(id)
+  confirmDeleteCollection.value = false
+}
+
 function deleteCollection() {
   if (!confirmDeleteCollection.value) {
     confirmDeleteCollection.value = true
@@ -103,6 +131,16 @@ function deleteCollection() {
   }
   removeCollection(activeCollectionId.value)
   confirmDeleteCollection.value = false
+}
+
+function commitSwitchAttribute(value: string) {
+  const collectionId = activeCollectionId.value
+  if (!collectionId) return
+  switchAttribute.value = value
+  const error = modeAttributeError(value)
+  attributeError.value = error ?? ''
+  if (error) return
+  editor.setModeAttribute(collectionId, value.trim() || undefined)
 }
 
 function removeModeChecked(modeId: string) {
@@ -150,6 +188,32 @@ function setNumber(id: string, modeId: string, raw: string) {
   if (raw.trim() !== '' && Number.isFinite(n)) updateVariableValue(id, modeId, n as never)
 }
 
+// Modes: a mode with no condition is switched by hand; one with a condition applies by itself in the browser.
+function conditionKind(modeId: string): string {
+  const mode = activeModes.value.find((m) => m.modeId === modeId)
+  return modeConditionKind(mode?.condition) === 'custom' || customModes.value.includes(modeId) ? 'custom' : 'manual'
+}
+
+function draftCondition(modeId: string): string {
+  const draft = conditionDrafts.value[modeId]
+  return draft ?? activeModes.value.find((m) => m.modeId === modeId)?.condition ?? ''
+}
+
+function setConditionKind(modeId: string, kind: string) {
+  if (kind === 'custom') {
+    if (!customModes.value.includes(modeId)) customModes.value = [...customModes.value, modeId]
+    return
+  }
+  customModes.value = customModes.value.filter((id) => id !== modeId)
+  conditionDrafts.value = { ...conditionDrafts.value, [modeId]: '' }
+  editor.setModeCondition(activeCollectionId.value, modeId, undefined)
+}
+
+function commitCondition(modeId: string, value: string) {
+  conditionDrafts.value = { ...conditionDrafts.value, [modeId]: value }
+  editor.setModeCondition(activeCollectionId.value, modeId, value.trim() || undefined)
+}
+
 // Import: read the picked file, show the plan, and apply only on confirm.
 const pendingPlan = ref<TokenImportPlan | null>(null)
 
@@ -194,28 +258,32 @@ async function exportTokens() {
 
 <template>
   <div ref="rootEl" class="op-variables-dialog">
-    <p v-if="readOnly" class="op-prop-note">This document is read-only, so variables cannot be changed here.</p>
-    <p v-if="notice" class="op-prop-note" role="status">{{ notice }}</p>
+    <p v-if="readOnly" class="op-variables-note">This document is read-only, so variables cannot be changed here.</p>
+    <p v-if="notice" class="op-variables-note" role="status">{{ notice }}</p>
     <fieldset :disabled="readOnly" class="op-variables-form">
       <div v-if="collections.length === 0" class="op-variables-empty">
         <p>No variable collections yet</p>
-        <button type="button" @click="addCollection()">Create collection</button>
-        <button type="button" @click="chooseImport()">Import design tokens</button>
+        <div class="op-variables-actions">
+          <button type="button" class="mod-cta" @click="addCollection()">Create collection</button>
+          <button type="button" @click="chooseImport()">Import design tokens</button>
+        </div>
       </div>
 
       <div v-else class="op-variables-layout">
-        <aside class="op-variables-collections" aria-label="Collections">
+        <aside class="op-variables-pane" aria-label="Collections">
           <div class="op-variables-head">
             <span>Collections</span>
-            <button type="button" aria-label="Add collection" @click="addCollection()">+</button>
+            <button type="button" class="op-variables-icon" aria-label="Add collection" @click="addCollection()">+</button>
           </div>
-          <ul>
+          <ul class="op-variables-list">
             <li v-for="c in collections" :key="c.id">
               <button
                 v-if="editingCollection !== c.id"
                 type="button"
+                class="op-variables-collection"
                 :aria-pressed="c.id === activeCollectionId"
-                @click="setActiveCollection(c.id)"
+                :class="{ 'is-active': c.id === activeCollectionId }"
+                @click="selectCollection(c.id)"
                 @dblclick="editingCollection = c.id"
               >
                 {{ c.name }}
@@ -229,16 +297,17 @@ async function exportTokens() {
               />
             </li>
           </ul>
-          <div v-if="activeCollection" class="op-variables-delete">
+          <div v-if="activeCollection" class="op-variables-actions">
             <button type="button" @click="deleteCollection()">
               {{ confirmDeleteCollection ? `Confirm delete (${variableCount} variables)` : 'Delete collection' }}
             </button>
           </div>
         </aside>
 
-        <section class="op-variables-table" aria-label="Variables">
+        <section class="op-variables-main" aria-label="Variables">
           <div class="op-variables-toolbar">
             <input
+              class="op-variables-search"
               type="search"
               placeholder="Search variables"
               aria-label="Search variables"
@@ -260,88 +329,130 @@ async function exportTokens() {
             </select>
             <button type="button" @click="createVariable()">Create variable</button>
           </div>
-          <table v-if="activeCollection">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th v-for="m in activeModes" :key="m.modeId">{{ m.name }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="v in shownVariables" :key="v.id">
-                <td>
-                  <input
-                    :data-var-name="v.id"
-                    :value="v.name"
-                    aria-label="Variable name"
-                    @change="renameVariableTo(v.id, v.name, ($event.target as HTMLInputElement).value)"
-                  />
-                  <button type="button" :aria-label="`Remove ${v.name}`" @click="removeVariable(v.id)">−</button>
-                </td>
-                <td v-for="m in activeModes" :key="m.modeId">
-                  <template v-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'color'">
-                    <ColorField
-                      :color="colorOf(v.valuesByMode[m.modeId])"
-                      :opacity="alphaOf(v.valuesByMode[m.modeId])"
-                      @color="(c: Color) => setColor(v.id, m.modeId, c, alphaOf(v.valuesByMode[m.modeId]))"
-                      @opacity="(o: number) => setColor(v.id, m.modeId, colorOf(v.valuesByMode[m.modeId]), o)"
+          <div class="op-variables-scroll">
+            <table v-if="activeCollection && shownVariables.length > 0">
+              <thead>
+                <tr>
+                  <th class="op-variables-name-col">Name</th>
+                  <th v-for="m in activeModes" :key="m.modeId">{{ m.name }}</th>
+                  <th class="op-variables-action-col" aria-label="Row actions" />
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="v in shownVariables" :key="v.id">
+                  <td class="op-variables-name-col">
+                    <input
+                      :data-var-name="v.id"
+                      :value="v.name"
+                      aria-label="Variable name"
+                      @change="renameVariableTo(v.id, v.name, ($event.target as HTMLInputElement).value)"
                     />
-                  </template>
-                  <input
-                    v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'number'"
-                    type="number"
-                    :value="v.valuesByMode[m.modeId] as number"
-                    :aria-label="`${v.name} in ${m.name}`"
-                    @change="setNumber(v.id, m.modeId, ($event.target as HTMLInputElement).value)"
-                  />
-                  <input
-                    v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'string'"
-                    type="text"
-                    :value="v.valuesByMode[m.modeId] as string"
-                    :aria-label="`${v.name} in ${m.name}`"
-                    @change="updateVariableValue(v.id, m.modeId, ($event.target as HTMLInputElement).value as never)"
-                  />
-                  <input
-                    v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'boolean'"
-                    type="checkbox"
-                    :checked="v.valuesByMode[m.modeId] as boolean"
-                    :aria-label="`${v.name} in ${m.name}`"
-                    @change="updateVariableValue(v.id, m.modeId, ($event.target as HTMLInputElement).checked as never)"
-                  />
-                  <span v-else class="op-prop-note">{{ otherLabel(v.valuesByMode[m.modeId]) }}</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                  </td>
+                  <td v-for="m in activeModes" :key="m.modeId">
+                    <template v-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'color'">
+                      <ColorField
+                        :color="colorOf(v.valuesByMode[m.modeId])"
+                        :opacity="alphaOf(v.valuesByMode[m.modeId])"
+                        @color="(c: Color) => setColor(v.id, m.modeId, c, alphaOf(v.valuesByMode[m.modeId]))"
+                        @opacity="(o: number) => setColor(v.id, m.modeId, colorOf(v.valuesByMode[m.modeId]), o)"
+                      />
+                    </template>
+                    <input
+                      v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'number'"
+                      type="number"
+                      :value="v.valuesByMode[m.modeId] as number"
+                      :aria-label="`${v.name} in ${m.name}`"
+                      @change="setNumber(v.id, m.modeId, ($event.target as HTMLInputElement).value)"
+                    />
+                    <input
+                      v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'string'"
+                      type="text"
+                      :value="v.valuesByMode[m.modeId] as string"
+                      :aria-label="`${v.name} in ${m.name}`"
+                      @change="updateVariableValue(v.id, m.modeId, ($event.target as HTMLInputElement).value as never)"
+                    />
+                    <input
+                      v-else-if="cellKind(v.type, v.valuesByMode[m.modeId]) === 'boolean'"
+                      type="checkbox"
+                      :checked="v.valuesByMode[m.modeId] as boolean"
+                      :aria-label="`${v.name} in ${m.name}`"
+                      @change="updateVariableValue(v.id, m.modeId, ($event.target as HTMLInputElement).checked as never)"
+                    />
+                    <span v-else class="op-variables-muted">{{ otherLabel(v.valuesByMode[m.modeId]) }}</span>
+                  </td>
+                  <td class="op-variables-action-col">
+                    <button type="button" class="op-variables-icon" :aria-label="`Remove ${v.name}`" @click="removeVariable(v.id)">−</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else class="op-variables-empty-line">{{ emptyText }}</p>
+          </div>
         </section>
 
-        <aside class="op-variables-inspector" aria-label="Collection">
+        <aside class="op-variables-pane" aria-label="Collection">
           <div class="op-variables-head"><span>Modes</span></div>
-          <ul v-if="activeCollection">
+          <ul v-if="activeCollection" class="op-variables-list">
             <li v-for="m in activeModes" :key="m.modeId" class="op-variables-mode">
-              <input
-                :value="m.name"
-                :aria-label="`Mode name ${m.name}`"
-                @change="renameMode(m.modeId, ($event.target as HTMLInputElement).value.trim() || m.name)"
-              />
-              <label>
+              <div class="op-variables-mode-head">
+                <input
+                  :value="m.name"
+                  :aria-label="`Mode name ${m.name}`"
+                  @change="renameMode(m.modeId, ($event.target as HTMLInputElement).value.trim() || m.name)"
+                />
+                <button type="button" class="op-variables-icon" :aria-label="`Remove mode ${m.name}`" @click="removeModeChecked(m.modeId)">−</button>
+              </div>
+              <label class="op-variables-default">
                 <input
                   type="radio"
                   name="default-mode"
                   :checked="activeCollection.defaultModeId === m.modeId"
                   @change="setDefaultMode(m.modeId)"
                 />
-                Default
+                <span>Default</span>
               </label>
-              <button type="button" @click="duplicateMode(m.modeId)">Duplicate</button>
-              <button type="button" @click="removeModeChecked(m.modeId)">Remove</button>
+              <label class="op-variables-field">
+                <span class="op-variables-label">Applies when</span>
+                <select
+                  :value="conditionKind(m.modeId)"
+                  :aria-label="`Applies when for ${m.name}`"
+                  @change="setConditionKind(m.modeId, ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="manual">Switched manually</option>
+                  <option value="custom">Custom CSS</option>
+                </select>
+              </label>
+              <label v-if="conditionKind(m.modeId) === 'custom'" class="op-variables-field">
+                <span class="op-variables-label">Condition</span>
+                <input
+                  :value="draftCondition(m.modeId)"
+                  placeholder='[data-theme="dark"]'
+                  :aria-label="`Condition for ${m.name}`"
+                  @change="commitCondition(m.modeId, ($event.target as HTMLInputElement).value)"
+                />
+              </label>
+              <button type="button" class="op-variables-wide" @click="duplicateMode(m.modeId)">Duplicate mode</button>
             </li>
           </ul>
-          <button type="button" aria-label="Add mode" @click="addMode()">+ Add mode</button>
+          <button type="button" class="op-variables-wide" aria-label="Add mode" @click="addMode()">+ Add mode</button>
+
+          <label v-if="activeCollection" class="op-variables-field">
+            <span class="op-variables-label">Switch attribute</span>
+            <input
+              :value="switchAttribute"
+              placeholder="data-theme"
+              aria-label="Switch attribute"
+              @input="switchAttribute = ($event.target as HTMLInputElement).value"
+              @change="commitSwitchAttribute(($event.target as HTMLInputElement).value)"
+            />
+          </label>
+          <p v-if="attributeError" class="op-variables-error" role="alert">{{ attributeError }}</p>
 
           <div class="op-variables-head"><span>Design tokens</span></div>
-          <button type="button" @click="chooseImport()">Import design tokens</button>
-          <button type="button" @click="exportTokens()">Export tokens</button>
+          <div class="op-variables-actions">
+            <button type="button" @click="chooseImport()">Import design tokens</button>
+            <button type="button" @click="exportTokens()">Export tokens</button>
+          </div>
           <div v-if="pendingPlan" class="op-variables-plan">
             <p>
               Will add {{ pendingPlan.counts.added }}, update {{ pendingPlan.counts.updated }}, skip
@@ -350,8 +461,10 @@ async function exportTokens() {
             <ul>
               <li v-for="(s, i) in pendingPlan.skipped" :key="i">{{ s.name }}: {{ s.reason }}</li>
             </ul>
-            <button type="button" @click="applyImport()">Apply import</button>
-            <button type="button" @click="cancelImport()">Cancel</button>
+            <div class="op-variables-actions">
+              <button type="button" class="mod-cta" @click="applyImport()">Apply import</button>
+              <button type="button" @click="cancelImport()">Cancel</button>
+            </div>
           </div>
         </aside>
       </div>
@@ -360,14 +473,295 @@ async function exportTokens() {
 </template>
 
 <style scoped>
-.op-variables-dialog { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.op-variables-form { border: 0; margin: 0; padding: 0; min-width: 0; }
-.op-variables-layout { display: grid; grid-template-columns: 180px 1fr 240px; gap: 12px; min-height: 60vh; }
-.op-variables-collections ul, .op-variables-inspector ul { list-style: none; padding: 0; margin: 0; }
-.op-variables-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin: 8px 0 4px; }
-.op-variables-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.op-variables-table { overflow: auto; }
-.op-variables-table table { width: 100%; border-collapse: collapse; }
-.op-variables-table th, .op-variables-table td { text-align: left; padding: 4px; border-bottom: 1px solid var(--background-modifier-border); }
-.op-variables-mode { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; }
+.op-variables-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  min-height: 0;
+  color: var(--text-normal);
+}
+.op-variables-form {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.op-variables-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+.op-variables-error {
+  margin: 0;
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+}
+.op-variables-muted {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Three fixed columns and one height, so filtering or adding a mode never moves the dialog. */
+.op-variables-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 260px;
+  gap: var(--size-4-4);
+  height: min(62vh, 620px);
+  min-height: 380px;
+}
+.op-variables-pane,
+.op-variables-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  min-width: 0;
+  min-height: 0;
+}
+.op-variables-pane {
+  overflow-y: auto;
+  padding-right: var(--size-4-1);
+}
+
+.op-variables-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin: var(--size-4-2) 0 0;
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.op-variables-pane > .op-variables-head:first-child {
+  margin-top: 0;
+}
+
+.op-variables-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Collections */
+.op-variables-collection {
+  width: 100%;
+  padding: var(--size-4-1) var(--size-4-2);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-variables-collection:hover {
+  background: var(--background-modifier-hover);
+}
+.op-variables-collection.is-active {
+  background: var(--background-modifier-active-hover);
+  color: var(--text-accent);
+  font-weight: var(--font-medium);
+}
+
+/* Table */
+.op-variables-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+.op-variables-search {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.op-variables-toolbar select {
+  flex: 0 0 auto;
+}
+.op-variables-toolbar button {
+  flex: 0 0 auto;
+}
+
+/* The scroll wrapper keeps a wide table inside the column instead of clipping at the modal edge. */
+.op-variables-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.op-variables-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-ui-small);
+}
+.op-variables-scroll th,
+.op-variables-scroll td {
+  box-sizing: border-box;
+  padding: var(--size-4-1) var(--size-4-2);
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.op-variables-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+}
+.op-variables-scroll tbody tr:last-child td {
+  border-bottom: 0;
+}
+.op-variables-scroll tbody tr:hover {
+  background: var(--background-modifier-hover);
+}
+.op-variables-scroll td input[type='text'],
+.op-variables-scroll td input[type='number'] {
+  width: 100%;
+  min-width: 72px;
+}
+.op-variables-name-col {
+  min-width: 160px;
+}
+/* A mode column stays narrow: its widest cell is a colour, whose hex input would otherwise claim ~260 px. */
+.op-variables-scroll th:not(.op-variables-name-col):not(.op-variables-action-col),
+.op-variables-scroll td:not(.op-variables-name-col):not(.op-variables-action-col) {
+  width: 118px;
+  min-width: 118px;
+  max-width: 118px;
+}
+.op-variables-scroll .op-color {
+  gap: var(--size-4-1);
+}
+.op-variables-action-col {
+  box-sizing: border-box;
+  width: 36px;
+  min-width: 36px;
+  padding-left: 0;
+  padding-right: var(--size-4-2);
+  text-align: right;
+}
+.op-variables-empty-line {
+  margin: 0;
+  padding: var(--size-4-4);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: center;
+}
+
+/* Inspector */
+.op-variables-mode {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.op-variables-mode-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+}
+.op-variables-mode-head input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.op-variables-default {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.op-variables-default input[type='radio'] {
+  margin: 0;
+}
+.op-variables-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.op-variables-label {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.op-variables-field input,
+.op-variables-field select {
+  width: 100%;
+  min-width: 0;
+}
+.op-variables-wide {
+  width: 100%;
+}
+
+/* Actions sit on their own row, so a button never touches the heading above it. */
+.op-variables-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+.op-variables-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.op-variables-icon:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+
+.op-variables-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller);
+}
+.op-variables-plan p,
+.op-variables-plan ul {
+  margin: 0;
+}
+.op-variables-plan ul {
+  padding-left: var(--size-4-4);
+  color: var(--text-muted);
+}
+
+.op-variables-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--size-4-3);
+  padding: var(--size-4-8) var(--size-4-4);
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  color: var(--text-muted);
+}
+.op-variables-empty p {
+  margin: 0;
+}
 </style>

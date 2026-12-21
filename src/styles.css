@@ -2198,3 +2198,138 @@
   font-size: 12px;
   opacity: 0.7;
 }
+
+/* Variables dialog (spec 39). The modal is outside the editor shell, so it is styled here on Obsidian's own
+   theme variables: a fixed generous width, a stable height, and controls that follow the theme in light and dark. */
+.op-variables-modal {
+  width: min(1080px, 92vw);
+  max-width: min(1080px, 92vw);
+}
+.op-variables-modal .modal-content {
+  overflow-x: hidden;
+}
+.op-variables-modal .op-variables-dialog input[type='text'],
+.op-variables-modal .op-variables-dialog input[type='number'],
+.op-variables-modal .op-variables-dialog input[type='search'],
+.op-variables-modal .op-variables-dialog select {
+  height: 28px;
+  padding: 0 var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: var(--font-ui-small);
+  box-shadow: none;
+}
+.op-variables-modal .op-variables-dialog input:focus,
+.op-variables-modal .op-variables-dialog select:focus {
+  border-color: var(--interactive-accent);
+  box-shadow: 0 0 0 2px var(--background-modifier-border-focus, rgba(124, 58, 237, 0.2));
+  outline: none;
+}
+.op-variables-modal .op-variables-dialog input[type='checkbox'],
+.op-variables-modal .op-variables-dialog input[type='radio'] {
+  accent-color: var(--interactive-accent);
+}
+.op-variables-modal .op-variables-dialog button {
+  height: 28px;
+  padding: 0 var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  box-shadow: none;
+  color: var(--text-normal);
+  font-family: inherit;
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+}
+.op-variables-modal .op-variables-dialog button:hover {
+  background: var(--background-modifier-hover);
+}
+.op-variables-modal .op-variables-dialog button.mod-cta {
+  border-color: transparent;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+.op-variables-modal .op-variables-dialog button.mod-cta:hover {
+  background: var(--interactive-accent-hover);
+}
+.op-variables-modal .op-variables-dialog button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* The icon buttons stay square, so the row's − and the heading's + never stretch the column. */
+.op-variables-modal .op-variables-dialog button.op-variables-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+.op-variables-modal .op-variables-dialog button.op-variables-icon:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+/* A colour variable's cell reuses the Design panel's colour field, whose look is otherwise scoped to the shell. */
+.op-variables-modal .op-variables-dialog .op-color {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-width: 0;
+}
+.op-variables-modal .op-variables-dialog .op-swatch {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  background:
+    linear-gradient(var(--swatch), var(--swatch)) left / 50% 100% no-repeat,
+    repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+  cursor: pointer;
+}
+.op-variables-modal .op-variables-dialog .op-swatch::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 50%;
+  background: var(--swatch);
+  opacity: var(--swatch-a);
+}
+.op-variables-modal .op-variables-dialog .op-hex {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+}
+.op-variables-modal .op-variables-dialog .op-field {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--size-4-1);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+}
+.op-variables-modal .op-variables-dialog .op-field-label {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.op-variables-modal .op-variables-dialog .op-field input {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.op-variables-modal .op-variables-dialog .op-color-opacity {
+  flex: none;
+  width: 56px;
+}
