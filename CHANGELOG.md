@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.0](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.5...0.6.0) (2026-12-21)
+
+
+### Features
+
+* **components:** add variants, slots and behaviour authoring (spec 40) ([9bdcbed](https://github.com/kauadrar/obsidian-openpencil/commit/9bdcbed1211354c59269b0f877b6b8f453c28cd6))
+* **export:** zip several exports and add a collapsed preview (spec 43) ([c697b58](https://github.com/kauadrar/obsidian-openpencil/commit/c697b58cb198c2ceb03d11dbfcaf0dd96cae8ad5))
+* **icon:** add the Icon section (spec 44) ([fffb749](https://github.com/kauadrar/obsidian-openpencil/commit/fffb7497327cd2f66896d683c55572a855015248))
+* **layout:** add grid tracks and layout guides (spec 41) ([4c7bb37](https://github.com/kauadrar/obsidian-openpencil/commit/4c7bb3763f039c0777c78d94444aea940345d325))
+* **paint:** add fill blend, shared style pickers and selection limit (spec 42) ([fc2e9f7](https://github.com/kauadrar/obsidian-openpencil/commit/fc2e9f7dd8f59e06fb95cb0a18b14c3ab19e0212))
+* **panel:** add corner smoothing, shape counts and text details (spec 45) ([daff7c6](https://github.com/kauadrar/obsidian-openpencil/commit/daff7c67037782fffdea02b00143e3afc5096648))
+* **rename:** add batch rename for several layers (spec 47) ([9ede1a9](https://github.com/kauadrar/obsidian-openpencil/commit/9ede1a98e9e418518dbf7d9064d2b293fb094d8a))
+* **variables:** add the Variables dialog (spec 39) ([3801170](https://github.com/kauadrar/obsidian-openpencil/commit/3801170bcc11c2446a4f10f550e9bb8c257746d9))
+
+
+### Bug Fixes
+
+* **paste:** make paste here, replace and properties behave as specified (spec 46) ([2e3c729](https://github.com/kauadrar/obsidian-openpencil/commit/2e3c729911e4dad12ea54dbb4c225ccccd55430d))
+* **stdio:** a core tool's error result is a failure ([4bbc294](https://github.com/kauadrar/obsidian-openpencil/commit/4bbc294da2392c659b7ea346abb56ec04f44ef72))
+
 ## [0.5.5](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.4...0.5.5) (2026-12-19)
 
 
