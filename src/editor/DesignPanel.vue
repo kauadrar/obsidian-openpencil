@@ -36,6 +36,7 @@ import FramePresetsPanel from './FramePresetsPanel.vue'
 import { readIcon } from '@open-pencil/scene-graph/icons'
 import InstanceProperties from './InstanceProperties.vue'
 import AutoLayoutSection from './AutoLayoutSection.vue'
+import LayoutGuidesSection from './LayoutGuidesSection.vue'
 import EffectsSection from './EffectsSection.vue'
 import ExportSection from './ExportSection.vue'
 import { SHOW_CONTEXT_MENU, toContextEntries } from './context'
@@ -650,6 +651,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
       </ConstraintsControlRoot>
 
       <AutoLayoutSection />
+      <LayoutGuidesSection />
 
       <section class="op-prop">
         <div class="op-prop-head">Appearance</div>

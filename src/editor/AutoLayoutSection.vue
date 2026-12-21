@@ -3,12 +3,13 @@
 // min/max constraints, aspect-ratio lock, text resizing, Flow (Freeform/Vertical/Horizontal/Grid),
 // Wrap + counter-axis gap, Direction (Auto/LTR/RTL), Gap (number/Auto), and individual padding.
 import { computed, ref, watch } from 'vue'
-import type { LayoutDirection, LayoutMode, LayoutSizing } from '@open-pencil/scene-graph'
+import type { GridTrackSizing, LayoutDirection, LayoutMode, LayoutSizing } from '@open-pencil/scene-graph'
 import { useEditor } from '@open-pencil/vue'
 import { LayoutControlsRoot } from '@open-pencil/vue/primitives/LayoutControls'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { LAYOUT_CONTAINER_TYPES, useSelectionLayout, type TextResizeMode } from '@open-pencil/vue/controls/selection-layout'
 import { NumField } from './fields'
+import { trackAddError, trackRemovalError, type GridTrackProp } from './layout-grid'
 
 const editor = useEditor()
 const { node, nodes, isMulti, merged, updateAllWithUndo } = useNodeProps()
@@ -165,6 +166,30 @@ function removeMinMax(key: MinMaxKey) {
   updateAllWithUndo({ [key]: null }, `Remove ${key}`)
 }
 
+// ---- Grid tracks (columns and rows); refusals are shown here, not sent to the SDK
+const TRACK_LISTS: { prop: GridTrackProp; label: string; add: string; noun: string }[] = [
+  { prop: 'gridTemplateColumns', label: 'Columns', add: '+ Add column', noun: 'column' },
+  { prop: 'gridTemplateRows', label: 'Rows', add: '+ Add row', noun: 'row' },
+]
+const trackError = ref('')
+interface TrackActions {
+  addTrack: (prop: GridTrackProp) => void
+  removeTrack: (prop: GridTrackProp, index: number) => void
+}
+function tracksOf(prop: GridTrackProp) {
+  return target.value?.[prop] ?? []
+}
+function addTrackTo(actions: TrackActions, prop: GridTrackProp) {
+  const error = trackAddError(tracksOf(prop).length)
+  trackError.value = error ?? ''
+  if (!error) actions.addTrack(prop)
+}
+function removeTrackAt(actions: TrackActions, prop: GridTrackProp, index: number) {
+  const error = trackRemovalError(tracksOf(prop).length)
+  trackError.value = error ?? ''
+  if (!error) actions.removeTrack(prop, index)
+}
+
 // ---- Individual padding toggle
 const individualPadding = ref(false)
 watch(
@@ -304,8 +329,8 @@ const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug'
         </label>
       </div>
 
-      <div v-if="hasLayout && lay.isFlex" class="op-layout-main">
-        <div class="op-align-grid" :class="mode === 'VERTICAL' ? 'is-vertical' : 'is-horizontal'" role="radiogroup" aria-label="Alignment">
+      <div v-if="hasLayout && (lay.isFlex || lay.isGrid)" class="op-layout-main">
+        <div v-if="lay.isFlex" class="op-align-grid" :class="mode === 'VERTICAL' ? 'is-vertical' : 'is-horizontal'" role="radiogroup" aria-label="Alignment">
           <button
             v-for="(cell, i) in lay.alignGrid"
             :key="i"
@@ -321,7 +346,11 @@ const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug'
           </button>
         </div>
         <div class="op-layout-fields">
-          <div class="op-gap">
+          <div v-if="lay.isGrid" class="op-grid2">
+            <NumField label="↔" title="Column gap" :min="0" :value="target.gridColumnGap" @commit="(v: number) => updateAllWithUndo({ gridColumnGap: v }, 'Change column gap')" />
+            <NumField label="↕" title="Row gap" :min="0" :value="target.gridRowGap" @commit="(v: number) => updateAllWithUndo({ gridRowGap: v }, 'Change row gap')" />
+          </div>
+          <div v-if="lay.isFlex" class="op-gap">
             <NumField
               v-if="!lay.gapAuto"
               :label="mode === 'VERTICAL' ? '↕' : '↔'"
@@ -391,7 +420,35 @@ const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug'
         </div>
       </div>
 
-      <div v-if="hasLayout && lay.isGrid" class="op-prop-note">Grid tracks: {{ target.gridTemplateColumns?.length ?? 0 }} columns × {{ target.gridTemplateRows?.length ?? 0 }} rows</div>
+      <div v-if="hasLayout && lay.isGrid" class="op-grid-tracks">
+        <div v-for="list in TRACK_LISTS" :key="list.prop" class="op-track-list">
+          <div class="op-track-head">
+            <span>{{ list.label }}</span>
+            <button type="button" @click="addTrackTo(lay.actions, list.prop)">{{ list.add }}</button>
+          </div>
+          <p v-if="tracksOf(list.prop).length === 0" class="op-prop-note">No tracks yet</p>
+          <div v-for="(t, i) in tracksOf(list.prop)" :key="i" class="op-track-row">
+            <select
+              :value="t.sizing"
+              :aria-label="`${list.noun} ${i + 1} sizing`"
+              @change="(e: Event) => lay.actions.updateGridTrack(list.prop, i, { sizing: (e.target as HTMLSelectElement).value as GridTrackSizing })"
+            >
+              <option v-for="o in lay.trackSizingOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+            <NumField
+              v-if="t.sizing === 'FIXED'"
+              label=""
+              :title="`${list.noun} ${i + 1} size in px`"
+              :min="0"
+              :value="t.value"
+              @commit="(v: number) => lay.actions.updateGridTrack(list.prop, i, { value: v })"
+            />
+            <button type="button" class="op-icon-btn" :title="`Remove ${list.noun}`" :aria-label="`Remove ${list.noun} ${i + 1}`" @click="removeTrackAt(lay.actions, list.prop, i)">−</button>
+          </div>
+        </div>
+        <p v-if="trackError" class="op-prop-note is-error">{{ trackError }}</p>
+      </div>
+      <div v-if="hasLayout && lay.isGrid" class="op-prop-note">{{ target.gridTemplateColumns?.length ?? 0 }} columns, {{ target.gridTemplateRows?.length ?? 0 }} rows</div>
     </LayoutControlsRoot>
 
     <template v-else-if="isMulti">
