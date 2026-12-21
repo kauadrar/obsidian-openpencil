@@ -52,7 +52,7 @@ export const STATE_LABELS: Record<InteractionState, string> = {
   invalid: 'Invalid',
 }
 
-/** The behaviour kinds the "+" list offers, with the names people see. */
+/** The behaviour kinds the "+" list offers, with the names people see. OpenPencil lists the same eight. */
 export const BEHAVIOUR_CHOICES = [
   { kind: 'button', label: 'Button' },
   { kind: 'textField', label: 'Text field' },
@@ -60,6 +60,8 @@ export const BEHAVIOUR_CHOICES = [
   { kind: 'numberField', label: 'Number field' },
   { kind: 'toggle', label: 'Toggle' },
   { kind: 'switch', label: 'Switch' },
+  { kind: 'checkbox', label: 'Checkbox' },
+  { kind: 'radio', label: 'Radio' },
 ] as const
 
 /** The behaviour list filtered by a search: a choice matches when one of its words starts with the query. */
@@ -67,6 +69,20 @@ export function filterBehaviours(search: string): readonly (typeof BEHAVIOUR_CHO
   const q = search.trim().toLowerCase()
   if (q === '') return BEHAVIOUR_CHOICES
   return BEHAVIOUR_CHOICES.filter((c) => c.label.toLowerCase().split(' ').some((w) => w.startsWith(q)))
+}
+
+/**
+ * A variant property's values, as the panel lists them. The SDK's `collectVariantOptions` only returns values a
+ * variant on the canvas already uses, so a value added with `addVariantValue` (which writes the definition's
+ * `variantOptions`) disappeared from the panel until a variant used it. Merging the declared values in keeps a new
+ * value visible, in declaration order, with any used-but-undeclared value appended.
+ */
+export function variantValues(declared: readonly string[] | undefined, used: readonly string[]): string[] {
+  const out: string[] = []
+  for (const value of [...(declared ?? []), ...used]) {
+    if (value !== '' && !out.includes(value)) out.push(value)
+  }
+  return out
 }
 
 export interface StateRow {

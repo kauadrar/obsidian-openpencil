@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Component authoring check</title>
+  <link rel="stylesheet" href="../src/styles.css" />
+  <style>
+    /* Stand-ins for Obsidian's theme variables */
+    body { margin: 0; font-family: system-ui; --background-primary:#fff; --background-secondary:#f6f6f6;
+      --background-modifier-border:#ddd; --background-modifier-hover:#eee; --text-normal:#111; --text-muted:#777;
+      --text-error:#c00; --text-accent:#7c3aed; --interactive-accent:#7c3aed; --text-on-accent:#fff;
+      --radius-m:8px; --radius-s:4px; --size-4-1:4px; --size-4-2:8px; --size-4-3:12px; --size-4-4:16px;
+      --size-4-8:32px; --font-ui-smaller:12px; --font-ui-small:13px; --font-medium:500; --font-semibold:600; }
+    #host { height: 100vh }
+  </style>
+</head>
+<body>
+  <div id="host" class="openpencil-host"></div>
+  <script type="module">
+    const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+    const host = document.getElementById('host')
+    const blank = await mod.createBlankFig('components-check')
+    const mounted = await mod.mountEditor(host, {
+      data: blank, fileName: 'components-check.fig', extension: 'fig',
+      onChange() {}, onSaveRequest() {}, showContextMenu() {}, notify() {},
+    })
+    const editor = mounted.editor
+    window.smokeEditor = editor
+
+    // A component set named "Button" with a Size property holding Small and Large, as the live fixture has it.
+    const page = editor.graph.getPages()[0]
+    // createShape returns the new node's id.
+    const a = editor.createShape('COMPONENT', 40, 40, 120, 40, page.id, 'Size=Small')
+    const b = editor.createShape('COMPONENT', 200, 40, 160, 40, page.id, 'Size=Large')
+    editor.select([a, b])
+    editor.createComponentSetFromComponents()
+    const set = [...editor.graph.getAllNodes()].find((n) => n.type === 'COMPONENT_SET')
+    window.smokeSetId = set.id
+    window.smokeSizePropId = editor.getComponentSetPropertyDefs(set.id).find((d) => d.name === 'Size')?.id ?? null
+    editor.select([set.id])
+    await new Promise((r) => setTimeout(r, 600))
+    window.ready = true
+  </script>
+</body>
+</html>

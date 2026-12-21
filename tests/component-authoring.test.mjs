@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  BEHAVIOUR_CHOICES,
   COUNT_ERROR,
   NAME_EMPTY_ERROR,
   NAME_TAKEN_ERROR,
@@ -9,6 +10,7 @@ import {
   nameError,
   slotLimitsError,
   statesRows,
+  variantValues,
 } from '../src/editor/component-authoring.ts'
 
 test('slot limits: minimum above maximum is refused with the spec text', () => {
@@ -69,9 +71,34 @@ test('variant rename: an empty name is refused', () => {
 })
 
 test('behaviour search: matches the start of a word, case-insensitively', () => {
-  assert.deepEqual(filterBehaviours('').map((c) => c.kind), ['button', 'textField', 'textarea', 'numberField', 'toggle', 'switch'])
+  assert.deepEqual(filterBehaviours('').map((c) => c.kind), ['button', 'textField', 'textarea', 'numberField', 'toggle', 'switch', 'checkbox', 'radio'])
   assert.deepEqual(filterBehaviours('field').map((c) => c.kind), ['textField', 'numberField'])
   assert.deepEqual(filterBehaviours('TOG').map((c) => c.kind), ['toggle'])
+  // Checkbox and Radio are the two OpenPencil lists that the spec's first six left out.
+  assert.deepEqual(filterBehaviours('check').map((c) => c.kind), ['checkbox'])
+  assert.deepEqual(filterBehaviours('rad').map((c) => c.kind), ['radio'])
+})
+
+test('the behaviour list offers the same eight kinds as OpenPencil, in its order', () => {
+  assert.deepEqual(
+    BEHAVIOUR_CHOICES.map((c) => c.label),
+    ['Button', 'Text field', 'Textarea', 'Number field', 'Toggle', 'Switch', 'Checkbox', 'Radio'],
+  )
+})
+
+test('variant values: a declared value the SDK does not collect still shows, in declaration order', () => {
+  // The SDK's collectVariantOptions only returns values a variant already uses, so "Medium" would vanish.
+  assert.deepEqual(variantValues(['Small', 'Large', 'Medium'], ['Small', 'Large']), ['Small', 'Large', 'Medium'])
+})
+
+test('variant values: a value a variant uses but the definition never declared is appended', () => {
+  assert.deepEqual(variantValues(['Small'], ['Small', 'Legacy']), ['Small', 'Legacy'])
+  assert.deepEqual(variantValues(undefined, ['Only']), ['Only'])
+  assert.deepEqual(variantValues([], []), [])
+})
+
+test('variant values: duplicates and blank entries never reach the list', () => {
+  assert.deepEqual(variantValues(['A', 'A', ''], ['A', '', 'B', 'B']), ['A', 'B'])
 })
 
 test('variant refusal: a conflict names how many other variants it clashes with', async () => {

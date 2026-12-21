@@ -10,6 +10,7 @@
     "prepare": "husky",
     "smoke": "node scripts/smoke.mjs",
     "check:variables": "node scripts/check-variables-layout.mjs",
+    "check:components": "node scripts/check-components-authoring.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:stdio": "node scripts/build-stdio.mjs"
   },

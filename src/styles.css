@@ -1816,6 +1816,13 @@
   border: 1px solid var(--op-border);
   border-radius: 6px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  /* A list near the bottom of the scrolling panel opens upward, so it is never cut by the panel's edge. */
+}
+.op-shell .op-add-menu.is-above {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 2px;
+}
 }
 .op-shell .op-add-item {
   all: unset;
@@ -2339,4 +2346,136 @@
 .op-variables-modal .op-variables-dialog .op-color-opacity {
   flex: none;
   width: 56px;
+}
+
+/* Component authoring (spec 40): nested instances, variants, slots and behaviour. These sections had no rules at
+   all, so rows collapsed and the conflict message could not wrap. Everything sits inside .op-shell, the Design
+   panel's scope. */
+.op-shell .op-component-authoring {
+  display: flex;
+  flex-direction: column;
+}
+.op-shell .op-component-authoring.is-readonly {
+  opacity: 0.7;
+}
+.op-shell .op-nested-row,
+.op-shell .op-slot-row,
+.op-shell .op-variant-prop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--op-border);
+  min-width: 0;
+}
+.op-shell .op-nested-row:last-child,
+.op-shell .op-slot-row:last-child,
+.op-shell .op-variant-prop:last-child {
+  border-bottom: 0;
+}
+.op-shell .op-nested-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-shell .op-nested-expose {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  white-space: nowrap;
+}
+.op-shell .op-variant-prop {
+  flex-direction: column;
+  align-items: stretch;
+}
+.op-shell .op-variant-prop-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.op-shell .op-variant-prop-head .op-component-prop-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.op-shell .op-variant-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.op-shell .op-variant-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.op-shell .op-variant-value .op-component-prop-default {
+  width: 6em;
+  min-width: 0;
+}
+.op-shell .op-variant-values > .op-component-prop-default {
+  flex: 1 1 5em;
+  min-width: 0;
+}
+/* The conflict message names every clashing variant, so it must wrap instead of being cut at the panel edge. */
+.op-shell .op-variant-diagnostics {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--op-hover);
+  color: #f5a623;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.op-shell .op-variant-diagnostics li + li {
+  margin-top: 4px;
+}
+.op-shell .op-slot-row > label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.op-shell .op-slot-row > label input[type='number'] {
+  width: 3.5em;
+}
+.op-shell .op-slot-preferred {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: 100%;
+}
+.op-shell .op-states-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.op-shell .op-states-table th,
+.op-shell .op-states-table td {
+  padding: 3px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--op-border);
+}
+.op-shell .op-states-table th {
+  color: var(--op-text-muted);
+  font-weight: 600;
+}
+.op-shell .op-states-table select {
+  width: 100%;
+  min-width: 0;
+}
+/* A form error in these sections wraps too, so a long refusal stays readable. */
+.op-shell .op-component-authoring .op-prop-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #f5a623;
 }

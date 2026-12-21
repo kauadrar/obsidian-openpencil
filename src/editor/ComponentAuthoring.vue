@@ -3,6 +3,7 @@
 // properties and values, slots, and the interaction-state behaviour. Instances get none of these; they use the
 // instance controls from spec 28.
 import { computed, ref } from 'vue'
+import { useEditor } from '@open-pencil/vue'
 import { useComponentPropertyAuthoring } from '@open-pencil/vue/controls/component-props'
 import { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
 import { useSlotAuthoring } from '@open-pencil/vue/controls/slots'
@@ -14,6 +15,7 @@ import {
   nameError,
   slotLimitsError,
   statesRows,
+  variantValues,
   type StateRow,
 } from './component-authoring'
 
@@ -21,12 +23,35 @@ const comp = useComponentPropertyAuthoring()
 const variants = useVariantAuthoring()
 const slots = useSlotAuthoring()
 const behaviour = useBehaviour()
+const editor = useEditor()
 
 const editable = computed(() => comp.editable.value)
 const note = ref<string | null>(null)
 const behaviourSearch = ref('')
 const behaviourOpen = ref(false)
+/** Whether the behaviour list has to open upward to stay inside the panel. */
+const behaviourAbove = ref(false)
 const choices = computed(() => filterBehaviours(behaviourSearch.value))
+
+/**
+ * The variant properties with the values the panel should list. The SDK's definitions only carry values some variant
+ * already uses, so a value just added is merged back in from the property definition.
+ */
+const variantDefs = computed(() => {
+  const used = editor.collectVariantOptions(componentSetId.value ?? '')
+  const declared = new Map(
+    editor
+      .getComponentSetPropertyDefs(componentSetId.value ?? '')
+      .filter((d) => d.type === 'VARIANT')
+      .map((d) => [d.id, d.variantOptions ?? []] as const),
+  )
+  return variants.definitions.value.map((d) => ({
+    ...d,
+    values: variantValues(declared.get(d.id), used.get(d.name) ? [...(used.get(d.name) as Set<string>)] : d.values),
+  }))
+})
+
+const componentSetId = computed(() => variants.componentSet.value?.id ?? null)
 
 // Shows the refusal the SDK gives, or nothing when the change went through.
 function apply(ok: boolean | undefined | null) {
@@ -106,6 +131,25 @@ const states = computed<StateRow[]>(() => {
 function mapState(row: StateRow, value: string) {
   behaviour.mapState(row.state, value)
 }
+
+/**
+ * Opens or closes the behaviour list, deciding which way it faces. The list is ~230px tall and the panel scrolls,
+ * so opening downward from a section near the bottom would put it past the panel's edge and look like nothing
+ * happened. Measured from the button, against the panel's visible box.
+ */
+function toggleBehaviourMenu(event: MouseEvent) {
+  if (behaviourOpen.value) {
+    behaviourOpen.value = false
+    return
+  }
+  const button = event.currentTarget as HTMLElement
+  const panel = button.closest('.op-design')
+  const buttonBox = button.getBoundingClientRect()
+  const panelBox = panel ? panel.getBoundingClientRect() : { bottom: window.innerHeight, top: 0 }
+  const MENU_HEIGHT = 240
+  behaviourAbove.value = buttonBox.bottom + MENU_HEIGHT > panelBox.bottom && buttonBox.top - panelBox.top > MENU_HEIGHT
+  behaviourOpen.value = true
+}
 </script>
 
 <template>
@@ -138,7 +182,7 @@ function mapState(row: StateRow, value: string) {
         </span>
       </div>
       <div v-if="variants.definitions.value.length === 0" class="op-prop-note">Add a property to start</div>
-      <div v-for="def in variants.definitions.value" :key="def.id" class="op-variant-prop">
+      <div v-for="def in variantDefs" :key="def.id" class="op-variant-prop">
         <div class="op-variant-prop-head">
           <input
             class="op-component-prop-name"
@@ -174,8 +218,7 @@ function mapState(row: StateRow, value: string) {
         <li v-for="(d, i) in variants.diagnostics.value" :key="i">
           Conflicts with {{ d.componentIds.map((id) => comp.componentName(id)).join(', ') }}
         </li>
-      </ul>
-    </section>
+      </ul>    </section>
 
     <!-- Slots -->
     <section v-if="slots.active.value" class="op-prop op-slots">
@@ -207,15 +250,29 @@ function mapState(row: StateRow, value: string) {
     <section v-if="behaviour.active.value" class="op-prop op-behaviour">
       <div class="op-prop-head">
         <span>Behaviour</span>
-        <button type="button" class="op-icon-btn" title="Add behaviour" aria-label="Add behaviour" :disabled="!editable" @click="behaviourOpen = !behaviourOpen">+</button>
-      </div>
-      <div v-if="behaviourOpen && !behaviour.behaviour.value" class="op-add-menu">
-        <input v-model="behaviourSearch" class="op-component-prop-name" placeholder="Search" aria-label="Search behaviours" />
-        <ul role="menu">
-          <li v-for="c in choices" :key="c.kind">
-            <button type="button" role="menuitem" class="op-add-item" @click="behaviour.add(c.kind); behaviourOpen = false">{{ c.label }}</button>
-          </li>
-        </ul>
+        <!-- The list is absolutely positioned, so it needs a positioned wrapper of its own; without one it escaped
+             to the page bottom, below the viewport, and the click looked like it did nothing. -->
+        <div class="op-add-wrap">
+          <button
+            type="button"
+            class="op-icon-btn"
+            title="Add behaviour"
+            aria-label="Add behaviour"
+            :aria-expanded="behaviourOpen"
+            :disabled="!editable"
+            @click="toggleBehaviourMenu"
+          >
+            +
+          </button>
+          <div v-if="behaviourOpen && !behaviour.behaviour.value" class="op-add-menu" :class="{ 'is-above': behaviourAbove }">
+            <input v-model="behaviourSearch" class="op-component-prop-name" placeholder="Search" aria-label="Search behaviours" />
+            <ul role="menu">
+              <li v-for="c in choices" :key="c.kind">
+                <button type="button" role="menuitem" class="op-add-item" @click="behaviour.add(c.kind); behaviourOpen = false">{{ c.label }}</button>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
       <div v-if="behaviour.behaviour.value">
         <div class="op-prop-note">{{ BEHAVIOUR_CHOICES.find((c) => c.kind === behaviour.behaviour.value?.kind)?.label }}</div>
