@@ -76,8 +76,21 @@ const variableCount = computed(() => {
   return activeCollectionId.value ? editor.getVariablesForCollection(activeCollectionId.value).length : 0
 })
 
-// One line covers both an empty collection and a search with no hits, as OpenPencil's dialog does.
-const emptyText = NO_VARIABLES_TEXT
+// One line covers both an empty collection and a search with no hits, as OpenPencil's dialog does. A filter that
+// hides every row says so instead, so a working filter never looks like a table that failed to load.
+const emptyText = computed(() =>
+  typeFilter.value === 'ALL' ? NO_VARIABLES_TEXT : `No ${typeFilterLabel.value.toLowerCase()} variables in this collection`,
+)
+
+const TYPE_LABELS: Record<VariableTypeFilter, string> = {
+  ALL: 'All types',
+  COLOR: 'Color',
+  FLOAT: 'Number',
+  STRING: 'Text',
+  BOOLEAN: 'Boolean',
+}
+
+const typeFilterLabel = computed(() => TYPE_LABELS[typeFilter.value])
 
 // The switch attribute belongs to the active collection, so it follows the selection.
 watch(
@@ -258,8 +271,11 @@ async function exportTokens() {
 
 <template>
   <div ref="rootEl" class="op-variables-dialog">
-    <p v-if="readOnly" class="op-variables-note">This document is read-only, so variables cannot be changed here.</p>
-    <p v-if="notice" class="op-variables-note" role="status">{{ notice }}</p>
+    <!-- One reserved row holds the read-only and status lines, so showing a message never resizes the modal. -->
+    <div class="op-variables-status" role="status" aria-live="polite">
+      <p v-if="readOnly" class="op-variables-note">This document is read-only, so variables cannot be changed here.</p>
+      <p v-else-if="notice" class="op-variables-note">{{ notice }}</p>
+    </div>
     <fieldset :disabled="readOnly" class="op-variables-form">
       <div v-if="collections.length === 0" class="op-variables-empty">
         <p>No variable collections yet</p>
@@ -314,19 +330,29 @@ async function exportTokens() {
               :value="searchTerm"
               @input="setSearchTerm(($event.target as HTMLInputElement).value)"
             />
-            <select v-model="typeFilter" aria-label="Filter by type">
-              <option value="ALL">All types</option>
-              <option value="COLOR">Color</option>
-              <option value="FLOAT">Number</option>
-              <option value="STRING">Text</option>
-              <option value="BOOLEAN">Boolean</option>
-            </select>
-            <select v-model="newType" aria-label="New variable type">
-              <option value="COLOR">Color</option>
-              <option value="FLOAT">Number</option>
-              <option value="STRING">Text</option>
-              <option value="BOOLEAN">Boolean</option>
-            </select>
+            <label class="op-variables-inline">
+              <span class="op-variables-label">Type</span>
+              <select v-model="typeFilter" aria-label="Filter by type">
+                <option value="ALL">All types</option>
+                <option value="COLOR">Color</option>
+                <option value="FLOAT">Number</option>
+                <option value="STRING">Text</option>
+                <option value="BOOLEAN">Boolean</option>
+              </select>
+            </label>
+          </div>
+          <!-- Creating a variable is its own row: as a second bare dropdown beside the filter, the type picker
+               read as a filter that did nothing. -->
+          <div class="op-variables-create">
+            <label class="op-variables-inline">
+              <span class="op-variables-label">New variable</span>
+              <select v-model="newType" aria-label="New variable type">
+                <option value="COLOR">Color</option>
+                <option value="FLOAT">Number</option>
+                <option value="STRING">Text</option>
+                <option value="BOOLEAN">Boolean</option>
+              </select>
+            </label>
             <button type="button" @click="createVariable()">Create variable</button>
           </div>
           <div class="op-variables-scroll">
@@ -386,8 +412,7 @@ async function exportTokens() {
                 </tr>
               </tbody>
             </table>
-            <p v-else class="op-variables-empty-line">{{ emptyText }}</p>
-          </div>
+            <p v-else class="op-variables-empty-line">{{ emptyText }}</p>          </div>
         </section>
 
         <aside class="op-variables-pane" aria-label="Collection">
@@ -491,6 +516,20 @@ async function exportTokens() {
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
+/* Fixed height for the status row: a message appears inside it instead of pushing the layout down. */
+.op-variables-status {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  flex: none;
+  overflow: hidden;
+}
+.op-variables-status > p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .op-variables-error {
   margin: 0;
   color: var(--text-error);
@@ -501,11 +540,12 @@ async function exportTokens() {
   font-size: var(--font-ui-smaller);
 }
 
-/* Three fixed columns and one height, so filtering or adding a mode never moves the dialog. */
+/* Three fixed columns and one height, so filtering or adding a mode never moves the dialog. The side panes are
+   kept narrow so a three-mode table fits without scrolling sideways. */
 .op-variables-layout {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 260px;
-  gap: var(--size-4-4);
+  grid-template-columns: 180px minmax(0, 1fr) 232px;
+  gap: var(--size-4-3);
   height: min(62vh, 620px);
   min-height: 380px;
 }
@@ -519,7 +559,9 @@ async function exportTokens() {
 }
 .op-variables-pane {
   overflow-y: auto;
-  padding-right: var(--size-4-1);
+  overflow-x: hidden;
+  box-sizing: border-box;
+  padding-right: var(--size-4-3);
 }
 
 .op-variables-head {
@@ -583,11 +625,24 @@ async function exportTokens() {
   flex: 1 1 160px;
   min-width: 0;
 }
-.op-variables-toolbar select {
+/* A labelled control keeps its select at its natural width, so the label reads as part of the control. */
+.op-variables-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-width: 0;
+}
+.op-variables-inline select {
+  width: auto;
   flex: 0 0 auto;
 }
-.op-variables-toolbar button {
-  flex: 0 0 auto;
+.op-variables-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding-bottom: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
 }
 
 /* The scroll wrapper keeps a wide table inside the column instead of clipping at the modal edge. */
@@ -614,7 +669,7 @@ async function exportTokens() {
 .op-variables-scroll thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   background: var(--background-secondary);
   color: var(--text-muted);
   font-weight: var(--font-medium);
@@ -629,20 +684,47 @@ async function exportTokens() {
 .op-variables-scroll td input[type='text'],
 .op-variables-scroll td input[type='number'] {
   width: 100%;
-  min-width: 72px;
+  min-width: 0;
 }
+/* The Name column stays put when the table scrolls sideways, so a value is never read without its variable.
+   It needs its own opaque background, or the cells sliding underneath would show through. */
 .op-variables-name-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   min-width: 160px;
+  background: var(--background-primary);
 }
-/* A mode column stays narrow: its widest cell is a colour, whose hex input would otherwise claim ~260 px. */
+.op-variables-scroll thead th.op-variables-name-col {
+  z-index: 3;
+  background: var(--background-secondary);
+}
+.op-variables-scroll tbody tr:hover .op-variables-name-col {
+  background: var(--background-modifier-hover);
+}
+/* A mode column is wide enough for a swatch, a full RRGGBB hex and the opacity field without cutting either.
+   When the modes outgrow the dialog the table scrolls sideways, and the Name column above stays in view. */
 .op-variables-scroll th:not(.op-variables-name-col):not(.op-variables-action-col),
 .op-variables-scroll td:not(.op-variables-name-col):not(.op-variables-action-col) {
-  width: 118px;
-  min-width: 118px;
-  max-width: 118px;
+  width: 178px;
+  min-width: 178px;
+  max-width: 178px;
 }
 .op-variables-scroll .op-color {
   gap: var(--size-4-1);
+}
+/* The hex keeps its full RRGGBB: it never shrinks below the width of six tabular characters. */
+.op-variables-scroll .op-hex {
+  flex: 1 0 auto;
+  min-width: 0;
+  width: 4.6em;
+  padding: 0 4px;
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+.op-variables-scroll .op-color-opacity {
+  flex: none;
+  width: 58px;
 }
 .op-variables-action-col {
   box-sizing: border-box;

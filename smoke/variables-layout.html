@@ -49,6 +49,14 @@
       id: 'var:space', name: 'Spacing/Small', type: 'FLOAT', collectionId: 'col:check',
       valuesByMode: perMode([4, 8, 12]), description: '', hiddenFromPublishing: false,
     })
+    editor.addVariable({
+      id: 'var:label', name: 'Label/Title', type: 'STRING', collectionId: 'col:check',
+      valuesByMode: perMode(['Title', 'Heading', 'Caption']), description: '', hiddenFromPublishing: false,
+    })
+    editor.addVariable({
+      id: 'var:dense', name: 'Layout/Dense', type: 'BOOLEAN', collectionId: 'col:check',
+      valuesByMode: perMode([false, true, true]), description: '', hiddenFromPublishing: false,
+    })
     mod.mountVariablesDialog(document.getElementById('modal'), editor, {
       readOnly: false, pickTokenFile: async () => null, saveTokenFiles: async () => 'nowhere',
     })

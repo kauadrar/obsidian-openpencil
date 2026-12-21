@@ -21,6 +21,26 @@ test('filterVariables applies the type filter with or without a search', () => {
   assert.deepEqual(filterVariables(VARS, 'nothing matches', 'ALL'), [])
 })
 
+test('the type filter separates all four variable types, and All types keeps every one', () => {
+  const cases = [
+    ['COLOR', ['1']],
+    ['FLOAT', ['2']],
+    ['STRING', ['3']],
+    ['BOOLEAN', ['4']],
+    ['ALL', ['1', '2', '3', '4']],
+  ]
+  for (const [type, ids] of cases) {
+    assert.deepEqual(filterVariables(VARS, '', type).map((v) => v.id), ids, `filter ${type}`)
+  }
+})
+
+test('the type filter compares the SDK type exactly, so a near miss matches nothing', () => {
+  // The select's values are the SDK's own type names; a label such as "Number" must never be used as a value.
+  assert.deepEqual(filterVariables(VARS, '', 'Number'), [])
+  assert.deepEqual(filterVariables(VARS, '', 'color'), [])
+  assert.deepEqual(filterVariables([{ name: 'x', type: 'NUMBER' }], '', 'FLOAT'), [])
+})
+
 test('variableNameError refuses an empty name and a name another variable uses', () => {
   assert.equal(variableNameError('  ', []), 'Name cannot be empty')
   assert.equal(variableNameError('Brand/Primary', ['Brand/Primary', 'Other']), 'Name already used')

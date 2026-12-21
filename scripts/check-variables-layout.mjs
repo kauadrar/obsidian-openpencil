@@ -71,7 +71,29 @@ try {
   check('a wide table scrolls to its last mode', scrollable.reveals,
     scrollable.over ? 'scrolled to the end' : 'fits without scrolling')
 
-  // 2. Filtering to nothing keeps the dialog the same size and shows the empty-state line.
+  // 2. A colour cell shows the whole hex: the input is wide enough for six glyphs plus its padding.
+  const hex = await page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d')
+    return [...document.querySelectorAll('.op-variables-scroll .op-hex')].map((input) => {
+      const cs = getComputedStyle(input)
+      canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+      const glyphs = canvas.measureText(input.value).width
+      const padding = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+      return {
+        value: input.value,
+        width: Math.round(input.getBoundingClientRect().width),
+        glyphs: Math.round(glyphs * 10) / 10,
+        needed: Math.round((glyphs + padding) * 10) / 10,
+        box: input.clientWidth,
+        cut: input.scrollWidth > input.clientWidth + 1 || input.clientWidth < glyphs + padding,
+      }
+    })
+  })
+  check('every hex value renders in full', hex.length > 0 && hex.every((h) => !h.cut),
+    hex.map((h) => `${h.value}${h.cut ? ' CUT' : ''} (${h.box}px for ${h.needed}px)`).join(', '))
+  check('a hex input is at least 60px wide', hex.every((h) => h.width >= 60), `${Math.min(...hex.map((h) => h.width))}px`)
+
+  // 3. Filtering to nothing keeps the dialog the same size and shows the empty-state line.
   const before = await box()
   await page.fill('.op-variables-search', 'zzz')
   await page.waitForTimeout(200)
@@ -81,9 +103,40 @@ try {
   check('filtering does not resize the modal', before.w === after.w && before.h === after.h,
     `${before.w}×${before.h} → ${after.w}×${after.h}`)
 
-  // 3. Adding a mode keeps the width, and the new column is still fully readable.
+  // 4. The type filter shows only the chosen type, and All types brings everything back.
   await page.fill('.op-variables-search', '')
   await page.waitForTimeout(150)
+  const visibleNames = () => page.evaluate(() =>
+    [...document.querySelectorAll('.op-variables-scroll tbody tr')]
+      .map((tr) => tr.querySelector('input[aria-label="Variable name"]')?.value ?? ''))
+  const expected = {
+    COLOR: ['Brand/Primary'],
+    FLOAT: ['Spacing/Small'],
+    STRING: ['Label/Title'],
+    BOOLEAN: ['Layout/Dense'],
+  }
+  for (const [type, names] of Object.entries(expected)) {
+    await page.selectOption('select[aria-label="Filter by type"]', type)
+    await page.waitForTimeout(150)
+    const shown = await visibleNames()
+    check(`the ${type} filter shows only ${type} variables`, JSON.stringify(shown) === JSON.stringify(names),
+      shown.join(', ') || 'none')
+  }
+  await page.selectOption('select[aria-label="Filter by type"]', 'ALL')
+  await page.waitForTimeout(150)
+  const allNames = await visibleNames()
+  check('All types brings every variable back', allNames.length === 4, allNames.join(', '))
+  // A filter that hides everything says so, so it never reads as a table that failed to load.
+  await page.selectOption('select[aria-label="Filter by type"]', 'BOOLEAN')
+  await page.fill('.op-variables-search', 'zzz')
+  await page.waitForTimeout(200)
+  const filteredEmpty = await page.textContent('.op-variables-empty-line')
+  check('a filter with no matches explains itself', /boolean/i.test(filteredEmpty ?? ''), filteredEmpty?.trim())
+  await page.fill('.op-variables-search', '')
+  await page.selectOption('select[aria-label="Filter by type"]', 'ALL')
+  await page.waitForTimeout(150)
+
+  // 5. Adding a mode keeps the width, and the new column is still fully readable.
   await page.click('button[aria-label="Add mode"]')
   await page.waitForTimeout(250)
   const grown = await box()
@@ -103,18 +156,59 @@ try {
   check('the fourth mode header is readable', headers4.some((h) => h.text === 'Mode 4') && headers4.every((h) => !h.truncated),
     headers4.map((h) => h.text).join(', '))
 
-  // 4. Controls follow the theme, not the browser's default light borders.
+  // 6. With four modes the table scrolls sideways, and the Name column stays pinned to the left.
+  const sticky = await page.evaluate(() => {
+    const scroll = document.querySelector('.op-variables-scroll')
+    const sr = scroll.getBoundingClientRect()
+    const read = () => {
+      const th = scroll.querySelector('thead th.op-variables-name-col')
+      const td = scroll.querySelector('tbody td.op-variables-name-col')
+      return {
+        thLeft: Math.round(th.getBoundingClientRect().left - sr.left),
+        tdLeft: Math.round(td.getBoundingClientRect().left - sr.left),
+        position: getComputedStyle(td).position,
+        bg: getComputedStyle(td).backgroundColor,
+      }
+    }
+    scroll.scrollLeft = 0
+    const atStart = read()
+    scroll.scrollLeft = scroll.scrollWidth
+    const atEnd = read()
+    return { atStart, atEnd, scrolled: scroll.scrollLeft > 0 }
+  })
+  check('the table scrolls sideways with four modes', sticky.scrolled)
+  check('the Name column is sticky', sticky.atEnd.position === 'sticky', sticky.atEnd.position)
+  check('the Name column stays in view at the far end',
+    sticky.atEnd.thLeft >= -1 && sticky.atEnd.tdLeft >= -1,
+    `header ${sticky.atEnd.thLeft}px, cell ${sticky.atEnd.tdLeft}px`)
+  check('the Name column has an opaque theme background', sticky.atEnd.bg !== 'rgba(0, 0, 0, 0)', sticky.atEnd.bg)
+
+  // 7. The mode pane scrolls without cutting the Switch attribute field at its right edge.
+  const paneClip = await page.evaluate(() => {
+    const pane = document.querySelectorAll('.op-variables-pane')[1]
+    pane.scrollTop = pane.scrollHeight
+    const input = document.querySelector('input[aria-label="Switch attribute"]')
+    const pr = pane.getBoundingClientRect()
+    const ir = input.getBoundingClientRect()
+    return { paneRight: Math.round(pr.right), inputRight: Math.round(ir.right), cut: ir.right > pr.right + 1,
+      overflowX: getComputedStyle(pane).overflowX }
+  })
+  check('the Switch attribute is not clipped in the scrolled pane', !paneClip.cut,
+    `pane ${paneClip.paneRight}px, input ${paneClip.inputRight}px`)
+  check('the mode pane never scrolls sideways', paneClip.overflowX === 'hidden', paneClip.overflowX)
+
+  // 8. Controls follow the theme, not the browser's default light borders.
   const theme = await page.evaluate(() => {
     const input = document.querySelector('.op-variables-search')
     const cs = getComputedStyle(input)
-    const button = document.querySelector('.op-variables-toolbar button')
+    const button = document.querySelector('.op-variables-create button')
     return { inputBg: cs.backgroundColor, inputBorder: cs.borderTopColor, buttonBg: getComputedStyle(button).backgroundColor }
   })
   check('inputs take the theme surface and border',
     theme.inputBg !== 'rgb(255, 255, 255)' || theme.inputBorder !== 'rgb(118, 118, 118)', JSON.stringify(theme))
   check('buttons take the theme surface', theme.buttonBg !== 'rgb(239, 239, 239)', theme.buttonBg)
 
-  // 5. The switch attribute and Applies when controls exist and write to the document.
+  // 9. The switch attribute and Applies when controls exist and write to the document.
   const wiring = await page.evaluate(() => {
     const attrs = [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label'))
     return {
@@ -143,6 +237,16 @@ try {
   const condition = await page.evaluate(() =>
     window.smokeEditor?.getCollection?.('col:check')?.modes.find((m) => m.name === 'Mode 3')?.condition ?? null)
   check('the condition is saved on the mode', condition === '[data-theme="dark"]', String(condition))
+
+  // 10. The status line has its own reserved row: an Export message never moves or resizes the modal.
+  const still = await box()
+  await page.click('button:has-text("Export tokens")')
+  await page.waitForTimeout(400)
+  const withStatus = await box()
+  const statusText = await page.textContent('.op-variables-status')
+  check('the export status line appears', /Exported to/.test(statusText ?? ''), statusText?.trim())
+  check('the status line does not resize the modal', still.w === withStatus.w && still.h === withStatus.h,
+    `${still.w}×${still.h} → ${withStatus.w}×${withStatus.h}`)
 
   await page.screenshot({ path: 'build/variables-dialog.png', fullPage: false })
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))

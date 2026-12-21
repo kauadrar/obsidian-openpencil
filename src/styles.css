@@ -2202,8 +2202,8 @@
 /* Variables dialog (spec 39). The modal is outside the editor shell, so it is styled here on Obsidian's own
    theme variables: a fixed generous width, a stable height, and controls that follow the theme in light and dark. */
 .op-variables-modal {
-  width: min(1080px, 92vw);
-  max-width: min(1080px, 92vw);
+  width: min(1200px, 94vw);
+  max-width: min(1200px, 94vw);
 }
 .op-variables-modal .modal-content {
   overflow-x: hidden;
@@ -2212,6 +2212,10 @@
 .op-variables-modal .op-variables-dialog input[type='number'],
 .op-variables-modal .op-variables-dialog input[type='search'],
 .op-variables-modal .op-variables-dialog select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   height: 28px;
   padding: 0 var(--size-4-2);
   border: 1px solid var(--background-modifier-border);
@@ -2323,6 +2327,9 @@
   font-size: var(--font-ui-smaller);
 }
 .op-variables-modal .op-variables-dialog .op-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   padding: 0;
   border: 0;
