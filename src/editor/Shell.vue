@@ -22,7 +22,7 @@ import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection } from './clipboard'
-import { DESIGN_NAME, NOTIFY, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
+import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
 import { createAppShortcuts } from './shortcuts'
@@ -84,6 +84,7 @@ const showRulers = computed(
 
 const showContextMenu = inject(SHOW_CONTEXT_MENU, null)
 const notify = inject(NOTIFY, null)
+const openBatchRename = inject(OPEN_BATCH_RENAME, null)
 const writeExport = inject(WRITE_EXPORT, null)
 const resolveDropFiles = inject(RESOLVE_DROP_FILES, null)
 const designName = props.fileName.replace(/\.[^.]+$/, '')
@@ -132,6 +133,12 @@ function buildContextMenu(event: MouseEvent, cursorPos?: { x: number; y: number 
     },
     { separator: true },
   ]
+  // Several layers can be renamed with a pattern (spec 47); one layer is renamed inline in Layers.
+  const selectedCount = props.editor.state.selectedIds.size
+  const renameGroup: ContextMenuEntry[] =
+    openBatchRename && selectedCount > 1
+      ? [{ label: `Rename ${selectedCount} layers`, action: () => openBatchRename() }, { separator: true }]
+      : []
   const entries = canvasMenu.value.map((entry) => {
     if (entry.separator) return entry
     const node = props.editor.getSelectedNode()
@@ -143,7 +150,7 @@ function buildContextMenu(event: MouseEvent, cursorPos?: { x: number; y: number 
   const icon = props.editor.getSelectedNode()
   const iconGroup: ContextMenuEntry[] =
     icon && readIcon(icon) ? [{ label: 'Detach icon', action: () => props.editor.detachIcon(icon.id) }, { separator: true }] : []
-  showContextMenu([...iconGroup, ...clipboardGroup, ...toContextEntries(entries)], {
+  showContextMenu([...iconGroup, ...clipboardGroup, ...renameGroup, ...toContextEntries(entries)], {
     x: event.clientX,
     y: event.clientY,
   })

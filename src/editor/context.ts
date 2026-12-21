@@ -33,6 +33,9 @@ export const DESIGN_NAME: InjectionKey<string> = Symbol('openpencil-design-name'
 /** Opens the Variables dialog (spec 39) from the Design panel's Variables section. */
 export const OPEN_VARIABLES: InjectionKey<() => void> = Symbol('openpencil-open-variables')
 
+/** Opens the batch rename dialog (spec 47) for the selected layers from the canvas context menu. */
+export const OPEN_BATCH_RENAME: InjectionKey<() => void> = Symbol('openpencil-open-batch-rename')
+
 /** Picks an image file from the host (e.g. Obsidian vault modal) for Image fills. */
 export type PickImage = () => Promise<File | null>
 

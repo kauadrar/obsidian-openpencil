@@ -9,6 +9,7 @@ import { MOBILE_RESTRICTIONS } from './mobile-policy'
 import { createApp, defineComponent, h, provide, reactive, ref, type App as VueApp } from 'vue'
 import {
   NOTIFY,
+  OPEN_BATCH_RENAME,
   OPEN_VARIABLES,
   PICK_IMAGE,
   RESOLVE_DROP_FILES,
@@ -41,6 +42,7 @@ import type { OpenPencilSettings } from '../settings'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
+import BatchRenameDialog from './BatchRenameDialog.vue'
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -84,6 +86,8 @@ export interface MountOptions {
   previewOnly?: boolean
   /** Opens the Variables dialog; the Design panel's Variables section offers it. Not offered in preview mode. */
   openVariables?: () => void
+  /** Opens the batch rename dialog for the selected layers (spec 47). */
+  openBatchRename?: () => void
 }
 
 export interface MountedEditor {
@@ -236,6 +240,7 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       if (opts.resolveDropFiles) provide(RESOLVE_DROP_FILES, opts.resolveDropFiles)
       if (opts.pickImage) provide(PICK_IMAGE, opts.pickImage)
       if (opts.openVariables && !opts.previewOnly) provide(OPEN_VARIABLES, opts.openVariables)
+      if (opts.openBatchRename && !opts.previewOnly) provide(OPEN_BATCH_RENAME, opts.openBatchRename)
       return () =>
         h(Shell, {
           ref: shellRef,
@@ -309,6 +314,19 @@ export function mountVariablesDialog(el: HTMLElement, editor: Editor, opts: Vari
     setup() {
       provideEditor(editor)
       return () => h(VariablesDialog, { ...opts })
+    },
+  })
+  const app: VueApp = createApp(Root)
+  app.mount(el)
+  return () => app.unmount()
+}
+
+/** Mounts the batch rename dialog (spec 47) for the selected layers `ids` into `el`. Returns the unmount function. */
+export function mountBatchRenameDialog(el: HTMLElement, editor: Editor, ids: string[], close: () => void): () => void {
+  const Root = defineComponent({
+    setup() {
+      provideEditor(editor)
+      return () => h(BatchRenameDialog, { ids, close })
     },
   })
   const app: VueApp = createApp(Root)

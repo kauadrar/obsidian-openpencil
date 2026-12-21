@@ -107,6 +107,18 @@ export default class OpenPencilPlugin extends Plugin {
         return true
       },
     })
+    this.addCommand({
+      id: 'rename-layers',
+      name: 'Rename layers',
+      checkCallback: (checking) => {
+        // Renaming edits the design; mobile is read-only (spec 25).
+        if (Platform.isMobile) return false
+        const view = this.app.workspace.getActiveViewOfType(DesignView)
+        if (!view?.canRenameLayers()) return false
+        if (!checking) void view.openBatchRename()
+        return true
+      },
+    })
     for (const cmd of PLUGIN_COMMANDS) {
       this.addCommand({
         id: cmd.id,
@@ -466,6 +478,22 @@ class DesignView extends FileView {
   canRunCommand(id: string): boolean {
     return this.mounted?.canRunCommand(id) ?? false
   }
+  /** Several layers are selected in an editable design (spec 47). */
+  canRenameLayers(): boolean {
+    return !!this.mounted?.canWrite && this.mounted.editor.state.selectedIds.size > 1
+  }
+  /** Opens the batch rename dialog (spec 47) over the selected layers. */
+  async openBatchRename(): Promise<void> {
+    const mounted = this.mounted
+    if (!mounted?.canWrite) return
+    const ids = [...mounted.editor.state.selectedIds]
+    if (ids.length < 2) return
+    const mod = await this.plugin.loadEditor()
+    if (this.mounted !== mounted) return // the design was closed meanwhile
+    new BatchRenameModal(this.app, ids.length, (el, close) =>
+      mod.mountBatchRenameDialog(el, mounted.editor, ids, close),
+    ).open()
+  }
   runCommand(id: string): void {
     this.mounted?.runCommand(id)
   }
@@ -601,6 +629,7 @@ class DesignView extends FileView {
         resolveDropFiles: (dt) => this.resolveDropFiles(dt),
         pickImage: () => this.pickVaultImage(),
         openVariables: () => void this.openVariablesDialog(),
+        openBatchRename: () => void this.openBatchRename(),
         initialSettings: this.plugin.settings,
       })
       // On Android a mount that never settles left the view blank with no error, so it gets a limit there.
@@ -830,6 +859,26 @@ class DesignView extends FileView {
 const TOKEN_EXTENSIONS = new Set(['json'])
 
 /** Hosts the Variables dialog's form; `mountDialog` returns the function that unmounts it. */
+class BatchRenameModal extends Modal {
+  private unmount: (() => void) | null = null
+  constructor(
+    app: App,
+    private count: number,
+    private mountDialog: (el: HTMLElement, close: () => void) => () => void,
+  ) {
+    super(app)
+  }
+  onOpen(): void {
+    this.setTitle(`Rename ${this.count} layers`)
+    this.unmount = this.mountDialog(this.contentEl, () => this.close())
+  }
+  onClose(): void {
+    this.unmount?.()
+    this.unmount = null
+    this.contentEl.empty()
+  }
+}
+
 class VariablesModal extends Modal {
   private unmount: (() => void) | null = null
   constructor(
