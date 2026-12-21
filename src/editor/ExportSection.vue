@@ -12,7 +12,7 @@ import { zipSync } from 'fflate'
 import { DESIGN_NAME, NOTIFY, WRITE_EXPORT, type WriteExport } from './context'
 import { buildExportFileName } from './export-name'
 import { dedupeSettings, exportButtonLabel, uniqueName, zipFileName, type ExportTargetKind } from './export-plan'
-import { EXPORT_SCALE_PRESETS, exportScaleLabel, parseExportScale } from './export-scale'
+import { EXPORT_SCALE_PRESETS, exportScaleLabel, nextExportScale, parseExportScale } from './export-scale'
 
 const ex = useExport()
 const writeExport = inject(WRITE_EXPORT, null)
@@ -38,6 +38,19 @@ function pickPreset(index: number, select: HTMLSelectElement) {
   const scale = Number(select.value)
   if (Number.isFinite(scale) && scale > 0) ex.updateScale(index, scale)
   select.value = ''
+}
+
+/**
+ * Adds a row at 2x PNG, as OpenPencil's "+" does. The SDK's own addSetting doubles the last row's scale, which
+ * made a fresh layer's first row 4x; a row after 1x is 2x too.
+ */
+function addSetting() {
+  const last = settings.value.at(-1)
+  ex.addSetting()
+  const index = settings.value.length - 1
+  if (index < 0) return
+  const wanted = nextExportScale(last?.scale)
+  if (wanted !== settings.value[index]?.scale) ex.updateScale(index, wanted)
 }
 
 /** A typed scale is committed on Enter or when the field loses focus; text that is not a scale reverts. */
@@ -111,10 +124,12 @@ async function runExport() {
     status.value = single ? `Exported ${outName}${note}` : `Exported ${files.length} files to ${outName}${note}`
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e)
-    const msg = reason === 'Nothing to export' ? reason : `Export failed: ${reason}`
+    // An empty layer is a normal state, not a failure: the UI says "Nothing to export", so the console stays clean.
+    const empty = reason === 'Nothing to export'
+    const msg = empty ? reason : `Export failed: ${reason}`
     status.value = msg
     notify?.(msg)
-    console.error('[openpencil] export failed', e)
+    if (!empty) console.error('[openpencil] export failed', e)
   } finally {
     busy.value = false
   }
@@ -165,7 +180,7 @@ watch(
   <section class="op-prop">
     <div class="op-prop-head">
       Export
-      <button class="op-icon-btn" title="Add export setting" @click="ex.addSetting()">
+      <button class="op-icon-btn" title="Add export setting" @click="addSetting()">
         <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
       </button>
     </div>

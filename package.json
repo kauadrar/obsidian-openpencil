@@ -13,6 +13,7 @@
     "check:components": "node scripts/check-components-authoring.mjs",
     "check:layout": "node scripts/check-layout-guides.mjs",
     "check:blend": "node scripts/check-blend-shared-styles.mjs",
+    "check:export": "node scripts/check-export-preview.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:stdio": "node scripts/build-stdio.mjs"
   },

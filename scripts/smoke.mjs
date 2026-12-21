@@ -561,11 +561,12 @@ try {
       frame.name = origName
       return { firstExport, nestedExport, nestedId: nested.id }
     }, s8)
-    check('Export uses stable <design> - <sanitized frame>.png name',
-      exportRes.firstExport?.name === 'Smoke - Card-Hero-1.png' && exportRes.firstExport?.bytes > 0,
+    // A new export row starts at 2x PNG (as OpenPencil's "+" does), so the name carries "@2x".
+    check('Export uses stable <design> - <sanitized frame>@2x.png name',
+      exportRes.firstExport?.name === 'Smoke - Card-Hero-1@2x.png' && exportRes.firstExport?.bytes > 0,
       JSON.stringify(exportRes.firstExport))
     check('Nested frame with duplicate name gets layer id suffix',
-      exportRes.nestedExport?.name === `Smoke - Card-Hero-1-${exportRes.nestedId.replace(/[\\/:*?"<>|#^[\]]/g, '-')}.png`,
+      exportRes.nestedExport?.name === `Smoke - Card-Hero-1-${exportRes.nestedId.replace(/[\\/:*?"<>|#^[\]]/g, '-')}@2x.png`,
       JSON.stringify(exportRes.nestedExport))
 
     // Spec 17: Colour picker popover, models (RGB/HSL/HSB/OkHCL), inline hex, and undo.
