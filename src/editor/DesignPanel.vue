@@ -278,11 +278,9 @@ const BLEND_MODES: { value: BlendMode; label: string; containerOnly?: boolean }[
   { value: 'COLOR', label: 'Color' },
   { value: 'LUMINOSITY', label: 'Luminosity' },
 ]
-const canPassThrough = computed(() =>
-  nodes.value.length > 0 &&
-  nodes.value.every((n) => ['FRAME', 'GROUP', 'COMPONENT', 'COMPONENT_SET', 'INSTANCE', 'SECTION'].includes(n.type)),
-)
-const blendModeOptions = computed(() => BLEND_MODES.filter((m) => !m.containerOnly || canPassThrough.value))
+// PASS_THROUGH is the SDK's default blendMode for every node, not only containers, so the select must be able to
+// show it on a rectangle too. Otherwise the layer's real value has no matching option and the select reads blank.
+const blendModeOptions = computed(() => BLEND_MODES)
 const blendMode = computed(() => merged('blendMode'))
 const opacity = computed(() => num(merged('opacity')))
 const radius = computed(() => num(merged('cornerRadius')))
@@ -910,6 +908,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
             <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
+        <SharedStylePicker kind="fill" label="Fill style" :disabled="!!node?.locked" />
         <div v-if="fills.isMixed.value" class="op-prop-note">Click + to replace mixed fills</div>
         <div v-for="(fill, i) in fills.items.value" v-else :key="i" class="op-paint" :class="{ 'is-hidden': !fill.visible }">
           <FillField

@@ -2540,3 +2540,49 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* Shared style pickers (spec 42). These classes had no rules at all, so the picker collapsed into an unreadable
+   run of text ("Stroke styleNoneNoneBrand/Fill") and looked like no control existed. */
+.op-shell .op-style-picker {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 0;
+  min-width: 0;
+}
+.op-shell .op-style-label {
+  font-size: 11px;
+  color: var(--op-text-muted);
+  white-space: nowrap;
+}
+.op-shell .op-style-current {
+  font-size: 11px;
+  color: var(--op-text);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The search and the select share the second row, so a long style name never pushes the label out. */
+.op-shell .op-style-search {
+  grid-column: 1 / 2;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--op-border);
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-size: 11px;
+}
+.op-shell .op-style-select {
+  grid-column: 2 / 3;
+  min-width: 0;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid var(--op-border);
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-size: 11px;
+}

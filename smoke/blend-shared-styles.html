@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Blend mode and shared styles check</title>
+  <link rel="stylesheet" href="../src/styles.css" />
+  <style>
+    /* Stand-ins for Obsidian's theme variables */
+    body { margin: 0; font-family: system-ui; --background-primary:#fff; --background-secondary:#f6f6f6;
+      --background-modifier-border:#ddd; --background-modifier-hover:#eee; --text-normal:#111; --text-muted:#777;
+      --text-error:#c00; --text-accent:#7c3aed; --interactive-accent:#7c3aed; --text-on-accent:#fff;
+      --radius-m:8px; --radius-s:4px; --size-4-1:4px; --size-4-2:8px; --size-4-3:12px; --size-4-4:16px;
+      --size-4-8:32px; --font-ui-smaller:12px; --font-ui-small:13px; --font-medium:500; --font-semibold:600; }
+    #host { height: 100vh }
+  </style>
+</head>
+<body>
+  <div id="host" class="openpencil-host"></div>
+  <script type="module">
+    const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+    const host = document.getElementById('host')
+    const blank = await mod.createBlankFig('blend-check')
+    const mounted = await mod.mountEditor(host, {
+      data: blank, fileName: 'blend-check.fig', extension: 'fig',
+      onChange() {}, onSaveRequest() {}, showContextMenu() {}, notify() {},
+    })
+    const editor = mounted.editor
+    const graph = editor.graph
+    window.smokeEditor = editor
+
+    const page = graph.getPages()[0]
+    // A frame and a rectangle inside it. The SDK gives every node blendMode PASS_THROUGH by default, which is the
+    // value that used to leave the rectangle's blend select blank.
+    window.frameId = editor.createShape('FRAME', 0, 0, 390, 844, page.id, 'Phone')
+    window.rectId = editor.createShape('RECTANGLE', 20, 20, 100, 60, window.frameId, 'Card')
+
+    // A shared fill style, kept on its own page the way a .fig file does.
+    const stylesPage = editor.createPage ? editor.createPage() : graph.createNode('CANVAS', graph.rootId, { name: 'Styles' })
+    const stylesPageId = stylesPage.id ?? stylesPage
+    const styleNode = editor.createShape('FRAME', 0, 0, 10, 10, stylesPageId, 'Brand/Fill')
+    graph.updateNode(styleNode, {
+      sharedStyleType: 'FILL',
+      source: { id: 'S:0000000000000000000000000000000000000001' },
+      fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0, a: 1 }, opacity: 1, visible: true, blendMode: 'NORMAL' }],
+    })
+    window.styleId = 'S:0000000000000000000000000000000000000001'
+
+    editor.select([window.rectId])
+    await new Promise((r) => setTimeout(r, 700))
+    window.ready = true
+  </script>
+</body>
+</html>
