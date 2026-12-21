@@ -43,6 +43,9 @@ import LayoutGuidesSection from './LayoutGuidesSection.vue'
 import IconSection from './IconSection.vue'
 import EffectsSection from './EffectsSection.vue'
 import ExportSection from './ExportSection.vue'
+import ShapeSection from './ShapeSection.vue'
+import TextExtrasSection from './TextExtrasSection.vue'
+import { cornerSmoothingToStored, showSmoothingRow } from './design-extras'
 import { SHOW_CONTEXT_MENU, toContextEntries } from './context'
 import { useMask } from '@open-pencil/vue/controls/mask'
 import { useSelectionCapabilities } from '@open-pencil/vue/editor/selection-capabilities'
@@ -301,6 +304,13 @@ const maxCornerRadius = computed(() => {
 function clampRadius(v: number): number {
   return Math.min(maxCornerRadius.value, Math.max(0, v))
 }
+// Corner smoothing (spec 45): a 0–100 % row under the corner radii. It shows once revealed, or while set above 0.
+const smoothingRevealed = ref(false)
+const smoothingPercent = computed(() => {
+  const v = merged('cornerSmoothing')
+  return typeof v === 'number' ? Math.round(Math.min(1, Math.max(0, v)) * 100) : v
+})
+const showSmoothing = computed(() => hasRadius.value && showSmoothingRow(smoothingRevealed.value, smoothingPercent.value))
 function toggleIndependentCorners() {
   const next = !independentCorners.value
   editor.undo.runBatch('Toggle independent corners', () => {
@@ -689,6 +699,18 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
           <button
             type="button"
             class="op-icon-btn"
+            :class="{ 'is-on': showSmoothing }"
+            title="Corner smoothing"
+            aria-label="Corner smoothing"
+            @click="smoothingRevealed = !smoothingRevealed"
+          >
+            <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
+              <path d="M3 13V7c0-2 1-4 4-4h6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="op-icon-btn"
             :class="{ 'is-on': independentCorners }"
             title="Independent corner radii"
             aria-label="Independent corner radii"
@@ -698,6 +720,12 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
               <path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" />
             </svg>
           </button>
+        </div>
+        <div v-if="showSmoothing" class="op-grid2" style="margin-top: 4px">
+          <NumField label="◠" title="Corner smoothing" suffix="%" :digits="0" :min="0" :max="100"
+            :disabled="!!node?.locked"
+            :value="smoothingPercent"
+            @commit="(v: number) => updateAllWithUndo({ cornerSmoothing: cornerSmoothingToStored(v) }, 'Change corner smoothing')" />
         </div>
         <div v-if="hasRadius && independentCorners" class="op-grid2" style="margin-top: 4px">
           <BindableValueRow :node-id="bindNodeId" path="topLeftRadius" kind="number" :value="topLeftRadius">
@@ -719,6 +747,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
         </div>
       </section>
 
+      <ShapeSection />
       <TypographyControlsRoot v-if="isText" v-slot="type">
         <section class="op-prop">
           <div class="op-prop-head">Typography</div>
@@ -872,6 +901,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
           <div v-if="type.hasMissingFonts.value" class="op-prop-note is-warning">Missing font: {{ type.missingFonts.value.join(', ') }}</div>
         </section>
       </TypographyControlsRoot>
+      <TextExtrasSection v-if="isText" />
 
       <section class="op-prop">
         <div class="op-prop-head">
