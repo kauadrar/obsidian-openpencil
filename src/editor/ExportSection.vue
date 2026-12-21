@@ -2,14 +2,16 @@
 // The Design panel's Export section, after OpenPencil's: export settings (scale and format) kept on
 // the selected layers, or on the page with nothing selected, and a button that renders them.
 // The files go to the host (Obsidian writes them next to the design); without one, the browser
-// downloads them.
-import { computed, inject, ref } from 'vue'
+// downloads them. Several files go into one zip. A collapsed preview shows the first export as a PNG.
+import { computed, inject, ref, watch } from 'vue'
 import type { ExportSetting } from '@open-pencil/scene-graph'
 import { jpgFormat, pngFormat, svgFormat, webpFormat, type ExportTarget, type IOFormatAdapter } from '@open-pencil/core/io'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { useExport } from '@open-pencil/vue/document/export'
+import { zipSync } from 'fflate'
 import { DESIGN_NAME, NOTIFY, WRITE_EXPORT, type WriteExport } from './context'
 import { buildExportFileName } from './export-name'
+import { dedupeSettings, exportButtonLabel, uniqueName, zipFileName, type ExportTargetKind } from './export-plan'
 import { EXPORT_SCALE_PRESETS, exportScaleLabel, parseExportScale } from './export-scale'
 
 const ex = useExport()
@@ -24,6 +26,12 @@ const formatOptions = computed(() => ex.formatOptions.filter((o) => o.value in A
 const settings = computed(() => ex.activeSettings.value)
 const busy = ref(false)
 const status = ref('')
+
+const targetKind = computed<ExportTargetKind>(() => {
+  if (ex.activeTarget.value === 'page') return 'page'
+  return ex.targetIds.value.length > 1 ? 'selection' : 'node'
+})
+const buttonLabel = computed(() => exportButtonLabel(targetKind.value, ex.activeName.value, ex.targetIds.value.length))
 
 /** A preset applies at once; the select goes back to its placeholder so the same preset can be picked again. */
 function pickPreset(index: number, select: HTMLSelectElement) {
@@ -62,6 +70,10 @@ function target(): ExportTarget {
   return ids.length === 1 ? { scope: 'node', nodeId: ids[0]! } : { scope: 'selection', nodeIds: ids }
 }
 
+async function exportContext() {
+  return { canvasKit: await getCanvasKit(), renderer: ex.editor.renderer ?? undefined }
+}
+
 function download(name: string, data: Uint8Array, mime: string) {
   const url = URL.createObjectURL(new Blob([data as BlobPart], { type: mime }))
   const a = Object.assign(document.createElement('a'), { href: url, download: name })
@@ -73,28 +85,33 @@ async function runExport() {
   if (busy.value || !settings.value.length) return
   busy.value = true
   status.value = ''
-  const written: string[] = []
+  const { settings: rows, duplicates } = dedupeSettings(settings.value)
+  const files: { name: string; data: Uint8Array; mime: string }[] = []
+  const taken = new Set<string>()
   try {
-    const context = { canvasKit: await getCanvasKit(), renderer: ex.editor.renderer ?? undefined }
-    for (const setting of settings.value) {
+    const context = await exportContext()
+    for (const setting of rows) {
       const adapter = ADAPTERS[setting.format]
       if (!adapter?.exportContent) continue
-      const result = await adapter.exportContent(
-        { graph: ex.editor.graph, target: target() },
-        { scale: setting.scale },
-        context,
-      )
+      const result = await adapter.exportContent({ graph: ex.editor.graph, target: target() }, { scale: setting.scale }, context)
       const data = typeof result.data === 'string' ? new TextEncoder().encode(result.data) : result.data
-      const name = fileName(setting, result.extension)
-      if (writeExport) written.push(await (writeExport as WriteExport)(name, data))
-      else {
-        download(name, data, result.mimeType)
-        written.push(name)
-      }
+      if (data.length === 0) throw new Error('Nothing to export')
+      const name = uniqueName(fileName(setting, result.extension), taken)
+      taken.add(name)
+      files.push({ name, data, mime: result.mimeType })
     }
-    status.value = written.length === 1 ? `Exported ${written[0]}` : `Exported ${written.length} files`
+    // One file is written as it is; several go into one zip named by the button label.
+    const single = files.length === 1
+    const outName = single ? files[0]!.name : zipFileName(buttonLabel.value)
+    const outData = single ? files[0]!.data : zipSync(Object.fromEntries(files.map((f) => [f.name, f.data])))
+    const outMime = single ? files[0]!.mime : 'application/zip'
+    if (writeExport) await (writeExport as WriteExport)(outName, outData)
+    else download(outName, outData, outMime)
+    const note = duplicates > 0 ? `; ${duplicates} duplicate ${duplicates === 1 ? 'setting' : 'settings'} exported once` : ''
+    status.value = single ? `Exported ${outName}${note}` : `Exported ${files.length} files to ${outName}${note}`
   } catch (e) {
-    const msg = `Export failed: ${e instanceof Error ? e.message : String(e)}`
+    const reason = e instanceof Error ? e.message : String(e)
+    const msg = reason === 'Nothing to export' ? reason : `Export failed: ${reason}`
     status.value = msg
     notify?.(msg)
     console.error('[openpencil] export failed', e)
@@ -102,6 +119,46 @@ async function runExport() {
     busy.value = false
   }
 }
+
+// ---- Preview: the first export as a PNG, rendered only while the preview is open.
+const previewOpen = ref(false)
+const previewUrl = ref<string | null>(null)
+const previewState = ref<'idle' | 'rendering' | 'ready' | 'failed'>('idle')
+let previewToken = 0
+
+async function renderPreview() {
+  const token = ++previewToken
+  const first = settings.value[0]
+  if (!previewOpen.value || !first || ex.targetIds.value.length === 0 && ex.activeTarget.value !== 'page') {
+    previewState.value = 'idle'
+    return
+  }
+  previewState.value = 'rendering'
+  try {
+    const png = ADAPTERS.png
+    if (!png?.exportContent) throw new Error('PNG export unavailable')
+    const result = await png.exportContent(
+      { graph: ex.editor.graph, target: target() },
+      { scale: ex.clampExportScale(first.scale) },
+      await exportContext(),
+    )
+    const data = result.data as Uint8Array
+    if (token !== previewToken) return
+    if (data.length === 0) throw new Error('Nothing to export')
+    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+    previewUrl.value = URL.createObjectURL(new Blob([data as BlobPart], { type: 'image/png' }))
+    previewState.value = 'ready'
+  } catch {
+    if (token !== previewToken) return
+    previewUrl.value = null
+    previewState.value = 'failed'
+  }
+}
+
+watch(
+  () => [previewOpen.value, ex.activeTarget.value, ex.targetIds.value.join(','), settings.value[0]?.scale, settings.value[0]?.format],
+  () => void renderPreview(),
+)
 </script>
 
 <template>
@@ -147,9 +204,18 @@ async function runExport() {
         </button>
       </div>
       <button v-if="settings.length" class="op-export-btn" :disabled="busy" @click="runExport">
-        {{ busy ? 'Exporting…' : `Export ${ex.activeName.value || 'page'}` }}
+        {{ busy ? 'Exporting…' : buttonLabel }}
       </button>
-      <div v-if="status" class="op-prop-note" :class="{ 'is-warning': status.startsWith('Export failed') }">{{ status }}</div>
+      <div v-if="status" class="op-prop-note" :class="{ 'is-warning': status.startsWith('Export failed') || status === 'Nothing to export' }">{{ status }}</div>
+
+      <button v-if="settings.length" type="button" class="op-export-preview-toggle" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
+        Preview
+      </button>
+      <div v-if="previewOpen" class="op-export-preview">
+        <img v-if="previewUrl" :src="previewUrl" alt="Export preview" />
+        <span v-else-if="previewState === 'rendering'" class="op-prop-note">Rendering preview…</span>
+        <span v-else-if="previewState === 'failed'" class="op-prop-note">Preview not available</span>
+      </div>
     </template>
   </section>
 </template>

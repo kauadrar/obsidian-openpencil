@@ -2130,3 +2130,27 @@
   flex: 0 0 100%;
   margin-top: 4px;
 }
+
+/* Export preview: a collapsed toggle and a PNG on a checkerboard (spec 43). */
+.op-shell .op-export-preview-toggle {
+  margin-top: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--op-text-secondary, inherit);
+  cursor: pointer;
+}
+.op-shell .op-export-preview {
+  margin-top: 4px;
+  padding: 6px;
+  border-radius: 5px;
+  background-color: #fff;
+  background-image: linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+}
+.op-shell .op-export-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
