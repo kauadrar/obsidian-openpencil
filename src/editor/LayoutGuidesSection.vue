@@ -184,8 +184,8 @@ function countOf(g: LayoutGrid): number {
 
         <fieldset v-if="isOpen(i)" :disabled="locked" class="op-guide-settings">
           <template v-if="patternOf(g) !== 'GRID'">
-            <label class="op-field" title="Count">
-              <span class="op-field-label">Count</span>
+            <label class="op-guide-field" title="Count">
+              <span class="op-guide-label">Count</span>
               <select
                 :value="isAutoGridCount(countOf(g)) ? 'auto' : 'custom'"
                 aria-label="Guide count"
@@ -195,17 +195,19 @@ function countOf(g: LayoutGrid): number {
                 <option value="custom">Number</option>
               </select>
             </label>
-            <NumField
-              v-if="!isAutoGridCount(countOf(g))"
-              label="#"
-              title="Count"
-              :min="1"
-              :value="countOf(g)"
-              @commit="(v: number) => commitCount(i, v)"
-            />
+            <label v-if="!isAutoGridCount(countOf(g))" class="op-guide-field" title="Number of lines">
+              <span class="op-guide-label">Lines</span>
+              <NumField
+                label=""
+                title="Count"
+                :min="1"
+                :value="countOf(g)"
+                @commit="(v: number) => commitCount(i, v)"
+              />
+            </label>
             <p v-if="countErrors[i]" class="op-prop-note is-error">{{ countErrors[i] }}</p>
-            <label class="op-field" title="Type">
-              <span class="op-field-label">Type</span>
+            <label class="op-guide-field" title="Type">
+              <span class="op-guide-label">Type</span>
               <select
                 :value="effectiveAlignment(g)"
                 aria-label="Guide type"
@@ -214,44 +216,57 @@ function countOf(g: LayoutGrid): number {
                 <option v-for="o in alignmentChoices(patternOf(g))" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
             </label>
-            <div class="op-grid2">
+            <label class="op-guide-field" :title="patternOf(g) === 'COLUMNS' ? 'Column width' : 'Row height'">
+              <span class="op-guide-label">{{ patternOf(g) === 'COLUMNS' ? 'Width' : 'Height' }}</span>
               <NumField
-                :label="patternOf(g) === 'COLUMNS' ? 'W' : 'H'"
+                label=""
                 :title="patternOf(g) === 'COLUMNS' ? 'Column width' : 'Row height'"
                 :min="1"
                 :value="g.sectionSize ?? 10"
                 @commit="(v: number) => setNumber(i, 'sectionSize', v)"
               />
+            </label>
+            <label class="op-guide-field" title="Margin or offset">
+              <span class="op-guide-label">Margin</span>
               <NumField
-                label="M"
+                label=""
                 title="Margin or offset"
                 :value="g.offset ?? 0"
                 @commit="(v: number) => setNumber(i, 'offset', v)"
               />
+            </label>
+            <label class="op-guide-field" title="Gutter">
+              <span class="op-guide-label">Gutter</span>
               <NumField
-                label="G"
+                label=""
                 title="Gutter"
                 :min="0"
                 :value="g.gutterSize ?? 0"
                 @commit="(v: number) => setNumber(i, 'gutterSize', v)"
               />
-            </div>
+            </label>
           </template>
           <template v-else>
-            <NumField
-              label="Size"
-              title="Grid size"
-              :min="1"
-              :value="g.sectionSize ?? 10"
-              @commit="(v: number) => setNumber(i, 'sectionSize', v)"
-            />
+            <label class="op-guide-field" title="Grid size">
+              <span class="op-guide-label">Size</span>
+              <NumField
+                label=""
+                title="Grid size"
+                :min="1"
+                :value="g.sectionSize ?? 10"
+                @commit="(v: number) => setNumber(i, 'sectionSize', v)"
+              />
+            </label>
           </template>
-          <ColorField
-            :color="layoutGridColor(g)"
-            :opacity="layoutGridColor(g).a"
-            @color="(c: Color) => setColor(i, c)"
-            @opacity="(o: number) => setOpacity(i, o)"
-          />
+          <label class="op-guide-field op-guide-color" title="Colour">
+            <span class="op-guide-label">Color</span>
+            <ColorField
+              :color="layoutGridColor(g)"
+              :opacity="layoutGridColor(g).a"
+              @color="(c: Color) => setColor(i, c)"
+              @opacity="(o: number) => setOpacity(i, o)"
+            />
+          </label>
         </fieldset>
       </li>
     </ul>
@@ -262,5 +277,36 @@ function countOf(g: LayoutGrid): number {
 .op-guide-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .op-guide-row { display: flex; align-items: center; gap: 4px; }
 .op-guide-summary { flex: 1; font-size: 12px; color: var(--text-muted); }
-.op-guide-settings { border: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+/* A clean two-column grid with readable labels, as OpenPencil shows: label on the left, control on the right. */
+.op-guide-settings {
+  border: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 10px;
+  align-items: center;
+}
+.op-guide-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.op-guide-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+.op-guide-field > select,
+.op-guide-field > .op-field { width: 100%; min-width: 0; box-sizing: border-box; }
+.op-guide-field > .op-field { height: 28px; }
+/* A guide's count error and the colour span both columns, so neither is squeezed into a half-width cell.
+   Scoped under .op-shell to outweigh the shell's own .op-color rules (flex: none, fixed padding). */
+.op-shell .op-guide-settings > .op-prop-note,
+.op-shell .op-guide-settings > .op-guide-color { grid-column: 1 / -1; }
+.op-shell .op-guide-color .op-color {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-right: 0;
+}
+.op-shell .op-guide-color .op-hex { min-width: 0; flex: 1 1 auto; max-width: 7em; }
+.op-shell .op-guide-color .op-color-opacity { flex: none; width: 48px; }
 </style>

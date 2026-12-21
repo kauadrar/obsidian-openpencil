@@ -95,3 +95,13 @@ export function expandedAfterAdd(expanded: readonly number[]): number[] {
 export function expandedAfterRemove(expanded: readonly number[], removed: number): number[] {
   return expanded.filter((i) => i !== removed).map((i) => (i > removed ? i - 1 : i))
 }
+
+/** A count with its noun in the right number: "1 column", "3 columns", "1 row", "2 rows". */
+export function pluralCount(count: number, singular: 'column' | 'row'): string {
+  return `${count} ${singular}${count === 1 ? '' : 's'}`
+}
+
+/** The grid track summary under the track lists: "3 columns, 2 rows". */
+export function gridTrackSummary(columns: number, rows: number): string {
+  return `${pluralCount(columns, 'column')}, ${pluralCount(rows, 'row')}`
+}

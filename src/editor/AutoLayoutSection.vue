@@ -9,7 +9,7 @@ import { LayoutControlsRoot } from '@open-pencil/vue/primitives/LayoutControls'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { LAYOUT_CONTAINER_TYPES, useSelectionLayout, type TextResizeMode } from '@open-pencil/vue/controls/selection-layout'
 import { NumField } from './fields'
-import { trackAddError, trackRemovalError, type GridTrackProp } from './layout-grid'
+import { gridTrackSummary, trackAddError, trackRemovalError, type GridTrackProp } from './layout-grid'
 
 const editor = useEditor()
 const { node, nodes, isMulti, merged, updateAllWithUndo } = useNodeProps()
@@ -31,7 +31,20 @@ function removeAutoLayout() {
   if (target.value) editor.setLayoutMode(target.value.id, 'NONE')
 }
 function setMode(next: LayoutMode) {
-  if (target.value && next !== mode.value) editor.setLayoutMode(target.value.id, next)
+  if (!target.value || next === mode.value) return
+  const n = target.value
+  // Switching to grid resets a Hug frame to 100px cells, because the SDK sizes the grid from its children (a
+  // 390×844 phone frame with no children became 200×100). The frame keeps the size it had instead: the grid sets
+  // both axes to Fixed, so the size is written back after the mode in the same undo step.
+  if (next === 'GRID') {
+    const { width, height } = n
+    editor.undo.runBatch('Add grid layout', () => {
+      editor.setLayoutMode(n.id, 'GRID')
+      editor.updateNodeWithUndo(n.id, { width, height }, 'Keep frame size')
+    })
+    return
+  }
+  editor.setLayoutMode(n.id, next)
 }
 function toggleWrap() {
   const n = target.value
@@ -448,7 +461,7 @@ const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug'
         </div>
         <p v-if="trackError" class="op-prop-note is-error">{{ trackError }}</p>
       </div>
-      <div v-if="hasLayout && lay.isGrid" class="op-prop-note">{{ target.gridTemplateColumns?.length ?? 0 }} columns, {{ target.gridTemplateRows?.length ?? 0 }} rows</div>
+      <div v-if="hasLayout && lay.isGrid" class="op-prop-note">{{ gridTrackSummary(target.gridTemplateColumns?.length ?? 0, target.gridTemplateRows?.length ?? 0) }}</div>
     </LayoutControlsRoot>
 
     <template v-else-if="isMulti">

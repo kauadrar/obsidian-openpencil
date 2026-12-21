@@ -8,8 +8,10 @@ import {
   expandedAfterAdd,
   expandedAfterRemove,
   guideCountError,
+  gridTrackSummary,
   guideSummary,
   newGuide,
+  pluralCount,
   trackAddError,
   trackRemovalError,
 } from '../src/editor/layout-grid.ts'
@@ -76,4 +78,20 @@ test('expanded settings rows stay on their guides when one is added or removed',
   assert.deepEqual(expandedAfterAdd([0, 2]), [1, 3])
   // Removing row 1 closes it and moves the rows after it up.
   assert.deepEqual(expandedAfterRemove([0, 1, 3], 1), [0, 2])
+})
+
+test('pluralCount writes the noun in the right number', () => {
+  assert.equal(pluralCount(1, 'column'), '1 column')
+  assert.equal(pluralCount(3, 'column'), '3 columns')
+  assert.equal(pluralCount(0, 'column'), '0 columns')
+  assert.equal(pluralCount(1, 'row'), '1 row')
+  assert.equal(pluralCount(2, 'row'), '2 rows')
+})
+
+test('gridTrackSummary pluralises both halves, so "1 rows" never appears', () => {
+  // The SDK's default for a frame with no children is 2 columns and 1 row, which read "2 columns, 1 rows".
+  assert.equal(gridTrackSummary(2, 1), '2 columns, 1 row')
+  assert.equal(gridTrackSummary(1, 1), '1 column, 1 row')
+  assert.equal(gridTrackSummary(3, 2), '3 columns, 2 rows')
+  assert.equal(gridTrackSummary(0, 0), '0 columns, 0 rows')
 })

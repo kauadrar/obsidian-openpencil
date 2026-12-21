@@ -2479,3 +2479,55 @@
   overflow-wrap: anywhere;
   color: #f5a623;
 }
+
+/* Grid layout tracks (spec 41). These classes had no rules, so "+ Add column" sat flush against its title. */
+.op-shell .op-grid-tracks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.op-shell .op-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.op-shell .op-track-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--op-text-muted);
+}
+.op-shell .op-track-head > button {
+  flex: none;
+  padding: 0 6px;
+  height: 22px;
+  border: 1px solid var(--op-border);
+  border-radius: 4px;
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.op-shell .op-track-head > button:hover {
+  background: var(--op-selected);
+}
+.op-shell .op-track-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.op-shell .op-track-row > select {
+  flex: 0 0 72px;
+  min-width: 0;
+}
+.op-shell .op-track-row > .op-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
