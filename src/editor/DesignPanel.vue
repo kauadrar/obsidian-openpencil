@@ -40,6 +40,7 @@ import { readIcon } from '@open-pencil/scene-graph/icons'
 import InstanceProperties from './InstanceProperties.vue'
 import AutoLayoutSection from './AutoLayoutSection.vue'
 import LayoutGuidesSection from './LayoutGuidesSection.vue'
+import IconSection from './IconSection.vue'
 import EffectsSection from './EffectsSection.vue'
 import ExportSection from './ExportSection.vue'
 import { SHOW_CONTEXT_MENU, toContextEntries } from './context'
@@ -1064,6 +1065,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
       <ComponentProperties v-if="!isMulti && node && (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET')" />
       <ComponentAuthoring v-if="!isMulti && node && (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET')" />
       <InstanceProperties v-if="!isMulti && node && node.type === 'INSTANCE'" />
+      <IconSection v-if="!isMulti" />
       <EffectsSection />
       <ExportSection />
     </template>

@@ -1,0 +1,119 @@
+<script setup lang="ts">
+// The Design panel's Icon section (spec 44): for a selected icon, its preview and name, a swap search,
+// its tint colour, its set options, Reset when its paths were edited, and Detach. Shown only for an icon.
+import { computed, ref, watch } from 'vue'
+import type { Color } from '@open-pencil/scene-graph/primitives'
+import { iconOptionApplies } from '@open-pencil/core/icons'
+import { useIcon, useIconSearch } from '@open-pencil/vue/controls/icon'
+import { useNodeProps } from '@open-pencil/vue/controls/node-props'
+import { ColorField, NumField } from './fields'
+import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote } from './icon-section'
+
+// Top-level refs are unwrapped in the template; nested ones are not, so the composables are destructured.
+const { frameId, name, color, preview, options, controls, unavailable, modified, swap, reset, detach, setColor, setOption } =
+  useIcon()
+const { query, visible, loading, failed, previews, hasMore, loadMore, want, loadSets } = useIconSearch()
+const { node } = useNodeProps()
+
+const locked = computed(() => !!node.value?.locked)
+const disabled = computed(() => iconControlsDisabled(unavailable.value, locked.value))
+const note = computed(() => iconUnavailableNote(unavailable.value))
+const previewSrc = computed(() => iconPreviewUrl(preview.value))
+const shownOptions = computed(() => controls.value.filter((o) => iconOptionApplies(o, options.value)))
+const swapResults = computed(() =>
+  visible.value.map((n) => ({ name: n, src: iconPreviewUrl(previews.value.get(n) ?? null) })),
+)
+
+const swapOpen = ref(false)
+const error = ref<string | null>(null)
+
+// Previews for the swap results are drawn as they come into view.
+watch(visible, (names) => want(names))
+
+function toggleSwap() {
+  swapOpen.value = !swapOpen.value
+  if (swapOpen.value) void loadSets()
+}
+
+async function pick(next: string) {
+  error.value = null
+  if (!decideSwap(modified.value, () => window.confirm('Replace your edits?'))) return
+  try {
+    await swap(next)
+    swapOpen.value = false
+  } catch (e) {
+    error.value = `Swap failed: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
+
+function setTint(c: Color) {
+  setColor(c)
+}
+
+function setOpacity(a: number) {
+  if (color.value) setColor({ ...color.value, a })
+}
+</script>
+
+<template>
+  <section v-if="frameId" class="op-prop op-icon-section">
+    <div class="op-prop-head">
+      <span>Icon</span>
+      <button type="button" class="op-text-btn" :disabled="disabled" @click="toggleSwap">Swap icon</button>
+    </div>
+    <div class="op-icon-head">
+      <img v-if="previewSrc" class="op-icon-preview" :src="previewSrc" :alt="name ?? 'Icon'" />
+      <span class="op-icon-name">{{ name ?? '' }}</span>
+    </div>
+    <div v-if="note" class="op-prop-note" role="status">{{ note }}</div>
+
+    <fieldset :disabled="disabled" class="op-icon-controls">
+      <div v-if="swapOpen" class="op-add-menu">
+        <input v-model="query" class="op-icon-search" type="search" placeholder="Search icons" aria-label="Search icons" />
+        <div v-if="failed" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
+        <div v-else-if="loading" class="op-icon-status">Searching…</div>
+        <ul v-else class="op-icon-results" role="menu">
+          <li v-for="r in swapResults" :key="r.name">
+            <button type="button" role="menuitem" class="op-add-item" @click="pick(r.name)">
+              <img v-if="r.src" :src="r.src" alt="" />
+              <span>{{ r.name }}</span>
+            </button>
+          </li>
+        </ul>
+        <button v-if="hasMore" type="button" class="op-text-btn" @click="loadMore()">Show more</button>
+        <div v-if="error" class="op-prop-error" role="alert">{{ error }}</div>
+      </div>
+
+      <div v-if="color" class="op-paint">
+        <ColorField :color="color" :opacity="color.a" @color="setTint" @opacity="setOpacity" />
+      </div>
+
+      <template v-for="o in shownOptions" :key="o.key">
+        <NumField
+          v-if="'min' in o"
+          :label="o.name"
+          :title="o.name"
+          :min="o.min"
+          :max="o.max"
+          :step="o.step"
+          :value="Number(options[o.key] ?? o.default)"
+          @commit="(v: number) => setOption(o.key, v)"
+        />
+        <label v-else-if="'values' in o" class="op-field">
+          <span>{{ o.name }}</span>
+          <select
+            :value="String(options[o.key] ?? o.default)"
+            :aria-label="o.name"
+            @change="(e: Event) => setOption(o.key, (e.target as HTMLSelectElement).value)"
+          >
+            <option v-for="v in o.values" :key="v" :value="v">{{ v }}</option>
+          </select>
+        </label>
+      </template>
+
+      <div v-if="modified" class="op-prop-note">Modified</div>
+      <button v-if="modified" type="button" class="op-text-btn" @click="reset()">Reset to the original icon</button>
+      <button type="button" class="op-text-btn" @click="detach()">Detach icon</button>
+    </fieldset>
+  </section>
+</template>
