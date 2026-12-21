@@ -5,9 +5,21 @@ import { exportBounds, MAX_RASTER_PIXELS, oversizedRaster, rasterSize } from '@o
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import type { Notify, WriteExport } from './context'
 import { buildExportFileName } from './export-name'
+import { COPY_PROPERTIES_FIRST, propertiesNotice } from './paste-rules'
 
 let lastCopied: ClipboardSnapshot | null = null
 let lastProperties: ClipboardSnapshot | null = null
+// The last canvas point under the pointer, where a keyboard Paste here lands (spec 46).
+let pointerCanvasPoint: Vector | null = null
+
+/** Remembers where the pointer is over the canvas, in canvas coordinates; null once it leaves. */
+export function setPointerCanvasPoint(point: Vector | null): void {
+  pointerCanvasPoint = point
+}
+
+export function currentPointerCanvasPoint(): Vector | null {
+  return pointerCanvasPoint
+}
 
 async function writeClipboard(html: string, plainText: string): Promise<void> {
   if (!navigator.clipboard) return
@@ -85,15 +97,22 @@ export async function pasteSelection(editor: Editor, cursorPos?: Vector, replace
   }
 }
 
-/** Pastes style properties onto the current selection. */
-export async function pasteProperties(editor: Editor): Promise<void> {
+/** Pastes the copied look onto the selected layers, and says how many took it (spec 46). */
+export async function pasteProperties(editor: Editor, notify?: Notify): Promise<void> {
   if (editor.state.selectedIds.size === 0) return
   const html = await readClipboardHTML()
   if (html) {
     const count = await editor.pastePropertiesFromHTML(html)
-    if (count > 0) return
+    if (count > 0) {
+      notify?.(propertiesNotice(count))
+      return
+    }
   }
-  if (lastProperties) await editor.pastePropertiesFromSnapshot(lastProperties)
+  if (!lastProperties) {
+    notify?.(COPY_PROPERTIES_FIRST)
+    return
+  }
+  notify?.(propertiesNotice(await editor.pastePropertiesFromSnapshot(lastProperties)))
 }
 
 /** Copies the selected layers as SVG markup text to the system clipboard. */

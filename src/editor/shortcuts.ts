@@ -2,7 +2,9 @@ import type { Editor } from '@open-pencil/core'
 import { useTypography } from '@open-pencil/vue/controls/typography'
 import { editorCommandShortcuts, useEditorCommands, type EditorCommandId } from '@open-pencil/vue/editor/commands'
 import { hasDocumentTextSelection, type EditorShortcut } from '@open-pencil/vue/editor/keyboard'
-import { copySelection, cutSelection, pasteProperties, pasteSelection } from './clipboard'
+import { copySelection, currentPointerCanvasPoint, cutSelection, pasteProperties, pasteSelection } from './clipboard'
+import { pasteAnchor, replaceNotice, replaceSelectionFor } from './paste-rules'
+import type { Notify } from './context'
 
 const COMMAND_SHORTCUTS: readonly EditorCommandId[] = [
   'selection.booleanUnion',
@@ -34,7 +36,7 @@ const ALIGN_SHORTCUTS: readonly [
  * frame selection, clipboard copy/cut/paste, properties, text B/I/U, rulers, snap-to-pixel).
  * Excludes Obsidian-reserved keys (Mod+P, Mod+O, Mod+,), Shift+C (comments), and Mod+R (by default).
  */
-export function createAppShortcuts(editor: Editor, onSave: () => void): EditorShortcut[] {
+export function createAppShortcuts(editor: Editor, onSave: () => void, notify?: Notify): EditorShortcut[] {
   const { runCommand } = useEditorCommands()
   const typography = useTypography()
 
@@ -75,18 +77,23 @@ export function createAppShortcuts(editor: Editor, onSave: () => void): EditorSh
       keys: 'Mod+V',
       run: () => {
         if (hasDocumentTextSelection()) return false
-        void pasteSelection(editor)
+        void pasteSelection(editor, pasteAnchor(currentPointerCanvasPoint()))
       },
       preventDefault: () => !hasDocumentTextSelection(),
     },
     { id: 'copy-properties', keys: 'Mod+Alt+C', run: () => void copySelection(editor, true) },
-    { id: 'paste-properties', keys: 'Mod+Alt+V', run: () => void pasteProperties(editor) },
+    { id: 'paste-properties', keys: 'Mod+Alt+V', run: () => void pasteProperties(editor, notify) },
     {
       id: 'paste-to-replace',
       keys: 'Mod+Shift+R',
       run: () => {
-        if (editor.state.selectedIds.size === 0) return
-        void pasteSelection(editor, undefined, true)
+        // With nothing selected, paste to replace behaves as Paste here (spec 46).
+        const count = editor.state.selectedIds.size
+        if (replaceSelectionFor(count)) {
+          const note = replaceNotice(count)
+          if (note) notify?.(note)
+        }
+        void pasteSelection(editor, pasteAnchor(currentPointerCanvasPoint()), replaceSelectionFor(count))
       },
     },
     { id: 'text-bold', keys: 'Mod+B', run: () => typography.toggleBold() },

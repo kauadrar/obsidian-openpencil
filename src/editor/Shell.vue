@@ -21,7 +21,7 @@ import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model'
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
-import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection } from './clipboard'
+import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, setPointerCanvasPoint } from './clipboard'
 import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
@@ -74,16 +74,16 @@ const CanvasInputBridge = defineComponent({
   },
 })
 
+const notify = inject(NOTIFY, null)
 useEditorKeyboard({
   active: () => !props.previewOnly && props.active.value,
-  shortcuts: createAppShortcuts(props.editor, () => emit('save')),
+  shortcuts: createAppShortcuts(props.editor, () => emit('save'), notify ?? undefined),
 })
 const showRulers = computed(
   () => !props.previewOnly && (props.editor.state as typeof props.editor.state & { showRulers?: boolean }).showRulers !== false,
 )
 
 const showContextMenu = inject(SHOW_CONTEXT_MENU, null)
-const notify = inject(NOTIFY, null)
 const openBatchRename = inject(OPEN_BATCH_RENAME, null)
 const writeExport = inject(WRITE_EXPORT, null)
 const resolveDropFiles = inject(RESOLVE_DROP_FILES, null)
@@ -154,6 +154,15 @@ function buildContextMenu(event: MouseEvent, cursorPos?: { x: number; y: number 
     x: event.clientX,
     y: event.clientY,
   })
+}
+
+// Keeps the canvas point under the pointer, so a keyboard Paste here lands there (spec 46).
+function onCanvasPointerMove(event: PointerEvent) {
+  const el = event.currentTarget as HTMLElement | null
+  const rect = el?.getBoundingClientRect()
+  if (!rect) return
+  const pos = props.editor.screenToCanvas(event.clientX - rect.left, event.clientY - rect.top)
+  setPointerCanvasPoint(pos)
 }
 
 function onCanvasContextMenu(event: MouseEvent) {
@@ -448,7 +457,7 @@ function runCommand(id: string): void {
       void copySelection(props.editor, true)
       break
     case 'app.pasteProperties':
-      void pasteProperties(props.editor)
+      void pasteProperties(props.editor, notify ?? undefined)
       break
     case 'app.bold':
       typography.toggleBold()
@@ -676,6 +685,8 @@ defineExpose({ canRunCommand, runCommand, placeFiles })
         <CanvasSurface
           class="op-surface"
           @contextmenu.prevent="onCanvasContextMenu"
+          @pointermove="onCanvasPointerMove"
+          @pointerleave="setPointerCanvasPoint(null)"
           @dragover.prevent="($event.dataTransfer && ($event.dataTransfer.dropEffect = 'copy'))"
           @drop.prevent="onCanvasDrop"
           @touchstart.passive="onPreviewTouchStart"
