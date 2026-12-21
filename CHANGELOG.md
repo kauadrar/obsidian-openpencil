@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.0...0.6.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **menu:** add paste and properties items to the context menu (spec 46) ([e7b87b6](https://github.com/kauadrar/obsidian-openpencil/commit/e7b87b6fb01791136a8ea56c09ed0d95a654dab2))
+* **rename:** style the batch rename dialog for Obsidian themes (spec 47) ([362b313](https://github.com/kauadrar/obsidian-openpencil/commit/362b313dd1f9ba6b8d3b92d17a2e00b45478e5ba))
+
 ## [0.6.0](https://github.com/kauadrar/obsidian-openpencil/compare/0.5.5...0.6.0) (2026-12-21)
 
 
