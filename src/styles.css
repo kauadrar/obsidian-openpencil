@@ -485,6 +485,10 @@
   overflow-y: auto;
   border-left: 1px solid var(--op-border);
   background: var(--op-bg);
+  /* Obsidian's status bar ("0 backlinks") sits over the bottom of the pane, so the last control needs room to
+     clear it. Without this, a guide's Gutter field or "Remove behaviour" stayed hidden at the end of the scroll. */
+  padding-bottom: 56px;
+  scroll-padding-bottom: 56px;
 }
 .op-shell .op-design-tabs {
   display: flex;
@@ -796,10 +800,14 @@
 .op-shell .op-layout-dir {
   flex: 1;
 }
+/* The alignment grid is a flex-layout control only, so a grid frame gives its 72px column to the fields. */
 .op-shell .op-layout-main {
   display: grid;
   grid-template-columns: 72px 1fr;
   gap: 8px;
+}
+.op-shell .op-layout-main.is-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 .op-shell .op-align-grid {
   display: grid;
@@ -2524,8 +2532,9 @@
   min-width: 0;
 }
 .op-shell .op-track-row > select {
-  flex: 0 0 72px;
-  min-width: 0;
+  flex: 0 0 92px;
+  min-width: 92px;
+  padding-right: 4px;
 }
 .op-shell .op-track-row > .op-field {
   flex: 1 1 auto;

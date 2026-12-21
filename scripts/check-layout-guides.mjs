@@ -127,6 +127,74 @@ try {
     (guides?.fields ?? []).every((f) => f.labelSize >= 10),
     `${Math.min(...(guides?.fields ?? [{ labelSize: 0 }]).map((f) => f.labelSize))}px`)
 
+  // 4. A track's type select shows "Fill (fr)" in full, with room for the native dropdown arrow. In Obsidian the
+  //    select also carries the theme's own padding and arrow, so the width has a floor rather than just fitting here.
+  await page.evaluate(() => window.smokeEditor.select([window.phoneId]))
+  await page.waitForTimeout(300)
+  const trackSelect = await page.evaluate(() => {
+    const select = document.querySelector('.op-track-row > select')
+    if (!select) return null
+    const cs = getComputedStyle(select)
+    const canvas = document.createElement('canvas').getContext('2d')
+    canvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    const text = canvas.measureText(select.options[select.selectedIndex]?.text ?? '').width
+    const width = select.getBoundingClientRect().width
+    const padding = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
+    // ~20px is the native arrow's own space; Obsidian's theme adds its own padding on top.
+    return {
+      text: select.options[select.selectedIndex]?.text,
+      width: Math.round(width),
+      fits: width - padding - 20 >= text,
+    }
+  })
+  check('the track type select is wide enough for its label', (trackSelect?.width ?? 0) >= 88,
+    `${trackSelect?.text} in ${trackSelect?.width}px`)
+  check('the track type select shows its whole label', trackSelect?.fits === true,
+    `${trackSelect?.text} in ${trackSelect?.width}px`)
+
+  // 5. The gap and padding fields are wide enough to read, not squeezed into the alignment column.
+  const spacing = await page.evaluate(() => {
+    const fields = [...document.querySelectorAll('.op-layout-fields .op-field')]
+    return fields.map((f) => {
+      const input = f.querySelector('input')
+      return {
+        label: f.querySelector('.op-field-label')?.textContent ?? '',
+        width: Math.round(f.getBoundingClientRect().width),
+        inputWidth: input ? Math.round(input.getBoundingClientRect().width) : 0,
+        padding: parseFloat(getComputedStyle(f).paddingLeft),
+      }
+    })
+  })
+  check('the gap and padding fields are readable', spacing.length >= 4 && spacing.every((f) => f.width >= 90),
+    spacing.map((f) => `${f.label}:${f.width}px`).join(', '))
+  check('each spacing field has a usable input', spacing.every((f) => f.inputWidth >= 55),
+    `${Math.min(...spacing.map((f) => f.inputWidth))}px input`)
+  check('spacing fields keep their own padding', spacing.every((f) => f.padding >= 6),
+    `${Math.min(...spacing.map((f) => f.padding))}px`)
+
+  // 6. The panel's last control clears Obsidian's status bar at the end of the scroll.
+  const bottom = await page.evaluate(() => {
+    const panel = document.querySelector('.op-design')
+    panel.scrollTop = panel.scrollHeight
+    const controls = [...panel.querySelectorAll('button, input, select')]
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ r }) => r.height > 0 && r.width > 0)
+      .sort((a, b) => b.r.bottom - a.r.bottom)
+    const last = controls[0]
+    // Obsidian's status bar occupies roughly the last 28px of the window.
+    const footerTop = window.innerHeight - 28
+    return {
+      padding: parseFloat(getComputedStyle(panel).paddingBottom),
+      scrollable: panel.scrollHeight > panel.clientHeight,
+      lastBottom: Math.round(last.r.bottom),
+      footerTop: Math.round(footerTop),
+      clears: last.r.bottom <= footerTop,
+    }
+  })
+  check('the design panel reserves room for the status bar', bottom.padding >= 48, `${bottom.padding}px`)
+  check('the last control clears the status bar at the end of the scroll', bottom.clears,
+    `control ends ${bottom.lastBottom}px, footer starts ${bottom.footerTop}px`)
+
   // The guide still edits the document: a count change reaches the frame.
   await page.evaluate(() => {
     const guides = window.smokeEditor.graph.getNode(window.phoneId).layoutGrids

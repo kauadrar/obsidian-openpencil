@@ -342,7 +342,7 @@ const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug'
         </label>
       </div>
 
-      <div v-if="hasLayout && (lay.isFlex || lay.isGrid)" class="op-layout-main">
+      <div v-if="hasLayout && (lay.isFlex || lay.isGrid)" class="op-layout-main" :class="{ 'is-grid': lay.isGrid }">
         <div v-if="lay.isFlex" class="op-align-grid" :class="mode === 'VERTICAL' ? 'is-vertical' : 'is-horizontal'" role="radiogroup" aria-label="Alignment">
           <button
             v-for="(cell, i) in lay.alignGrid"
