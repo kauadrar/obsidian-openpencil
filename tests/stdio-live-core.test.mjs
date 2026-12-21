@@ -1,6 +1,7 @@
 // Core tools through the spawned stdio bin with the plugin answering (spec 38). The fake plugin replies the way the
-// plugin does: each result as MCP content (JSON text, or an image block for export_image), and an error as `isError`
-// with a JSON `error` text. The client must see the tool's own output, not the reply wrapped once more.
+// plugin does: each result as MCP content (JSON text, or an image block for export_image). A failed core tool replies
+// with its own `{ error }` result and no isError flag (the SDK's convention). The client must see the tool's own output,
+// not the reply wrapped once more, and a `{ error }` result must reach the client as isError.
 // Needs `npm run build:stdio` first.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -56,7 +57,8 @@ const textReply = (value) => ({ content: [{ type: 'text', text: JSON.stringify(v
 const PAGE_TREE = { id: '0:0', name: 'Page 1', children: [{ id: '1:1', name: 'Frame', type: 'FRAME' }] }
 function defaultAnswer(name, args) {
   if (name === 'export_image') {
-    if (args.ids?.[0] === 'empty') return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'No visible nodes to export' }) }] }
+    // The SDK's real failure shape: the tool's own `{ error }` result, with no isError flag.
+    if (args.ids?.[0] === 'empty') return { content: [{ type: 'text', text: JSON.stringify({ error: 'No visible nodes to export' }) }] }
     return { content: [{ type: 'image', data: PNG_BASE64, mimeType: 'image/png' }] }
   }
   if (name === 'get_page_tree') return textReply(PAGE_TREE)

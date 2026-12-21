@@ -88,6 +88,19 @@ export function coreOutput(mcp: unknown): unknown {
   }
 }
 
+/**
+ * The core's failure convention: a tool that cannot do its job returns `{ error }` as its result (for example
+ * export_image on an empty document), with no `isError` flag. That is a failure, so it throws like an `isError` reply.
+ */
+function failedOutput(output: unknown): unknown {
+  if (output && typeof output === 'object' && !Array.isArray(output)) {
+    const keys = Object.keys(output)
+    const error = (output as { error?: unknown }).error
+    if (keys.length === 1 && keys[0] === 'error' && typeof error === 'string' && error) throw new Error(error)
+  }
+  return output
+}
+
 /** The message in a plugin error reply: its JSON `error` field when it has one, else the text itself. */
 function pluginErrorText(text: string | undefined): string {
   if (!text) return 'Plugin error'
@@ -144,7 +157,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   const route = deps.routeTool(tool, live)
   if (route.kind === 'live') {
     const liveArgs = command === 'tool' && document !== undefined ? { ...args, document_id: document } : args
-    return { ok: true, result: coreOutput(await deps.callLive(port, tool, liveArgs)) }
+    return { ok: true, result: failedOutput(coreOutput(await deps.callLive(port, tool, liveArgs))) }
   }
   if (route.kind === 'unavailable') throw new Error(route.message)
 
@@ -152,6 +165,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   const { file, data } = deps.vault.readDocumentFile(document)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
   const result = await deps.executeTool(data, ext, tool, args)
+  const output = failedOutput(result.output)
   if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
-  return { ok: true, result: result.output }
+  return { ok: true, result: output }
 }

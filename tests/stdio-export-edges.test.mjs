@@ -64,6 +64,7 @@ test('export_image on an empty .fig returns the error, not an image', { skip }, 
     const made = await s.tool('create_document', { path: 'design/empty.fig' })
     assert.equal(made.isError, false, made.text)
     const r = await s.tool('export_image', { document_id: 'design/empty.fig' })
+    assert.equal(r.isError, true, 'an empty export is a failure, not a success')
     assert.equal(JSON.parse(r.text).error, 'No visible nodes to export')
     assert.equal(r.raw.result.content.some((c) => c.type === 'image'), false)
   } finally {
