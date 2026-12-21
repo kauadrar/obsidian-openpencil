@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // Page-level Variables section (nothing selected): local collections with their variable counts,
 // and a mode switcher for each collection that has 2+ modes.
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { useEditor } from '@open-pencil/vue'
 import { useVariableModes } from '@open-pencil/vue/controls/variable-modes'
+import { OPEN_VARIABLES } from './context'
 import { summarizeCollections } from './variables'
 
 const editor = useEditor()
+// Offered only where the Variables dialog can open (not in preview mode).
+const openVariables = inject(OPEN_VARIABLES, null)
 const { choices, setMode } = useVariableModes()
 
 const collections = computed(() => {
@@ -19,7 +22,10 @@ const modeChoices = computed(() => choices.value.filter((c) => c.modes.length > 
 
 <template>
   <section class="op-prop op-page-vars">
-    <div class="op-prop-head">Variables</div>
+    <div class="op-prop-head">
+      Variables
+      <button v-if="openVariables" type="button" class="op-var-open" @click="openVariables()">Open variables</button>
+    </div>
     <div v-if="total === 0" class="op-prop-note">No local variables</div>
     <ul v-else class="op-var-collections">
       <li v-for="c in collections" :key="c.id" class="op-var-collection">

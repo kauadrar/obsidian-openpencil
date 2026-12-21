@@ -9,6 +9,7 @@ import { MOBILE_RESTRICTIONS } from './mobile-policy'
 import { createApp, defineComponent, h, provide, reactive, ref, type App as VueApp } from 'vue'
 import {
   NOTIFY,
+  OPEN_VARIABLES,
   PICK_IMAGE,
   RESOLVE_DROP_FILES,
   SHOW_CONTEXT_MENU,
@@ -39,6 +40,7 @@ import { provideEditor } from '@open-pencil/vue'
 import type { OpenPencilSettings } from '../settings'
 
 import Shell from './Shell.vue'
+import VariablesDialog from './VariablesDialog.vue'
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -80,6 +82,8 @@ export interface MountOptions {
   initialSettings?: OpenPencilSettings
   /** Read-only full-bleed preview mode (mobile). */
   previewOnly?: boolean
+  /** Opens the Variables dialog; the Design panel's Variables section offers it. Not offered in preview mode. */
+  openVariables?: () => void
 }
 
 export interface MountedEditor {
@@ -231,6 +235,7 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       if (opts.notify) provide(NOTIFY, opts.notify)
       if (opts.resolveDropFiles) provide(RESOLVE_DROP_FILES, opts.resolveDropFiles)
       if (opts.pickImage) provide(PICK_IMAGE, opts.pickImage)
+      if (opts.openVariables && !opts.previewOnly) provide(OPEN_VARIABLES, opts.openVariables)
       return () =>
         h(Shell, {
           ref: shellRef,
@@ -289,6 +294,28 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
 }
 
 /** An empty one-page .fig document, for "New OpenPencil design". */
+export interface VariablesDialogOptions {
+  /** A document that cannot be changed here (read-only or preview): the form is disabled. */
+  readOnly: boolean
+  /** Lets the person pick a token .json file from the vault; resolves to null when they cancel. */
+  pickTokenFile: () => Promise<{ path: string; text: string } | null>
+  /** Writes token files next to the design; resolves to the folder they went to. */
+  saveTokenFiles: (files: { path: string; text: string }[]) => Promise<string>
+}
+
+/** Mounts the Variables dialog's form into `el` for an open editor. Returns the function that unmounts it. */
+export function mountVariablesDialog(el: HTMLElement, editor: Editor, opts: VariablesDialogOptions): () => void {
+  const Root = defineComponent({
+    setup() {
+      provideEditor(editor)
+      return () => h(VariablesDialog, { ...opts })
+    },
+  })
+  const app: VueApp = createApp(Root)
+  app.mount(el)
+  return () => app.unmount()
+}
+
 export async function createBlankFig(documentName: string): Promise<Uint8Array> {
   return exportFigFile(createDocumentGraph('design', obsidianTheme()), { documentName })
 }

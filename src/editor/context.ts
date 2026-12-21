@@ -30,6 +30,9 @@ export const NOTIFY: InjectionKey<Notify> = Symbol('openpencil-notify')
 
 export const DESIGN_NAME: InjectionKey<string> = Symbol('openpencil-design-name')
 
+/** Opens the Variables dialog (spec 39) from the Design panel's Variables section. */
+export const OPEN_VARIABLES: InjectionKey<() => void> = Symbol('openpencil-open-variables')
+
 /** Picks an image file from the host (e.g. Obsidian vault modal) for Image fills. */
 export type PickImage = () => Promise<File | null>
 

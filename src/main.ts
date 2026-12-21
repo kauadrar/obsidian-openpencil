@@ -5,6 +5,7 @@ import {
   FileView,
   FuzzySuggestModal,
   Menu,
+  Modal,
   MenuItem,
   Notice,
   Platform,
@@ -91,6 +92,18 @@ export default class OpenPencilPlugin extends Plugin {
         const view = this.app.workspace.getActiveViewOfType(DesignView)
         if (!view?.file) return false
         if (!checking) void view.saveAsFig()
+        return true
+      },
+    })
+    this.addCommand({
+      id: 'variables-open',
+      name: 'Open variables',
+      checkCallback: (checking) => {
+        // Variables are edited on desktop only; mobile is preview-only (spec 25).
+        if (Platform.isMobile) return false
+        const view = this.app.workspace.getActiveViewOfType(DesignView)
+        if (!view) return false
+        if (!checking) void view.openVariablesDialog()
         return true
       },
     })
@@ -587,6 +600,7 @@ class DesignView extends FileView {
         notify: (msg) => new Notice(msg),
         resolveDropFiles: (dt) => this.resolveDropFiles(dt),
         pickImage: () => this.pickVaultImage(),
+        openVariables: () => void this.openVariablesDialog(),
         initialSettings: this.plugin.settings,
       })
       // On Android a mount that never settles left the view blank with no error, so it gets a limit there.
@@ -675,6 +689,70 @@ class DesignView extends FileView {
     return created.path
   }
 
+  /** Opens the Variables dialog (spec 39) over the open design, in a modal that shares its editor. */
+  async openVariablesDialog(): Promise<void> {
+    const mounted = this.mounted
+    const file = this.file
+    if (!mounted || !file) {
+      new Notice('Open a design first')
+      return
+    }
+    const mod = await this.plugin.loadEditor()
+    if (this.mounted !== mounted) return // the design was closed meanwhile
+    new VariablesModal(this.app, (el) =>
+      mod.mountVariablesDialog(el, mounted.editor, {
+        readOnly: !mounted.canWrite,
+        pickTokenFile: () => this.pickTokenFile(),
+        saveTokenFiles: (files) => this.saveTokenFiles(file, files),
+      }),
+    ).open()
+  }
+
+  private pickTokenFile(): Promise<{ path: string; text: string } | null> {
+    return new Promise((resolve) => {
+      let chosen = false
+      const modal = new PlaceFileModal(
+        this.app,
+        async (file) => {
+          chosen = true
+          try {
+            resolve({ path: file.path, text: await this.app.vault.read(file) })
+          } catch (e) {
+            reportError('Could not read token file', e)
+            resolve(null)
+          }
+        },
+        TOKEN_EXTENSIONS,
+        'Choose design tokens file…',
+      )
+      modal.onClose = () => {
+        setTimeout(() => {
+          if (!chosen) resolve(null)
+        }, 0)
+      }
+      modal.open()
+    })
+  }
+
+  /** Writes token files into a new "<design> tokens" folder next to the design; never overwrites. */
+  private async saveTokenFiles(file: TFile, files: { path: string; text: string }[]): Promise<string> {
+    const base = file.parent?.path ?? ''
+    const inBase = (name: string) => normalizePath(base ? `${base}/${name}` : name)
+    const { vault } = this.app
+    let folder = inBase(`${file.basename} tokens`)
+    for (let n = 2; await vault.adapter.exists(folder); n++) {
+      folder = inBase(`${file.basename} tokens ${n}`)
+    }
+    await vault.createFolder(folder)
+    for (const token of files) {
+      const target = normalizePath(`${folder}/${token.path}`)
+      const dir = target.slice(0, target.lastIndexOf('/'))
+      if (dir !== folder && !(await vault.adapter.exists(dir))) await vault.createFolder(dir)
+      await vault.create(target, token.text)
+    }
+    return folder
+  }
+
   async saveAsFig() {
     const file = this.file
     if (!file || !this.mounted) return
@@ -745,6 +823,29 @@ class DesignView extends FileView {
     }
     this.mounted = null
     this.host = null
+    this.contentEl.empty()
+  }
+}
+
+const TOKEN_EXTENSIONS = new Set(['json'])
+
+/** Hosts the Variables dialog's form; `mountDialog` returns the function that unmounts it. */
+class VariablesModal extends Modal {
+  private unmount: (() => void) | null = null
+  constructor(
+    app: App,
+    private mountDialog: (el: HTMLElement) => () => void,
+  ) {
+    super(app)
+  }
+  onOpen(): void {
+    this.setTitle('Variables')
+    this.modalEl.addClass('op-variables-modal')
+    this.unmount = this.mountDialog(this.contentEl)
+  }
+  onClose(): void {
+    this.unmount?.()
+    this.unmount = null
     this.contentEl.empty()
   }
 }

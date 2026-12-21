@@ -45,6 +45,7 @@ test('dist/main.js loads and runs onload() on mobile without requiring node:* mo
     App: class {},
     FileView: class {},
     FuzzySuggestModal: class {},
+    Modal: class {},
     Menu: class {},
     MenuItem: class {},
     Notice: class {},
@@ -96,6 +97,7 @@ test('mobile mode never writes to vault on save or markDirty', async () => {
           }
         },
         FuzzySuggestModal: class {},
+        Modal: class {},
         Menu: class {},
         MenuItem: class {},
         Notice: class {},
