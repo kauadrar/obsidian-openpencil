@@ -11,6 +11,7 @@ import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { ColorField, NumField } from './fields'
 import { EYE_ICON, EYE_OFF_ICON } from './icons'
 import BindableValueRow from './BindableValueRow.vue'
+import SharedStylePicker from './SharedStylePicker.vue'
 import { releaseCheckboxFocus } from './focus'
 import { displayEffectType, SHADOW_BLEND_MODES, showsBehindTransparent, supportedEffectOptions } from './effects'
 
@@ -40,6 +41,7 @@ const setAlpha = (i: number, e: Effect, a: number) => fx.updateColor(effects.act
         <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
       </button>
     </div>
+    <SharedStylePicker kind="effect" label="Effect style" :disabled="!!node?.locked" />
     <div v-if="effects.isMixed.value" class="op-prop-note">Click + to replace mixed effects</div>
     <template v-else>
       <div v-for="(effect, i) in effects.items.value" :key="i" class="op-effect">

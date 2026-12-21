@@ -2121,3 +2121,12 @@
   user-select: text;
   cursor: text;
 }
+
+/* Fill blend mode sits on its own line under the paint (spec 42). */
+.op-shell .op-paint:has(> .op-fill-blend) {
+  flex-wrap: wrap;
+}
+.op-shell .op-fill-blend {
+  flex: 0 0 100%;
+  margin-top: 4px;
+}

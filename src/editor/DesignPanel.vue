@@ -32,6 +32,8 @@ import BindableValueRow from './BindableValueRow.vue'
 import PageVariables from './PageVariables.vue'
 import ComponentProperties from './ComponentProperties.vue'
 import ComponentAuthoring from './ComponentAuthoring.vue'
+import SharedStylePicker from './SharedStylePicker.vue'
+import { fillBlendMode, selectionColorRows, withFillBlend } from './paint-rules'
 import FramePresetSelect from './FramePresetSelect.vue'
 import FramePresetsPanel from './FramePresetsPanel.vue'
 import { readIcon } from '@open-pencil/scene-graph/icons'
@@ -52,6 +54,8 @@ const strokes = useEditorPropertyList('strokes')
 const { defaultFill } = useFillControls()
 const strokeControls = useStrokeControls()
 const selectionColors = useSelectionColors()
+const showAllColors = ref(false)
+const selectionColorView = computed(() => selectionColorRows(selectionColors.colors.value, showAllColors.value))
 const okhcl = useOkHCL()
 const { menuItem } = useEditorCommands()
 const showContextMenu = inject(SHOW_CONTEXT_MENU, null)
@@ -248,6 +252,7 @@ const pageIsDefault = computed(() =>
 )
 
 // ---- Appearance
+const FILL_BLEND_CHOICES = computed(() => BLEND_MODES.filter((m) => !m.containerOnly))
 const BLEND_MODES: { value: BlendMode; label: string; containerOnly?: boolean }[] = [
   { value: 'PASS_THROUGH', label: 'Pass through', containerOnly: true },
   { value: 'NORMAL', label: 'Normal' },
@@ -716,6 +721,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
       <TypographyControlsRoot v-if="isText" v-slot="type">
         <section class="op-prop">
           <div class="op-prop-head">Typography</div>
+          <SharedStylePicker kind="text" label="Text style" :disabled="!!node?.locked" />
           <PopoverRoot v-model:open="fontPickerOpen">
             <PopoverTrigger as-child>
               <button
@@ -886,6 +892,15 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
             @opacity="(o: number) => fills.actions.patch(i, { opacity: o })"
           />
           <span v-else class="op-paint-label">{{ fillLabel(fill) }}</span>
+          <select
+            class="op-fill-blend"
+            aria-label="Fill blend mode"
+            :value="fillBlendMode(fill)"
+            :disabled="!!node?.locked"
+            @change="(e: Event) => fills.actions.update(i, withFillBlend(fill, (e.target as HTMLSelectElement).value as BlendMode))"
+          >
+            <option v-for="m in FILL_BLEND_CHOICES" :key="m.value" :value="m.value">{{ m.label }}</option>
+          </select>
           <button class="op-icon-btn" :title="fill.visible ? 'Hide fill' : 'Show fill'" @click="fills.actions.toggleVisibility(i)">
             <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" v-html="fill.visible ? EYE_ICON : EYE_OFF_ICON" />
           </button>
@@ -902,6 +917,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
             <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
+        <SharedStylePicker kind="stroke" label="Stroke style" :disabled="!!node?.locked" />
         <div v-if="strokes.isMixed.value" class="op-prop-note">Click + to replace mixed strokes</div>
         <template v-else>
           <div v-for="(stroke, i) in strokes.items.value" :key="i" class="op-paint" :class="{ 'is-hidden': !stroke.visible }">
@@ -1034,7 +1050,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
 
       <section v-if="selectionColors.shown.value && selectionColors.colors.value.length > 0" class="op-prop">
         <div class="op-prop-head">Selection colors</div>
-        <div v-for="(item, i) in selectionColors.colors.value" :key="i" class="op-paint">
+        <div v-for="(item, i) in selectionColorView.rows" :key="i" class="op-paint">
           <ColorField
             :color="item.color"
             :opacity="item.opacity"
@@ -1042,6 +1058,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
             @opacity="(o: number) => { selectionColors.begin(); selectionColors.replace(i, { color: item.color, opacity: o }); selectionColors.finish() }"
           />
         </div>
+        <button v-if="selectionColorView.hidden > 0" type="button" class="op-text-btn" @click="showAllColors = true">Show all ({{ selectionColorView.hidden }} more)</button>
       </section>
 
       <ComponentProperties v-if="!isMulti && node && (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET')" />

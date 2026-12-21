@@ -8,6 +8,7 @@ import { isAutoGridCount, layoutGridColor, layoutGridCount, layoutGridPattern } 
 import { useEditor } from '@open-pencil/vue'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { ColorField, NumField } from './fields'
+import SharedStylePicker from './SharedStylePicker.vue'
 import {
   alignmentChoices,
   countFor,
@@ -130,6 +131,7 @@ function countOf(g: LayoutGrid): number {
         <svg class="op-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M8 3v10M3 8h10" /></svg>
       </button>
     </div>
+    <SharedStylePicker kind="grid" label="Grid style" :disabled="locked" />
 
     <ul v-if="guides.length" class="op-guide-list">
       <li v-for="(g, i) in guides" :key="i" class="op-guide">
