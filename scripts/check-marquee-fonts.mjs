@@ -49,6 +49,11 @@ const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
 
+/** Escapes a family name for an exact-match regular expression. */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 let failed = false
 function check(name, cond, detail) {
   console.log(`${cond ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
@@ -159,31 +164,44 @@ try {
       .map((n) => n.textContent.trim()).filter(Boolean)
     return {
       count: names.length,
+      all: names,
       first: names.slice(0, 5),
       badges: [...new Set([...document.querySelectorAll('.op-font-picker-badge')].map((b) => b.textContent.trim()))],
       hasSystemBadge: [...document.querySelectorAll('.op-font-picker-badge')].some((b) => b.textContent.trim() === 'system'),
       note: document.querySelector('.op-font-picker-note')?.textContent?.trim() ?? null,
     }
   })
-  check('the picker lists many installed families', picker.count > 50, `${picker.count} families: ${picker.first?.join(', ')}`)
+  // Which families a machine has varies: CI's Linux runner ships a handful and no Georgia. Assert what the fix
+  // guarantees (the installed families appear, marked system) and drive the search with one this machine really
+  // has, so the check passes on every platform.
+  check('the picker lists the installed families', picker.count > 1, `${picker.count} families: ${picker.first?.join(', ')}`)
   check('installed families are marked as system fonts', picker.hasSystemBadge, picker.badges.join(','))
   check('Inter stays listed first', picker.first?.[0] === 'Inter', picker.first?.join(', '))
 
-  // The picker searches installed families, so a family the person knows is reachable.
-  await page.locator('.op-font-picker-search').fill('georgia')
-  await page.waitForTimeout(300)
-  const filtered = await page.evaluate(() =>
-    [...document.querySelectorAll('.op-font-picker-row .op-font-picker-name')].map((n) => n.textContent.trim()))
-  check('searching finds an installed family', filtered.some((n) => /georgia/i.test(n)), filtered.join(', '))
+  // Any installed family works; Georgia when the machine has it, else the first non-bundled one.
+  const target = picker.all.find((name) => /georgia/i.test(name)) ?? picker.all.find((name) => name !== 'Inter')
+  if (target) {
+    await page.locator('.op-font-picker-search').fill(target)
+    await page.waitForTimeout(300)
+    const filtered = await page.evaluate(() =>
+      [...document.querySelectorAll('.op-font-picker-row .op-font-picker-name')].map((n) => n.textContent.trim()))
+    check('searching finds an installed family', filtered.includes(target), filtered.join(', '))
 
-  // Choosing it sets the layer's family, which is what the renderer draws from.
-  await page.locator('.op-font-picker-row', { hasText: 'Georgia' }).first().click()
-  await page.waitForTimeout(400)
-  const applied = await page.evaluate(() => {
-    const node = window.smokeEditor.getSelectedNode()
-    return { family: node?.fontFamily, style: node?.fontStyle }
-  })
-  check('choosing an installed family sets it on the layer', applied.family === 'Georgia', JSON.stringify(applied))
+    // Choosing it sets the layer's family, which is what the renderer draws from. The name is matched exactly:
+    // a substring match would take "DejaVu Sans Mono" for "DejaVu Sans".
+    const row = page.locator('.op-font-picker-row').filter({
+      has: page.locator('.op-font-picker-name', { hasText: new RegExp(`^${escapeRegExp(target)}$`) }),
+    })
+    await row.first().click()
+    await page.waitForTimeout(400)
+    const applied = await page.evaluate(() => {
+      const node = window.smokeEditor.getSelectedNode()
+      return { family: node?.fontFamily, style: node?.fontStyle }
+    })
+    check('choosing an installed family sets it on the layer', applied.family === target, JSON.stringify(applied))
+  } else {
+    check('the machine has an installed family to search for', false, 'only Inter is installed')
+  }
 
   const realErrors = errors.filter((e) => !/Failed to load resource|favicon/i.test(e))
   check('no console errors', realErrors.length === 0, realErrors.slice(0, 2).join(' | '))
