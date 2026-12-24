@@ -220,6 +220,46 @@ try {
   check('clearing the query returns to the prompt', /Type to search/.test(cleared ?? ''), cleared ?? 'none')
   await page.keyboard.press('Escape')
 
+  // 9. The swap panel stays inside the Design panel and clears the status bar at the narrow window sizes QA used
+  //    (0.6.2-beta.3, N1). The panel was clipped 8-10px on the left and its last row sat behind the status bar.
+  for (const [w, h] of [[1920, 1040], [1366, 728], [1024, 700]]) {
+    await page.setViewportSize({ width: w, height: h })
+    await page.waitForTimeout(400)
+    await page.evaluate(() => {
+      const field = document.querySelector('.op-icon-swap input[aria-label="Search icons"]')
+      if (field) field.value = ''
+    })
+    await page.locator('.op-icon-section').scrollIntoViewIfNeeded()
+    const open = await page.evaluate(() => !!document.querySelector('.op-icon-swap'))
+    if (!open) await page.locator('button', { hasText: 'Swap icon' }).click()
+    await page.waitForTimeout(500)
+    await page.locator('.op-icon-swap input[aria-label="Search icons"]').fill('heart')
+    await page.waitForTimeout(1700)
+    const fit = await page.evaluate(() => {
+      const panel = document.querySelector('.op-icon-swap')
+      const design = document.querySelector('.op-design')
+      const results = document.querySelector('.op-icon-results')
+      results.scrollTop = results.scrollHeight
+      const items = [...document.querySelectorAll('.op-icon-swap .op-add-item')]
+      const last = items.at(-1)
+      const pr = panel.getBoundingClientRect(), dr = design.getBoundingClientRect(), lr = last.getBoundingClientRect()
+      const hit = document.elementFromPoint(Math.round(lr.left + lr.width / 2), Math.round(lr.top + lr.height / 2))
+      return {
+        clippedLeft: Math.round(dr.left - pr.left),
+        overflowsRight: Math.round(pr.right - dr.right),
+        lastClearOfBar: lr.bottom <= dr.bottom - 1,
+        clickable: !!hit && (last === hit || last.contains(hit)),
+      }
+    })
+    check(`the swap panel fits the ${w}x${h} window`,
+      fit.clippedLeft === 0 && fit.overflowsRight <= 0, JSON.stringify(fit))
+    check(`the last result is clear of the status bar and clickable at ${w}x${h}`,
+      fit.lastClearOfBar && fit.clickable, JSON.stringify(fit))
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+  }
+  await page.setViewportSize({ width: 1400, height: 950 })
+
   await page.screenshot({ path: 'build/icon-section.png' })
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } finally {

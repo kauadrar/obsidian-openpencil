@@ -6,7 +6,7 @@
 // regression). This reads only each font's metadata tables, a few KB, and keeps the result in a cache file, so a
 // second session lists the fonts without touching them at all.
 import { createHash } from 'node:crypto'
-import { open, readFile, stat } from 'node:fs/promises'
+import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { systemFontFiles } from './host-font-files.ts'
@@ -134,7 +134,9 @@ async function readCache(path: string): Promise<FontCache | null> {
 
 async function writeCache(path: string, scan: SystemFontScan): Promise<void> {
   try {
-    const { mkdir, writeFile } = await import('node:fs/promises')
+    // The module's own import, not a dynamic `import('node:fs/promises')`: inside Obsidian's renderer that literal
+    // stayed in the bundle and the page tried to fetch it as a URL, which the console reported as a CORS error
+    // (0.6.2-beta.3).
     await mkdir(join(path, '..'), { recursive: true })
     const cache: FontCache = { version: CACHE_VERSION, files: scan.files, faces: scan.faces }
     await writeFile(path, JSON.stringify(cache))

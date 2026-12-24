@@ -46,6 +46,9 @@ export const NumField = defineComponent({
       h('label', { class: ['op-field', { 'is-disabled': props.disabled }], title: props.title }, [
         props.label ? h('span', { class: 'op-field-label' }, props.label) : null,
         h('input', {
+          // A number field is a text input with its own parsing; without the type the Variables dialog's
+          // `input[type='text']` rule misses it and it renders as a raw browser input (0.6.2-beta.3).
+          type: 'text',
           value: text.value,
           disabled: props.disabled,
           spellcheck: false,

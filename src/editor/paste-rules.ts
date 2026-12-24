@@ -25,3 +25,15 @@ export function replaceNotice(selectedCount: number): string | null {
 export function pasteAnchor(point: Vector | null): Vector | undefined {
   return point ?? undefined
 }
+
+/** Why Paste to replace cannot work on a layer inside a component instance, or null when it can. */
+export const REPLACE_IN_INSTANCE_NOTE =
+  'This layer is inside a component instance, so it cannot be replaced. Detach the instance or edit the component.'
+
+/**
+ * Whether the selection can be replaced. The SDK only lets a layer change where its parent accepts children, so a
+ * layer inside an instance's locked interior is refused — silently, until now (0.6.2-beta.3).
+ */
+export function replaceRefusal(parentAcceptsChildren: readonly boolean[]): string | null {
+  return parentAcceptsChildren.some((accepts) => !accepts) ? REPLACE_IN_INSTANCE_NOTE : null
+}

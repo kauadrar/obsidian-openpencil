@@ -37,6 +37,18 @@ watch(note, async (text) => {
   noteEl.value?.scrollIntoView({ block: 'nearest' })
 })
 
+// A duplicate-variant conflict is shown by the diagnostics list, not by the note, so it needs the same treatment:
+// pressing Duplicate in a maximised window left its first line behind the status bar until the panel was scrolled.
+const diagnosticsEl = ref<HTMLElement | null>(null)
+watch(
+  () => variants.diagnostics.value.length,
+  async (count) => {
+    if (count === 0) return
+    await nextTick()
+    diagnosticsEl.value?.scrollIntoView({ block: 'nearest' })
+  },
+)
+
 /**
  * What a duplicate-variant conflict names: the values the clashing variants share, then how many share them. The
  * variants are duplicates by definition, so their own names are identical ("Size=Small / Size=Small" read as a
@@ -237,7 +249,7 @@ function toggleBehaviourMenu(event: MouseEvent) {
         </div>
       </div>
       <button type="button" class="op-icon-btn" title="Add property" aria-label="Add variant property" :disabled="!editable" @click="apply(variants.addProperty() !== undefined ? true : false)">+ Property</button>
-      <ul v-if="variants.diagnostics.value.length" class="op-variant-diagnostics">
+      <ul v-if="variants.diagnostics.value.length" ref="diagnosticsEl" class="op-variant-diagnostics">
         <li v-for="(d, i) in variants.diagnostics.value" :key="i">
           {{ conflictMessage(d) }}
         </li>

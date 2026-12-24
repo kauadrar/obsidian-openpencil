@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import {
   COPY_PROPERTIES_FIRST,
   NO_PROPERTIES_TAKEN,
+  REPLACE_IN_INSTANCE_NOTE,
   pasteAnchor,
   propertiesNotice,
   replaceNotice,
+  replaceRefusal,
   replaceSelectionFor,
 } from '../src/editor/paste-rules.ts'
 
@@ -33,4 +35,13 @@ test('paste to replace notes that only the first selected layer is replaced', ()
 test('paste here uses the last canvas point under the pointer, or the default', () => {
   assert.deepEqual(pasteAnchor({ x: 10, y: 20 }), { x: 10, y: 20 })
   assert.equal(pasteAnchor(null), undefined)
+})
+
+test('paste to replace explains why a layer inside an instance cannot be replaced', () => {
+  // The SDK refuses a layer whose parent does not accept children, without a word (0.6.2-beta.3, N3).
+  assert.equal(replaceRefusal([true]), null)
+  assert.equal(replaceRefusal([true, true]), null)
+  assert.equal(replaceRefusal([false]), REPLACE_IN_INSTANCE_NOTE)
+  assert.equal(replaceRefusal([true, false]), REPLACE_IN_INSTANCE_NOTE)
+  assert.match(REPLACE_IN_INSTANCE_NOTE, /inside a component instance/)
 })

@@ -8,6 +8,7 @@ import { useIcon, useIconSearch } from '@open-pencil/vue/controls/icon'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { ColorField, NumField } from './fields'
 import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconSearchStatus, iconUnavailableNote } from './icon-section'
+import { placePopover, type PopoverPlacement } from './popover-placement'
 
 // Top-level refs are unwrapped in the template; nested ones are not, so the composables are destructured.
 const { frameId, name, color, preview, options, controls, unavailable, modified, swap, reset, detach, setColor, setOption } =
@@ -46,7 +47,15 @@ const swapResults = computed(() => {
 const swapOpen = ref(false)
 const error = ref<string | null>(null)
 const swapWrap = ref<HTMLElement | null>(null)
+const swapPanel = ref<HTMLElement | null>(null)
 const searchField = ref<HTMLInputElement | null>(null)
+/** Where the panel sits inside the Design panel: flipped above, shifted off the panel's edge, and capped in height. */
+const swapPlacement = ref<PopoverPlacement>({ above: false, offsetX: 0, offsetY: 0, maxHeight: 220 })
+const swapStyle = computed(() => ({
+  '--op-popover-shift': `${swapPlacement.value.offsetX}px`,
+  '--op-popover-shift-y': `${swapPlacement.value.offsetY}px`,
+  '--op-popover-max': `${swapPlacement.value.maxHeight}px`,
+}))
 
 // Previews for the swap results are drawn as they come into view.
 watch(visible, (names) => want(names))
@@ -56,14 +65,49 @@ function toggleSwap() {
   if (swapOpen.value) void loadSets()
 }
 
-// Opening the search focuses it, so typing right away filters the list instead of reaching the canvas. Escape
-// returns the focus to the Swap icon button, where it started.
+/**
+ * Measures where the panel may sit, then focuses the search. A 230px panel right-aligned to its button crossed the
+ * Design panel's left edge in a narrow window, and ran under the status bar near the bottom of the panel's scroll.
+ */
+async function fitSwapPanel() {
+  const wrap = swapWrap.value
+  const panel = swapPanel.value
+  const design = wrap?.closest('.op-design') as HTMLElement | null
+  if (!wrap || !panel || !design) return
+  const button = wrap.querySelector('button')
+  if (!button) return
+  const rect = panel.getBoundingClientRect()
+  swapPlacement.value = placePopover(
+    {
+      panel: design.getBoundingClientRect(),
+      anchor: button.getBoundingClientRect(),
+      viewportHeight: window.innerHeight,
+    },
+    rect.width || 244,
+    rect.height || 260,
+  )
+}
+
+// Opening the search measures and focuses it, so typing right away filters the list instead of reaching the canvas.
+// Escape returns the focus to the Swap icon button, where it started.
 watch(swapOpen, async (open) => {
-  if (open) {
-    await nextTick()
-    searchField.value?.focus()
-  }
+  if (!open) return
+  await nextTick()
+  await fitSwapPanel()
+  await nextTick()
+  await fitSwapPanel()
+  searchField.value?.focus()
 })
+
+// The window or the panel changing size moves the button, so the panel is placed again.
+const onResize = () => {
+  if (swapOpen.value) void fitSwapPanel()
+}
+watch(swapOpen, (open) => {
+  if (open) window.addEventListener('resize', onResize)
+  else window.removeEventListener('resize', onResize)
+})
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 /**
  * Escape closes the swap search without applying anything, as OpenPencil's does. The panel is inside the canvas
@@ -121,7 +165,14 @@ function setOpacity(a: number) {
         <button type="button" class="op-text-btn" :aria-expanded="swapOpen" :disabled="disabled" @click="toggleSwap">
           Swap icon
         </button>
-        <div v-if="swapOpen" class="op-add-menu op-icon-swap" @keydown="onSwapKeydown">
+        <div
+          v-if="swapOpen"
+          ref="swapPanel"
+          class="op-add-menu op-icon-swap"
+          :class="{ 'is-above': swapPlacement.above }"
+          :style="swapStyle"
+          @keydown="onSwapKeydown"
+        >
           <input
             ref="searchField"
             v-model="query"

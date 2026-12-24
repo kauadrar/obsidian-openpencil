@@ -136,6 +136,27 @@ try {
   check('the conflict names the shared values once',
     /2 variants share Size=Small/.test(diag.text ?? '') && !/Size=Small.*Size=Small/.test(diag.text ?? ''),
     diag.text?.slice(0, 80) ?? 'none')
+  // N2 (0.6.2-beta.3): the amber was 1.8:1 on the light panel, so the message was unreadable. Both themes must
+  // keep 4.5:1 or more.
+  const contrast = await page.evaluate(() => {
+    const parse = (s) => { const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(Number); return [p[0], p[1], p[2], p[3] ?? 1] }
+    const over = (fg, bg) => { const a = fg[3]; return [0, 1, 2].map((i) => Math.round(fg[i] * a + bg[i] * (1 - a))) }
+    const lum = (c) => { const s = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }); return 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2] }
+    const ratio = (a, b) => { const L1 = lum(a), L2 = lum(b); const [hi, lo] = L1 > L2 ? [L1, L2] : [L2, L1]; return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100 }
+    const measure = () => {
+      const ul = document.querySelector('.op-variant-diagnostics')
+      if (!ul) return null
+      const shell = document.querySelector('.op-shell')
+      const bg = over(parse(getComputedStyle(ul).backgroundColor), parse(getComputedStyle(shell).backgroundColor))
+      return ratio(parse(getComputedStyle(ul).color), bg)
+    }
+    const light = (() => { document.body.classList.add('theme-light'); return measure() })()
+    const dark = (() => { document.body.classList.remove('theme-light'); document.body.classList.add('theme-dark'); return measure() })()
+    document.body.classList.remove('theme-dark')
+    return { light, dark }
+  })
+  check('the conflict message reads in the light theme', (contrast.light ?? 0) >= 4.5, `${contrast.light}:1`)
+  check('the conflict message reads in the dark theme', (contrast.dark ?? 0) >= 4.5, `${contrast.dark}:1`)
   check('the conflict message wraps instead of being cut',
     diag.whiteSpace === 'normal' && diag.overflowWrap === 'anywhere' && !diag.cut && !diag.widerThanPanel,
     diag.text?.slice(0, 80) ?? 'none')

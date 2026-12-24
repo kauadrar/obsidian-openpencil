@@ -101,6 +101,10 @@ function buildContextMenu(event: MouseEvent, cursorPos?: { x: number; y: number 
   const selectedCount = props.editor.state.selectedIds.size
   const clipboardGroup = clipboardMenuEntries({
     hasSelection: selectedCount > 0,
+    replaceBlocked: [...props.editor.state.selectedIds].some((id) => {
+      const parentId = props.editor.graph.getNode(id)?.parentId
+      return parentId ? !props.editor.acceptsChildren(parentId) : false
+    }),
     format: formatShortcut,
     actions: {
       copy: () => void copySelection(props.editor),

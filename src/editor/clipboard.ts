@@ -5,7 +5,7 @@ import { exportBounds, MAX_RASTER_PIXELS, oversizedRaster, rasterSize } from '@o
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import type { Notify, WriteExport } from './context'
 import { buildExportFileName } from './export-name'
-import { COPY_PROPERTIES_FIRST, propertiesNotice, replaceNotice, replaceSelectionFor } from './paste-rules'
+import { COPY_PROPERTIES_FIRST, propertiesNotice, replaceNotice, replaceRefusal, replaceSelectionFor } from './paste-rules'
 
 let lastCopied: ClipboardSnapshot | null = null
 let lastProperties: ClipboardSnapshot | null = null
@@ -100,6 +100,18 @@ export async function pasteSelection(editor: Editor, cursorPos?: Vector, replace
 /** Paste to replace (spec 46): replaces the selection; with nothing selected it pastes here. Notes when several layers were replaced. */
 export async function pasteToReplace(editor: Editor, cursorPos?: Vector, notify?: Notify): Promise<void> {
   const count = editor.state.selectedIds.size
+  // A layer inside a component instance cannot be replaced: the SDK refuses it without a word, so say why instead of
+  // doing nothing (0.6.2-beta.3).
+  const refusal = replaceRefusal(
+    [...editor.state.selectedIds].map((id) => {
+      const parentId = editor.graph.getNode(id)?.parentId
+      return parentId ? editor.acceptsChildren(parentId) : true
+    }),
+  )
+  if (refusal) {
+    notify?.(refusal)
+    return
+  }
   const note = replaceNotice(count)
   if (note) notify?.(note)
   await pasteSelection(editor, cursorPos, replaceSelectionFor(count))

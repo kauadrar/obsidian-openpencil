@@ -32,11 +32,15 @@
   --op-border: #444;
   --op-text: #f0f0f0;
   --op-text-muted: #a0a0a0;
-  --op-text-faint: #777;
+  /* Raised from #777 (2.6:1 on the dark field) so the same labels read on the dark theme too. */
+  --op-text-faint: #8f8f8f;
   --op-accent: #0d99ff;
   --op-on-accent: #fff;
   --op-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --op-swatch-ring: rgba(255, 255, 255, 0.18);
+  /* A warning reads amber on the dark panel (5.7:1); on white the same amber is 1.8:1, so the light theme darkens it
+     to a brown that keeps 4.5:1 or more (0.6.2-beta.3). */
+  --op-warning: #f5a623;
 
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr) 248px;
@@ -55,9 +59,13 @@
   --op-border: #e6e6e6;
   --op-text: #1e1e1e;
   --op-text-muted: #6b6b6b;
-  --op-text-faint: #a5a5a5;
+  /* The faint grey is for labels inside fields (X, Y, W, H) and other secondary text. At #a5a5a5 it was 2.2:1 on the
+     light panel; #6d6d6d keeps 4.6:1 on the field and 5.2:1 on white, so the labels read without shouting. */
+  --op-text-faint: #6d6d6d;
   --op-shadow: 0 4px 16px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --op-swatch-ring: rgba(0, 0, 0, 0.14);
+  /* 4.7:1 on the panel and 5.0:1 on white, where the dark theme's amber is only 1.8:1. */
+  --op-warning: #a05a00;
 }
 .op-shell.is-collapsed {
   grid-template-columns: minmax(0, 1fr) 248px;
@@ -2472,7 +2480,7 @@
   padding: 6px 8px;
   border-radius: 4px;
   background: var(--op-hover);
-  color: #f5a623;
+  color: var(--op-warning);
   font-size: 11px;
   line-height: 1.4;
   white-space: normal;
@@ -2519,7 +2527,7 @@
 .op-shell .op-component-authoring .op-prop-error {
   white-space: normal;
   overflow-wrap: anywhere;
-  color: #f5a623;
+  color: var(--op-warning);
 }
 
 /* Grid layout tracks (spec 41). These classes had no rules, so "+ Add column" sat flush against its title. */
@@ -2646,6 +2654,9 @@
   text-decoration: none;
 }
 /* The swap search is a list, not a one-word menu: it needs its own width and a scrollable result area. */
+/* The panel hangs from its button inside the Design panel. `--op-popover-shift` moves it right when a 230px panel
+   right-aligned to the button would cross the panel's left edge in a narrow window; `--op-popover-max` caps the
+   whole panel so the last result clears the status bar (0.6.2-beta.3). */
 .op-shell .op-icon-swap {
   width: 230px;
   min-width: 230px;
@@ -2654,13 +2665,20 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  transform: translate(var(--op-popover-shift, 0), var(--op-popover-shift-y, 0));
+  max-height: var(--op-popover-max, calc(100vh - 32px));
+  overflow: hidden;
 }
 .op-shell .op-icon-swap .op-icon-search {
   width: 100%;
   box-sizing: border-box;
 }
+/* The list takes what the panel has left after the search, so the last row stays reachable. */
 .op-shell .op-icon-swap .op-icon-results {
-  max-height: 220px;
+  max-height: none;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
 }
 .op-shell .op-icon-swap .op-add-item {
   display: flex;

@@ -17,6 +17,8 @@ export interface ClipboardMenuActions {
 export interface ClipboardMenuOptions {
   /** Whether any layer is selected; copy and properties need one. */
   hasSelection: boolean
+  /** Whether the selection sits inside a component instance, where the SDK refuses a replacement. */
+  replaceBlocked?: boolean
   /** Turns the editor's key form (such as `Mod+C`) into the text shown on the menu item. */
   format: typeof formatShortcut
   actions: ClipboardMenuActions
@@ -29,7 +31,7 @@ export interface ClipboardMenuOptions {
  * selection even when nothing was copied, so the "Copy properties first" note can say so.
  */
 export function clipboardMenuEntries(opts: ClipboardMenuOptions): ContextMenuEntry[] {
-  const { hasSelection, format, actions } = opts
+  const { hasSelection, replaceBlocked = false, format, actions } = opts
   return [
     { label: 'Copy', shortcut: format('Mod+C'), disabled: !hasSelection, action: actions.copy },
     { label: 'Cut', shortcut: format('Mod+X'), disabled: !hasSelection, action: actions.cut },
@@ -42,7 +44,13 @@ export function clipboardMenuEntries(opts: ClipboardMenuOptions): ContextMenuEnt
     },
     { separator: true },
     { label: 'Paste here', shortcut: format('Mod+V'), action: actions.pasteHere },
-    { label: 'Paste to replace', shortcut: format('Mod+Shift+R'), disabled: !hasSelection, action: actions.pasteToReplace },
+    {
+      label: 'Paste to replace',
+      shortcut: format('Mod+Shift+R'),
+      // A layer inside an instance cannot be replaced, so the item is off rather than doing nothing when clicked.
+      disabled: !hasSelection || replaceBlocked,
+      action: actions.pasteToReplace,
+    },
     { separator: true },
     { label: 'Copy properties', shortcut: format('Mod+Alt+C'), disabled: !hasSelection, action: actions.copyProperties },
     { label: 'Paste properties', shortcut: format('Mod+Alt+V'), disabled: !hasSelection, action: actions.pasteProperties },
