@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.2-beta.2](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.1...0.6.2-beta.2) (2026-12-24)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Bug Fixes
+
+* **ui:** style the variables dialog fields and the style pickers, and polish the icon panel (e62a950)
+  * Variables dialog: name, hex, mode, condition and Switch inputs match the dark theme; the hex field wraps above opacity; "+ Add mode" keeps its size.
+  * Fill and Stroke shared style pickers: the select spans the full panel width; search appears only when there are more than 8 styles.
+  * "Add min/max" select is readable in dark theme.
+  * Icons: search is focused on open; Escape closes the panel and clears the query without clearing the selection; previews use the panel text colour; empty and no-match messages; long names wrap.
+  * Text: "Truncate" and "Direction" selects take full-width rows.
+  * Export: "Nothing to export" is muted grey; real failures stay red.
+* **icons:** prompt while the swap search is empty, and name a variant conflict by its values (acd14c4)
+  * Duplicate-variant conflict reads "2 variants share Size=Small" without repeating the name.
+
+### Known limits for this beta
+
+* Re-check on Windows: shared-style fill and stroke on a .fig file that has shared styles; the "The editor did not apply this change" scroll-into-view case; "Paste to replace" on a component instance child.
+
 ## [0.6.2-beta.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.1...0.6.2-beta.1) (2026-12-24)
 
 
