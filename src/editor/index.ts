@@ -87,9 +87,10 @@ export interface MountOptions {
   initialSettings?: OpenPencilSettings
   /** Read-only full-bleed preview mode (mobile). */
   previewOnly?: boolean
-  /** The fonts installed on this computer, read by `main.ts` before mounting (spec 49). Without them the picker
-   *  offers the bundled Inter family only. */
-  hostFonts?: HostFontCatalog
+  /** The fonts installed on this computer, read by `main.ts` (spec 49). Given as a promise when the plugin reads
+   *  them in the background, so the design opens at once; without them the picker offers the bundled Inter family
+   *  only. */
+  hostFonts?: HostFontCatalog | Promise<HostFontCatalog>
   /** Reads one installed font file for the renderer, by the path `hostFonts` names. */
   readHostFont?: (path: string) => Promise<ArrayBuffer | null>
   /** Opens the Variables dialog; the Design panel's Variables section offers it. Not offered in preview mode. */
@@ -185,9 +186,18 @@ const DESIGN_TOOLS: Tool[] = [
 export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<MountedEditor> {
   const graph = await readGraph(opts)
   // The fonts installed on this computer (spec 49): the picker offers them and the renderer draws them. The plugin
-  // reads the files before mounting; without them only the bundled Inter family is offered, and the picker says so.
-  publishHostFonts(opts.hostFonts ?? { faces: [] })
-  installHostFonts(async (path) => (await opts.readHostFont?.(path)) ?? null)
+  // reads them in the background, so a design opens at once and the list fills in when they arrive; without them only
+  // the bundled Inter family is offered, and the picker says so.
+  const fonts = opts.hostFonts ?? { faces: [] }
+  if (fonts instanceof Promise) {
+    void fonts.then((catalog) => {
+      publishHostFonts(catalog)
+      installHostFonts(async (path) => (await opts.readHostFont?.(path)) ?? null)
+    })
+  } else {
+    publishHostFonts(fonts)
+    installHostFonts(async (path) => (await opts.readHostFont?.(path)) ?? null)
+  }
   installFontTool()
   const theme = obsidianTheme()
   fillMissingPageBackgrounds(graph, theme)

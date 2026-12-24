@@ -15,7 +15,7 @@ import { ConstraintsControlRoot } from '@open-pencil/vue/primitives/ConstraintsC
 import type { ConstraintType } from '@open-pencil/scene-graph'
 import { useFontPicker } from '@open-pencil/vue/primitives/FontPicker'
 import type { FontFamilyOption } from '@open-pencil/core/text'
-import { hostFontCatalog, hostFontFamilies } from '../host-fonts'
+import { hostFontCatalog, hostFontFamilies, onHostFontsChange } from '../host-fonts'
 import { fontSourceBadge } from './font-badges'
 import { TypographyControlsRoot } from '@open-pencil/vue/primitives/TypographyControls'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
@@ -71,14 +71,19 @@ const isText = computed(() => nodes.value.length > 0 && nodes.value.some((n) => 
 /** Fonts shipped with the plugin. */
 const BUNDLED_FONTS: FontFamilyOption[] = [{ family: 'Inter', source: 'bundled' }]
 
-/** Why the picker offers no system fonts, when it cannot: the catalog's note, shown under the list (spec 49). */
-const hostFonts = hostFontCatalog()
-const systemFontsNote = hostFonts.note
+/**
+ * Why the picker offers no system fonts, when it cannot: the catalog's note, shown under the list (spec 49). The
+ * plugin reads the fonts in the background, so this is a ref that fills in when they arrive.
+ */
+const systemFontsNote = ref(hostFontCatalog().note)
+onHostFontsChange(() => {
+  systemFontsNote.value = hostFontCatalog().note
+})
 
 /**
  * The families the picker offers: the bundled Inter, then the fonts installed on this computer (spec 49). The SDK
- * reads the same catalog, so a family chosen here also renders and exports. Nothing loads asynchronously any more:
- * `main.ts` read the fonts before the editor mounted.
+ * reads the same catalog, so a family chosen here also renders and exports. The list is read on every open, so the
+ * background listing shows up without reopening the design.
  */
 const localFontAccess = {
   state: () => 'granted' as const,

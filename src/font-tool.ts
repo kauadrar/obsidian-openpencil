@@ -21,13 +21,28 @@ interface InstalledFace {
   fontName: { family: string; style: string }
 }
 
-/** The installed faces, filtered by the same case-insensitive family substring the families use. */
+/** The faces the plugin bundles itself, from the SDK's own list; the installed listing never includes them. */
+function bundledFaces(family: string, query?: string): InstalledFace[] {
+  if (query && !family.toLowerCase().includes(query)) return []
+  return (fontManager.familyFacesSync(family) ?? []).map((face) => ({ fontName: { family, style: face.style } }))
+}
+
+/**
+ * The faces a family offers: the bundled ones for a family the plugin ships (Inter), else the installed ones. A
+ * bundled family reports its real styles even though no file on this computer supplies them (spec 49).
+ */
 export function installedFaces(filter?: string): InstalledFace[] {
   const query = filter?.trim().toLowerCase()
-  return hostFontFamilies()
+  const installed = hostFontFamilies()
     .filter(({ family }) => !query || family.toLowerCase().includes(query))
     .flatMap(({ family, faces }) => faces.map((face) => ({ fontName: { family, style: face.style } })))
+  const bundled = BUNDLED_FAMILIES.filter((family) => !installed.some((f) => f.fontName.family === family))
+    .flatMap((family) => bundledFaces(family, query))
+  return [...bundled, ...installed]
 }
+
+/** The families the plugin ships, which it lists whatever the computer has installed. */
+const BUNDLED_FAMILIES = ['Inter']
 
 /**
  * The families only an online provider supplies, which this plugin never offers. An installed family a provider
@@ -55,10 +70,10 @@ export function installFontTool(): void {
     const catalog = hostFontCatalog()
     const filter = typeof args.family === 'string' ? args.family : undefined
     // The plugin lists what it can render: installed families and the bundled one, never an online catalogue it
-    // does not offer (spec 48). Online families are dropped from the result, not disabled, so a document that uses
-    // one still renders it as before.
+    // does not offer (spec 48), and never an internal `.`-prefixed system family a person cannot pick. Online
+    // families are dropped from the result, not disabled, so a document that uses one still renders as before.
     const online = await onlineOnlyFamilies()
-    const fonts = output.fonts.filter((family) => !online.has(family))
+    const fonts = output.fonts.filter((family) => !online.has(family) && !family.startsWith('.'))
     return {
       count: fonts.length,
       fonts,

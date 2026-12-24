@@ -5,14 +5,14 @@ import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { chromium } from 'playwright'
-import { readSystemFonts, readFontFile } from '../src/host-font-scan.ts'
+import { loadSystemFonts, readFontFile } from '../src/host-font-scan.ts'
 import { groupFamilies } from '../src/host-fonts.ts'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
   '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.json': 'application/json' }
 
 // The catalog the plugin's main.ts reads before mounting, so the check drives the real path.
-const catalog = await readSystemFonts()
+const catalog = await loadSystemFonts()
 const families = groupFamilies(catalog.faces)
 console.log(`installed: ${families.length} families, ${catalog.faces.length} faces`)
 

@@ -16,6 +16,8 @@ import {
   installHostFonts,
   splitFamilyStyle,
   weightOfStyleName,
+  wholeFont,
+  readFontHeader,
   NO_SYSTEM_FONTS_NOTE,
 } from '../src/host-fonts.ts'
 import { fontDirectories, isFontFile } from '../src/host-font-files.ts'
@@ -25,16 +27,16 @@ const interSemiBold = async () => new Uint8Array(await readFile(`${ASSETS}/Inter
 const interVariable = async () => new Uint8Array(await readFile(`${ASSETS}/InterVariable.ttf`))
 
 test('a static font names its family and style', async () => {
-  const names = fontNames(await interSemiBold())
+  const names = fontNames(wholeFont(await interSemiBold()))
   assert.deepEqual(names, { family: 'Inter', style: 'SemiBold' })
 })
 
 test('a font declares its weight and slant in OS/2', async () => {
-  assert.deepEqual(fontMetrics(await interSemiBold()), { weight: 600, italic: false })
+  assert.deepEqual(fontMetrics(wholeFont(await interSemiBold())), { weight: 600, italic: false })
 })
 
 test('a static font is one face, with its declared weight', async () => {
-  const faces = facesInFile(await interSemiBold(), 'Inter-SemiBold.ttf')
+  const faces = facesInFile(wholeFont(await interSemiBold()), 'Inter-SemiBold.ttf')
   assert.equal(faces.length, 1)
   assert.deepEqual(
     { family: faces[0].family, style: faces[0].style, weight: faces[0].weight, italic: faces[0].italic },
@@ -44,7 +46,7 @@ test('a static font is one face, with its declared weight', async () => {
 })
 
 test('a variable font lists each named instance once, by its own name and weight', async () => {
-  const instances = fontInstances(await interVariable())
+  const instances = fontInstances(wholeFont(await interVariable()))
   assert.ok(instances && instances.length >= 9, `expected the named instances, got ${instances?.length}`)
   const byName = new Map(instances.map((i) => [i.style, i.weight]))
   assert.equal(byName.get('Regular'), 400)
@@ -53,7 +55,7 @@ test('a variable font lists each named instance once, by its own name and weight
 })
 
 test('a variable font becomes one face per instance, not one face', async () => {
-  const faces = facesInFile(await interVariable(), 'InterVariable.ttf')
+  const faces = facesInFile(wholeFont(await interVariable()), 'InterVariable.ttf')
   assert.ok(faces.length >= 9)
   const bold = faces.find((f) => f.style === 'Bold')
   assert.equal(bold?.weight, 700)
@@ -62,8 +64,8 @@ test('a variable font becomes one face per instance, not one face', async () => 
 })
 
 test('a font file with no name table is skipped, not fatal', () => {
-  assert.equal(fontNames(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])), null)
-  assert.deepEqual(facesInFile(new Uint8Array(64), 'x.ttf'), [])
+  assert.equal(fontNames(wholeFont(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]))), null)
+  assert.deepEqual(facesInFile(wholeFont(new Uint8Array(64)), 'x.ttf'), [])
 })
 
 test('legacy family names split their style back out', () => {
@@ -148,4 +150,52 @@ test('only single-font files are read, not collections', () => {
   assert.ok(isFontFile('Georgia.OTF'))
   assert.ok(!isFontFile('Fonts.ttc'))
   assert.ok(!isFontFile('readme.txt'))
+})
+
+test('internal dot-prefixed families are left out of the listing', () => {
+  const families = groupFamilies([
+    { family: '.SF Georgian', style: 'Regular', weight: 400, italic: false, path: 'sfg.ttf' },
+    { family: '.Keyboard', style: 'Regular', weight: 400, italic: false, path: 'kb.ttf' },
+    { family: 'Georgia', style: 'Regular', weight: 400, italic: false, path: 'g.ttf' },
+  ])
+  assert.deepEqual(families.map((f) => f.family), ['Georgia'])
+})
+
+test('the header reader loads only metadata tables, not the whole file', async () => {
+  const bytes = await interVariable()
+  // A reader that records every range asked for, and refuses anything past the metadata.
+  const ranges = []
+  const read = async (target, offset) => {
+    ranges.push([offset, target.length])
+    const end = Math.min(offset + target.length, bytes.length)
+    target.set(bytes.subarray(offset, end))
+    return end - offset
+  }
+  const font = await readFontHeader(read, bytes.length)
+  assert.ok(font, 'the header reads')
+  // The file is MBs; the metadata is a few KB. Every read must stay small.
+  const readBytes = ranges.reduce((sum, [, length]) => sum + length, 0)
+  assert.ok(readBytes < 200_000, `read ${readBytes} bytes of ${bytes.length}`)
+  // The names and instances the listing needs are all there.
+  assert.deepEqual(fontNames(font), { family: 'Inter Variable', style: 'Regular' })
+  const faces = facesInFile(font, 'InterVariable.ttf')
+  assert.ok(faces.length >= 9, `${faces.length} faces`)
+  assert.equal(faces.find((f) => f.style === 'Bold')?.weight, 700)
+})
+
+test('the header reader refuses a collection and a file with no name table', async () => {
+  const collection = new Uint8Array(64)
+  collection.set([0x74, 0x74, 0x63, 0x66]) // 'ttcf'
+  const readCollection = async (target, offset) => {
+    target.set(collection.subarray(offset, offset + target.length))
+    return target.length
+  }
+  assert.equal(await readFontHeader(readCollection, collection.length), null)
+
+  const empty = new Uint8Array(64)
+  const readEmpty = async (target, offset) => {
+    target.set(empty.subarray(offset, offset + target.length))
+    return target.length
+  }
+  assert.equal(await readFontHeader(readEmpty, empty.length), null)
 })

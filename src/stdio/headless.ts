@@ -7,7 +7,7 @@ import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { penFormat } from '@open-pencil/core/io'
 import { installHostFonts } from '../host-font-install.ts'
 import { installFontTool } from '../font-tool.ts'
-import { readFontFile, readSystemFonts } from '../host-font-scan.ts'
+import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
 
@@ -19,12 +19,12 @@ let hostFonts: Promise<void> | null = null
 /**
  * Reads this computer's installed fonts before a tool runs (spec 49). This path is why the fonts went missing on
  * Windows: the stdio bridge runs in Node, which has no `window.queryLocalFonts`, so the SDK listed Inter alone.
- * Reading the system font folders works in both Node and the Obsidian renderer.
+ * Reading the system font folders works in both Node and the Obsidian renderer, and the listing is cached.
  */
 function prepareHostFonts(): Promise<void> {
   hostFonts ??= (async () => {
-    const catalog = await readSystemFonts()
-    publishHostFonts(catalog)
+    const catalog = await loadSystemFonts()
+    publishHostFonts({ faces: catalog.faces, note: catalog.note })
     installHostFonts(readFontFile)
     installFontTool()
   })()

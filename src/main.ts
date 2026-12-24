@@ -163,17 +163,37 @@ export default class OpenPencilPlugin extends Plugin {
   }
 
   /** The fonts installed on this computer, read once per session (spec 49). Node-only, so not on mobile; the Node
-   *  modules load on first use so mobile's main.js never requires them. */
+   *  modules load on first use so mobile's main.js never requires them, and the listing is cached between sessions. */
   private hostFontsPromise: Promise<HostFontCatalog> | null = null
+  /** The listing once it has arrived, so later opens start with it and never wait. */
+  private hostFontsReady: HostFontCatalog | null = null
 
   systemFonts(): Promise<HostFontCatalog> {
     this.hostFontsPromise ??= import('./host-font-scan')
-      .then((scan) => scan.readSystemFonts())
+      .then(async (scan) => {
+        const started = performance.now()
+        const found = await scan.loadSystemFonts()
+        console.debug(`[openpencil] listed ${found.faces.length} installed faces in ${Math.round(performance.now() - started)}ms`)
+        return { faces: found.faces, note: found.note }
+      })
       .catch((e: unknown) => {
         console.warn('[openpencil] could not read the installed fonts', e)
         return { faces: [], note: `The system font folders could not be read: ${message(e)}` }
       })
     return this.hostFontsPromise
+  }
+
+  /**
+   * The installed fonts for a design that is opening now: the cached listing when it is ready, else a promise the
+   * editor fills in when it arrives. Never blocks the open (spec 49, startup regression).
+   */
+  systemFontsCached(): HostFontCatalog | Promise<HostFontCatalog> {
+    const ready = this.hostFontsReady
+    if (ready) return ready
+    return this.systemFonts().then((catalog) => {
+      this.hostFontsReady = catalog
+      return catalog
+    })
   }
 
   /** One installed font file, for the renderer to draw a family the picker offers. */
@@ -634,9 +654,9 @@ class DesignView extends FileView {
       if (this.host !== host) return // another file was opened meanwhile
       loading.remove()
       console.info(`[openpencil] mounting ${file.name}`)
-      // The fonts installed on this computer (spec 49). Read here, in Node, so the editor bundle stays free of
-      // Node imports; the desktop app reads them once per session and mobile has none to read.
-      const hostFonts = Platform.isMobile ? { faces: [] } : await this.plugin.systemFonts()
+      // The fonts installed on this computer (spec 49). They are read in the background, so a design opens at once
+      // and the picker lists the system fonts a moment later; blocking here delayed every open by the whole scan.
+      const hostFonts = Platform.isMobile ? { faces: [] } : this.plugin.systemFontsCached()
       const mounting = mod.mountEditor(host, {
         data: new Uint8Array(data),
         fileName: file.name,

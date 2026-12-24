@@ -117,11 +117,34 @@ export function splitFamilyStyle(family: string): { family: string; style: strin
   return { family: words.slice(0, -1).join(' '), style: words.at(-1) ?? '' }
 }
 
+/**
+ * A font's bytes as the parser sees them: the whole file, or only its table directory and the tables asked for.
+ * The scan reads just `name`, `fvar`, `OS/2` and `head` (a few KB), never the 20 MB of outlines, so listing every
+ * installed font costs milliseconds (spec 49).
+ */
+export interface FontBytes {
+  /** The file, or a window of it: `offset` is where this window starts in the file. */
+  view: DataView
+  /** The `name`, `fvar`, `OS/2` and `head` tables this window holds, by tag; a table missing from it is not read. */
+  tables?: Map<string, { offset: number; length: number }>
+}
+
+/** Wraps a whole file for the parsers. */
+export function wholeFont(bytes: Uint8Array): FontBytes {
+  return { view: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) }
+}
+
+/** The table a font holds, from the given window or from its own directory. */
+function tableOf(font: FontBytes, tag: string): { offset: number; length: number } | null {
+  if (font.tables) return font.tables.get(tag) ?? null
+  return sfntTable(font.view, tag)
+}
+
 /** The family and style a font file names itself with, as Figma names them. */
-export function fontNames(bytes: Uint8Array): { family: string; style: string } | null {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const name = sfntTable(view, 'name')
+export function fontNames(font: FontBytes): { family: string; style: string } | null {
+  const name = tableOf(font, 'name')
   if (!name) return null
+  const view = font.view
   const family =
     nameRecord(view, name, TYPOGRAPHIC_FAMILY_NAME) ?? nameRecord(view, name, FAMILY_NAME)
   if (!family) return null
@@ -139,9 +162,9 @@ export function fontNames(bytes: Uint8Array): { family: string; style: string } 
 }
 
 /** The weights a font's `fvar` table names, when it is a variable font: one entry per named instance. */
-export function fontInstances(bytes: Uint8Array): Array<{ style: string; weight: number }> | null {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const fvar = sfntTable(view, 'fvar')
+export function fontInstances(font: FontBytes): Array<{ style: string; weight: number }> | null {
+  const view = font.view
+  const fvar = tableOf(font, 'fvar')
   if (!fvar) return null
   if (fvar.length < 16) return []
   const axesOffset = fvar.offset + view.getUint16(fvar.offset + 4)
@@ -151,7 +174,7 @@ export function fontInstances(bytes: Uint8Array): Array<{ style: string; weight:
   const instanceSize = view.getUint16(fvar.offset + 14)
   if (axisSize < 20 || instanceSize < 4 + axisCount * 4) return []
   if (axesOffset + axisCount * axisSize + instanceCount * instanceSize > fvar.offset + fvar.length) return []
-  const name = sfntTable(view, 'name')
+  const name = tableOf(font, 'name')
   if (!name) return []
   const weightAxis = Array.from({ length: axisCount }, (_, index) => {
     const axis = axesOffset + index * axisSize
@@ -175,10 +198,10 @@ export function fontInstances(bytes: Uint8Array): Array<{ style: string; weight:
 }
 
 /** The weight a font declares in `OS/2`, and whether it is italic there or in `head`. */
-export function fontMetrics(bytes: Uint8Array): { weight: number | null; italic: boolean | null } {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const os2 = sfntTable(view, 'OS/2')
-  const head = sfntTable(view, 'head')
+export function fontMetrics(font: FontBytes): { weight: number | null; italic: boolean | null } {
+  const view = font.view
+  const os2 = tableOf(font, 'OS/2')
+  const head = tableOf(font, 'head')
   const weight = os2 && os2.length >= 6 ? view.getUint16(os2.offset + 4) : null
   let italic: boolean | null = null
   if (os2 && os2.length >= 64) italic = (view.getUint16(os2.offset + 62) & 0b1000000001) !== 0
@@ -187,14 +210,14 @@ export function fontMetrics(bytes: Uint8Array): { weight: number | null; italic:
 }
 
 /**
- * The faces one font file adds: a variable font's named instances, else its one style. Collections and files that
- * name no family are skipped. `fallback` fills in a weight or slant the file does not declare.
+ * The faces one font file adds: a variable font's named instances, else its one style. Files that name no family
+ * are skipped.
  */
-export function facesInFile(bytes: Uint8Array, path: string): HostFace[] {
-  const names = fontNames(bytes)
+export function facesInFile(font: FontBytes, path: string): HostFace[] {
+  const names = fontNames(font)
   if (!names) return []
-  const metrics = fontMetrics(bytes)
-  const instances = fontInstances(bytes)
+  const metrics = fontMetrics(font)
+  const instances = fontInstances(font)
   if (instances && instances.length > 0) {
     return instances.map((instance) => ({
       family: names.family,
@@ -217,6 +240,59 @@ export function facesInFile(bytes: Uint8Array, path: string): HostFace[] {
   ]
 }
 
+/** The tables a font's listing needs: its names, its instances, and its weight and slant. Outlines are not read. */
+const LISTING_TABLES = ['name', 'fvar', 'OS/2', 'head'] as const
+
+/**
+ * Reads a font's metadata from disk without loading its outlines: the table directory, then only the `name`,
+ * `fvar`, `OS/2` and `head` tables, a few KB of a file that can be 20 MB. Returns null for a file that cannot be
+ * read, is a compressed web font, or is a collection. `read` fills `target` at `offset` and returns the bytes read.
+ */
+export async function readFontHeader(
+  read: (target: Uint8Array, offset: number) => Promise<number>,
+  size: number,
+): Promise<FontBytes | null> {
+  if (size < 12) return null
+  const header = new Uint8Array(12)
+  if ((await read(header, 0)) < 12) return null
+  const version = String.fromCharCode(header[0], header[1], header[2], header[3])
+  // Compressed web fonts and collections hold no single font this listing can name.
+  if (version === 'wOFF' || version === 'wOF2' || version === 'ttcf') return null
+  const count = new DataView(header.buffer).getUint16(4)
+  if (count === 0 || count > 1000) return null
+  const directory = new Uint8Array(count * 16)
+  if ((await read(directory, 12)) < directory.length) return null
+  const directoryView = new DataView(directory.buffer)
+  const wanted = new Map<string, { offset: number; length: number }>()
+  for (let i = 0; i < count; i++) {
+    const record = i * 16
+    let tag = ''
+    for (let c = 0; c < 4; c++) tag += String.fromCharCode(directory[record + c])
+    if (!(LISTING_TABLES as readonly string[]).includes(tag)) continue
+    const offset = directoryView.getUint32(record + 8)
+    const length = directoryView.getUint32(record + 12)
+    if (offset + length <= size) wanted.set(tag, { offset, length })
+  }
+  if (!wanted.has('name')) return null
+
+  // Each table read on its own: a font's `name` and `fvar` can sit far apart, so one window across both would read
+  // the whole middle of the file. The tables themselves are a few KB.
+  let start = Infinity
+  let end = 0
+  for (const table of wanted.values()) {
+    start = Math.min(start, table.offset)
+    end = Math.max(end, table.offset + table.length)
+  }
+  const window = new Uint8Array(end - start)
+  const tables = new Map<string, { offset: number; length: number }>()
+  for (const [tag, table] of wanted) {
+    const target = window.subarray(table.offset - start, table.offset - start + table.length)
+    if ((await read(target, table.offset)) < table.length) continue
+    tables.set(tag, { offset: table.offset - start, length: table.length })
+  }
+  return { view: new DataView(window.buffer), tables }
+}
+
 /** The weight a style name stands for, for a file that declares none: "Bold" is 700, anything else 400. */
 export function weightOfStyleName(style: string): number {
   const name = style.toLowerCase().replace(/italic|oblique/gu, '').replace(/[^a-z0-9]+/gu, '')
@@ -231,6 +307,9 @@ export function groupFamilies(faces: HostFace[]): Array<{ family: string; faces:
   const byFamily = new Map<string, HostFace[]>()
   const seen = new Set<string>()
   for (const face of faces) {
+    // A family whose name starts with a dot is internal to the system (`.SF Georgian`, `.Keyboard`), not a family
+    // a person picks, so it is left out of the listing (spec 49).
+    if (face.family.startsWith('.')) continue
     const key = `${face.family}|${face.style.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -247,6 +326,15 @@ export function groupFamilies(faces: HostFace[]): Array<{ family: string; faces:
 
 let installed: HostFontCatalog = { faces: [], note: undefined }
 
+/** Called whenever the catalog changes, so a view showing the list (the picker) can read it again. */
+const listeners = new Set<() => void>()
+
+/** Calls `listener` when the installed catalog changes; returns the function that stops it. */
+export function onHostFontsChange(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
 /** The message for a computer whose fonts could not be listed, in the tool result and the picker. */
 export const NO_SYSTEM_FONTS_NOTE =
   'System fonts could not be listed on this computer, so only the bundled Inter family is offered. ' +
@@ -255,6 +343,7 @@ export const NO_SYSTEM_FONTS_NOTE =
 /** Installs the catalog the font picker, the MCP tool and the renderer read from now on. */
 export function installHostFonts(catalog: HostFontCatalog): void {
   installed = { faces: catalog.faces, note: catalog.faces.length === 0 ? (catalog.note ?? NO_SYSTEM_FONTS_NOTE) : undefined }
+  for (const listener of listeners) listener()
 }
 
 /** The installed catalog: every system face, and why there are none when the list is empty. */
