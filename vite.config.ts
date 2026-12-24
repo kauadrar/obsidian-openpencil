@@ -4,6 +4,25 @@ import { defineConfig, type Plugin } from 'vite'
 import { openPencil } from '@open-pencil/core/node/vite'
 
 /**
+ * Swaps one SDK module for the plugin's own copy. The SDK's canvas input imports the marquee rule by a relative
+ * path (`./transform/marquee.js` from `canvas/`, `./marquee.js` from `canvas/transform/`), so a plain alias on the
+ * bare package path never sees it. This resolves any import that lands on the SDK's file to `replacement` (spec 50).
+ */
+function replaceSdkModule(fileName: string, replacement: string): Plugin {
+  const target = `/@open-pencil/vue/dist/${fileName}`
+  return {
+    name: `openpencil-replace-${fileName.replace(/\W+/g, '-')}`,
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (!importer || !importer.includes('/@open-pencil/vue/dist/')) return null
+      const resolved = await this.resolve(source, importer, { skipSelf: true })
+      if (!resolved || !resolved.id.replace(/\\/g, '/').endsWith(target)) return null
+      return replacement
+    },
+  }
+}
+
+/**
  * Vite writes the components' scoped styles into a separate `assets/style-*.css` file, and nothing loads that
  * file in Obsidian: the plugin imports only `editor.js`, and the plugin's own styles.css holds the shell's look.
  * So every scoped block (the Variables dialog, the batch rename dialog, the layout guides) went unstyled at
@@ -43,7 +62,12 @@ function inlineComponentStyles(): Plugin {
 // `new URL('./x.wasm', import.meta.url)` inside OpenPencil resolves next to the bundle.
 export default defineConfig({
   base: './',
-  plugins: [vue(), openPencil({ inject: false }), inlineComponentStyles()],
+  plugins: [
+    replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
+    vue(),
+    openPencil({ inject: false }),
+    inlineComponentStyles(),
+  ],
   resolve: {
     alias: {
       '#mcp': fileURLToPath(new URL('./node_modules/@open-pencil/mcp/src', import.meta.url)),

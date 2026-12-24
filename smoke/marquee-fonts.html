@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Marquee and fonts check</title>
+  <link rel="stylesheet" href="../src/styles.css" />
+  <style>
+    /* Stand-ins for Obsidian's theme variables */
+    body { margin: 0; font-family: system-ui; --background-primary:#fff; --background-secondary:#f6f6f6;
+      --background-modifier-border:#ddd; --background-modifier-hover:#eee; --text-normal:#111; --text-muted:#777;
+      --text-error:#c00; --text-accent:#7c3aed; --interactive-accent:#7c3aed; --text-on-accent:#fff;
+      --radius-m:8px; --radius-s:4px; --size-4-1:4px; --size-4-2:8px; --size-4-3:12px; --size-4-4:16px;
+      --size-4-8:32px; --font-ui-smaller:12px; --font-ui-small:13px; --font-medium:500; --font-semibold:600; }
+    #host { height: 100vh }
+  </style>
+</head>
+<body>
+  <div id="host" class="openpencil-host"></div>
+  <script type="module">
+    // Loads the built editor and lays out QA's case: a top-level "Compare" frame with three children and a loose
+    // rectangle. The font catalog comes from this server, standing in for the plugin's main.ts, which reads the
+    // system font folders before mounting (spec 49).
+    const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+    const host = document.getElementById('host')
+
+    const hostFonts = await (await fetch('/host-fonts.json')).json()
+    const readHostFont = async (path) => {
+      const res = await fetch(`/host-font/${encodeURIComponent(path)}`)
+      return res.ok ? await res.arrayBuffer() : null
+    }
+
+    const blank = await mod.createBlankFig('marquee-check')
+    const mounted = await mod.mountEditor(host, {
+      data: blank, fileName: 'marquee-check.fig', extension: 'fig',
+      onChange() {}, onSaveRequest() {}, showContextMenu() {}, notify() {},
+      hostFonts, readHostFont,
+    })
+    const editor = mounted.editor
+    window.smokeEditor = editor
+    const page = editor.graph.getPages()[0]
+
+    // "Compare" starts at 100,100 and holds three children; the loose rectangle sits far to the right.
+    const frame = editor.createShape('FRAME', 100, 100, 400, 300, page.id, 'Compare')
+    editor.createShape('RECTANGLE', 130, 140, 80, 60, frame, 'Sample')
+    editor.createShape('RECTANGLE', 300, 200, 90, 60, frame, 'Three icon directions')
+    editor.createShape('RECTANGLE', 240, 300, 80, 50, frame, 'Phosphor card')
+    const loose = editor.createShape('RECTANGLE', 700, 100, 120, 90, page.id, 'Loose')
+    window.ids = { frame, loose, page: page.id }
+    editor.clearSelection()
+    editor.requestRender()
+    await new Promise((r) => setTimeout(r, 600))
+    window.ready = true
+  </script>
+</body>
+</html>

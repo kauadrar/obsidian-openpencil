@@ -16,6 +16,7 @@
     "check:export": "node scripts/check-export-preview.mjs",
     "check:icons": "node scripts/check-icon-section.mjs",
     "check:paste": "node scripts/check-paste-extras.mjs",
+    "check:marquee": "node scripts/check-marquee-fonts.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:stdio": "node scripts/build-stdio.mjs"
   },
