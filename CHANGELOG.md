@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.6.2-beta.3](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.2...0.6.2-beta.3) (2026-12-24)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Bug Fixes
+
+* **ui:** fit the icon popover, read the conflict in light theme, explain a refused replace (a9615c1)
+  * Swap icon popover stays inside the Design panel in smaller windows and keeps its last result reachable above the status bar.
+  * The variant conflict message is readable in light theme.
+  * "Paste to replace" is disabled inside locked component instances, with a clear notice when its shortcut is used there. Main components and ordinary layers are unchanged.
+* **ui:** align the colour opacity input, and guard the instance replace in Layers (7146d7e)
+  * The colour opacity field matches the other fields in height, font size and corner radius.
+  * The Layers panel guards the same instance replace.
+  * The variant conflict message scrolls into view after Duplicate.
+  * Faint X/Y/W/H labels are easier to read in light theme.
+  * The plugin no longer logs a CORS error on reload.
+
+### Known limits for this beta
+
+* Deferred: W/H on a Hug frame undo step with snap-back; the generic "The editor did not apply this change" refusal text.
+* Re-check on Windows: shared-style fill and stroke on a .fig file that has shared styles; the "Paste to replace" flow on a component instance child.
+
 ## [0.6.2-beta.2](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.1...0.6.2-beta.2) (2026-12-24)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
