@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.2-beta.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.1...0.6.2-beta.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **appearance:** show Pass through on every layer, and surface the shared style pickers (spec 42) ([275558c](https://github.com/kauadrar/obsidian-openpencil/commit/275558c19f48bd9c5b419f23cc9960e7f217dc57))
+* **canvas:** select a layer the marquee partly covers (spec 50) ([97b9e04](https://github.com/kauadrar/obsidian-openpencil/commit/97b9e04e0843973ea20abc2bd5be86317bb6f69d))
+* **ci:** assert the font picker on any platform, not just macOS ([2936185](https://github.com/kauadrar/obsidian-openpencil/commit/2936185ade9d163fc2568395f6075b492e102567))
+* **components:** open the behaviour list, show new variant values and wrap conflicts (spec 40) ([92b5b5c](https://github.com/kauadrar/obsidian-openpencil/commit/92b5b5cc8fd8d10ca2a3316148d5b926774a6fe2))
+* **export:** start a row at 2x, centre the preview and keep the empty case quiet (spec 43) ([2b9c5d1](https://github.com/kauadrar/obsidian-openpencil/commit/2b9c5d19de09c8106096c6b028a6a28ea834a90a))
+* **fonts:** list the fonts installed on this computer, and say so when they cannot be read (spec 49) ([eb83eef](https://github.com/kauadrar/obsidian-openpencil/commit/eb83eef5c3dbd37f4f29c08431197a4755b1493a))
+* **fonts:** read only font metadata and cache it, so opening a design is not held up (spec 49) ([baca495](https://github.com/kauadrar/obsidian-openpencil/commit/baca4951ce81c32560a760726564f781284ed26f))
+* **icons:** anchor the swap panel, and style the icon section (spec 44) ([586c44b](https://github.com/kauadrar/obsidian-openpencil/commit/586c44bcc3bcd26ef6635f905d0f4c8ea09e4e3a))
+* **layout:** keep the frame size on Grid, and lay out the guide and track fields (spec 41) ([56b1708](https://github.com/kauadrar/obsidian-openpencil/commit/56b17088d04998392d41323076db76471b83411c))
+* **layout:** widen the grid track and spacing fields, and clear the status bar (spec 41) ([f92dc4b](https://github.com/kauadrar/obsidian-openpencil/commit/f92dc4ba754a1a50ab210cd835b5f2a8df2f3b13))
+* **paste:** disable Paste to replace without a selection, and widen Optical size (spec 46) ([27ed65d](https://github.com/kauadrar/obsidian-openpencil/commit/27ed65dd4b712fbdb3734bd0cdf70a758232c9fc))
+* **variables:** load the component styles and rebuild the dialog layout (spec 39) ([33a6aee](https://github.com/kauadrar/obsidian-openpencil/commit/33a6aee87bba00988177bb91d6f98dff89c048be))
+* **variables:** show full hex, pin the Name column and stop the status jump (spec 39) ([b0caa9e](https://github.com/kauadrar/obsidian-openpencil/commit/b0caa9e6dad57b3593c6deb45543e600e62fc8f7))
+
+
+### Chores
+
+* prepare test release 0.6.2-beta.1 ([2390cfb](https://github.com/kauadrar/obsidian-openpencil/commit/2390cfb7ed5edfc6865ac977e1c82b8bb0330470))
+
 ## [0.6.1](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.0...0.6.1) (2026-12-21)
 
 
