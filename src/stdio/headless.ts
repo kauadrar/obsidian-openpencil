@@ -5,26 +5,33 @@ import { ALL_TOOLS, type ToolDef } from '@open-pencil/core/tools'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { penFormat } from '@open-pencil/core/io'
-import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
+import { installHostFonts } from '../host-font-install.ts'
+import { installFontTool } from '../font-tool.ts'
+import { readFontFile, readSystemFonts } from '../host-font-scan.ts'
+import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
+import { wireExportImage } from './export-image.ts'
+
+export { wireExportImage }
+
+/** The installed fonts, read once per process: the stdio bridge runs many calls in one session. */
+let hostFonts: Promise<void> | null = null
+
+/**
+ * Reads this computer's installed fonts before a tool runs (spec 49). This path is why the fonts went missing on
+ * Windows: the stdio bridge runs in Node, which has no `window.queryLocalFonts`, so the SDK listed Inter alone.
+ * Reading the system font folders works in both Node and the Obsidian renderer.
+ */
+function prepareHostFonts(): Promise<void> {
+  hostFonts ??= (async () => {
+    const catalog = await readSystemFonts()
+    publishHostFonts(catalog)
+    installHostFonts(readFontFile)
+    installFontTool()
+  })()
+  return hostFonts
+}
 
 const TOOLS_BY_NAME = new Map<string, ToolDef>(ALL_TOOLS.map((tool) => [tool.name, tool]))
-
-/** The page a node belongs to, found by walking up its parents; null when the id is unknown. */
-function pageOf(figma: FigmaAPI, id: string): string | null {
-  let node = figma.getNodeById(id) as { id: string; type: string; parent?: unknown } | null
-  while (node && node.type !== 'PAGE') node = (node.parent as typeof node) ?? null
-  return node ? node.id : null
-}
-
-type Graph = Parameters<typeof headlessRenderNodes>[0]
-
-export function wireExportImage(figma: FigmaAPI, graph: Graph): void {
-  figma.exportImage = async (ids, options) => {
-    const pageId = ids.length > 0 ? pageOf(figma, ids[0]) : null
-    if (!pageId) return null
-    return headlessRenderNodes(graph, pageId, ids, { scale: options.scale, format: options.format })
-  }
-}
 
 export async function executeHeadlessTool(
   data: Uint8Array,
@@ -34,6 +41,7 @@ export async function executeHeadlessTool(
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const tool = TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  await prepareHostFonts()
   let graph
   if (extension === 'fig') {
     graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)

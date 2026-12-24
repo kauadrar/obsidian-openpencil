@@ -15,6 +15,7 @@ import { ConstraintsControlRoot } from '@open-pencil/vue/primitives/ConstraintsC
 import type { ConstraintType } from '@open-pencil/scene-graph'
 import { useFontPicker } from '@open-pencil/vue/primitives/FontPicker'
 import type { FontFamilyOption } from '@open-pencil/core/text'
+import { hostFontCatalog, hostFontFamilies } from '../host-fonts'
 import { fontSourceBadge } from './font-badges'
 import { TypographyControlsRoot } from '@open-pencil/vue/primitives/TypographyControls'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
@@ -70,38 +71,30 @@ const isText = computed(() => nodes.value.length > 0 && nodes.value.some((n) => 
 /** Fonts shipped with the plugin. */
 const BUNDLED_FONTS: FontFamilyOption[] = [{ family: 'Inter', source: 'bundled' }]
 
-let localFontState: 'unsupported' | 'prompt' | 'granted' | 'denied' =
-  typeof window !== 'undefined' && 'queryLocalFonts' in window ? 'prompt' : 'unsupported'
+/** Why the picker offers no system fonts, when it cannot: the catalog's note, shown under the list (spec 49). */
+const hostFonts = hostFontCatalog()
+const systemFontsNote = hostFonts.note
 
+/**
+ * The families the picker offers: the bundled Inter, then the fonts installed on this computer (spec 49). The SDK
+ * reads the same catalog, so a family chosen here also renders and exports. Nothing loads asynchronously any more:
+ * `main.ts` read the fonts before the editor mounted.
+ */
 const localFontAccess = {
-  state: () => localFontState,
-  load: async (): Promise<FontFamilyOption[]> => {
-    if (typeof window === 'undefined' || !('queryLocalFonts' in window)) {
-      localFontState = 'unsupported'
-      return [...BUNDLED_FONTS]
-    }
-    try {
-      const fonts = await (window as unknown as { queryLocalFonts: () => Promise<Array<{ family: string }>> }).queryLocalFonts()
-      localFontState = 'granted'
-      // The picker replaces its list with this result, so the bundled fonts are kept first.
-      const seen = new Set<string>(BUNDLED_FONTS.map((f) => f.family))
-      const result: FontFamilyOption[] = [...BUNDLED_FONTS]
-      for (const f of fonts) {
-        if (!seen.has(f.family)) {
-          seen.add(f.family)
-          result.push({ family: f.family, source: 'local' })
-        }
-      }
-      return result
-    } catch {
-      localFontState = 'denied'
-      return [...BUNDLED_FONTS]
-    }
-  },
+  state: () => 'granted' as const,
+  load: async (): Promise<FontFamilyOption[]> => listFontFamilies(),
 }
 
+/** The families the picker offers: bundled Inter first, then every family installed on this computer, once. */
 async function listFontFamilies(): Promise<FontFamilyOption[]> {
-  return BUNDLED_FONTS
+  const result: FontFamilyOption[] = [...BUNDLED_FONTS]
+  const seen = new Set(result.map((f) => f.family))
+  for (const { family } of hostFontFamilies()) {
+    if (seen.has(family)) continue
+    seen.add(family)
+    result.push({ family, source: 'local' })
+  }
+  return result
 }
 
 const TYPE_NAMES: Record<string, string> = {
@@ -405,9 +398,6 @@ const {
   searchTerm: fontSearch,
   open: fontPickerOpen,
   filtered: filteredFonts,
-  loading: fontsLoading,
-  accessState: fontAccessState,
-  requestAccess: requestFontAccess,
   select: selectFontFamily,
 } = useFontPicker({
   modelValue: fontFamily,
@@ -790,15 +780,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
                     No matching fonts
                   </div>
                 </div>
-                <button
-                  v-if="fontAccessState === 'prompt'"
-                  type="button"
-                  class="op-btn op-btn-sm"
-                  :disabled="fontsLoading"
-                  @click="requestFontAccess"
-                >
-                  {{ fontsLoading ? 'Loading…' : 'Load system fonts' }}
-                </button>
+                <div v-if="systemFontsNote" class="op-font-picker-note">{{ systemFontsNote }}</div>
               </PopoverContent>
             </PopoverPortal>
           </PopoverRoot>

@@ -9,6 +9,7 @@ import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
+import { installFontTool } from '../font-tool.ts'
 import { executeHeadlessTool } from './headless'
 
 /** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
@@ -53,6 +54,10 @@ async function main(): Promise<void> {
   // The vault root: derived from the plugin folder (the bin lives in <vault>/.obsidian/plugins/<id>/bin). --vault overrides.
   const vaultRoot = resolveVaultRoot(argValue('--vault'), pluginDir)
   const server = new McpServer({ name: 'openpencil', version: '0.5.0' })
+
+  // The font tool's description and its installed-font listing (spec 49). Installed before registration, since
+  // `tools/list` reads the descriptions once, at registration time.
+  installFontTool()
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk.

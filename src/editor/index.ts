@@ -27,7 +27,7 @@ export type { ContextMenuEntry, Notify, PickImage, ResolveDropFiles, ShowContext
 import { createDefaultEditorState, createDocumentGraph, createEditor, type Editor, type Tool } from '@open-pencil/core'
 import { PAGE_DEFAULT_BACKGROUNDS } from '@open-pencil/core/constants'
 import { setPageBackgrounds, FigmaAPI } from '@open-pencil/core/figma-api'
-import { wireExportImage } from '../stdio/headless'
+import { wireExportImage } from '../stdio/export-image.ts'
 import { ALL_TOOLS, CODEGEN_PROMPT, toolStandardJSONSchema, type ToolDef } from '@open-pencil/core/tools'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { registerTools, type RPCSender } from '../../node_modules/@open-pencil/mcp/src/tool/registration'
@@ -39,6 +39,9 @@ import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { provideEditor } from '@open-pencil/vue'
 import type { OpenPencilSettings } from '../settings'
+import { installHostFonts } from '../host-font-install.ts'
+import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
+import { installFontTool } from '../font-tool.ts'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
@@ -84,6 +87,11 @@ export interface MountOptions {
   initialSettings?: OpenPencilSettings
   /** Read-only full-bleed preview mode (mobile). */
   previewOnly?: boolean
+  /** The fonts installed on this computer, read by `main.ts` before mounting (spec 49). Without them the picker
+   *  offers the bundled Inter family only. */
+  hostFonts?: HostFontCatalog
+  /** Reads one installed font file for the renderer, by the path `hostFonts` names. */
+  readHostFont?: (path: string) => Promise<ArrayBuffer | null>
   /** Opens the Variables dialog; the Design panel's Variables section offers it. Not offered in preview mode. */
   openVariables?: () => void
   /** Opens the batch rename dialog for the selected layers (spec 47). */
@@ -176,6 +184,11 @@ const DESIGN_TOOLS: Tool[] = [
 
 export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<MountedEditor> {
   const graph = await readGraph(opts)
+  // The fonts installed on this computer (spec 49): the picker offers them and the renderer draws them. The plugin
+  // reads the files before mounting; without them only the bundled Inter family is offered, and the picker says so.
+  publishHostFonts(opts.hostFonts ?? { faces: [] })
+  installHostFonts(async (path) => (await opts.readHostFont?.(path)) ?? null)
+  installFontTool()
   const theme = obsidianTheme()
   fillMissingPageBackgrounds(graph, theme)
   const page = graph.getPages()[0]
@@ -334,6 +347,13 @@ export function mountBatchRenameDialog(el: HTMLElement, editor: Editor, ids: str
   return () => app.unmount()
 }
 
+/** Installs the fonts installed on this computer, for a tool run before any editor mounts (spec 49). */
+export function setHostFonts(catalog: HostFontCatalog, readFont: (path: string) => Promise<ArrayBuffer | null>): void {
+  publishHostFonts(catalog)
+  installHostFonts(readFont)
+  installFontTool()
+}
+
 export async function createBlankFig(documentName: string): Promise<Uint8Array> {
   return exportFigFile(createDocumentGraph('design', obsidianTheme()), { documentName })
 }
@@ -357,6 +377,8 @@ export function getCodegenPrompt(): string {
 }
 
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
+  // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
+  installFontTool()
   registerTools(mcpServer, {
     policy: {
       disabledTools: [],
@@ -457,6 +479,7 @@ export async function executeHeadlessTool(
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  installFontTool()
   let graph
   if (extension === 'fig') {
     graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)

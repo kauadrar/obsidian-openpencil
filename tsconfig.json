@@ -4,6 +4,8 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    // The node test runner loads src/ modules directly and needs the real file name in each import.
+    "allowImportingTsExtensions": true,
     "jsx": "preserve",
     "lib": ["DOM", "ES2022", "DOM.Iterable"],
     "skipLibCheck": true,

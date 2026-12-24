@@ -1,0 +1,285 @@
+// The fonts installed on this computer, read from the operating system's font folders (spec 49). The plugin's
+// main.js lists and parses the files (Node), the editor bundle installs the result as the SDK's host font catalog,
+// and the stdio bridge does both itself. No SDK imports here, so main.js can use this file without pulling in the
+// editor. Pure parsing over bytes, so the node test runner can exercise it.
+
+/** One face a family has, named as its own font names it. */
+export interface HostFace {
+  family: string
+  style: string
+  weight: number
+  italic: boolean
+  /** The font file the face is drawn from. */
+  path: string
+}
+
+/** What the listing found: the faces, and why there are none when the system fonts cannot be listed. */
+export interface HostFontCatalog {
+  faces: HostFace[]
+  /** Set when system fonts could not be listed at all, so callers can say why instead of showing Inter alone. */
+  note?: string
+}
+
+const WINDOWS_PLATFORM = 3
+const MAC_PLATFORM = 1
+const ENGLISH_US = 0x0409
+const FAMILY_NAME = 1
+const SUBFAMILY_NAME = 2
+const TYPOGRAPHIC_FAMILY_NAME = 16
+const TYPOGRAPHIC_SUBFAMILY_NAME = 17
+
+/** Weight and slant words a family name can carry when a font names no typographic family. */
+const STYLE_SUFFIXES: Array<{ word: string; weight: number; italic?: boolean }> = [
+  { word: 'thin', weight: 100 },
+  { word: 'extralight', weight: 200 },
+  { word: 'ultralight', weight: 200 },
+  { word: 'semilight', weight: 350 },
+  { word: 'light', weight: 300 },
+  { word: 'book', weight: 400 },
+  { word: 'regular', weight: 400 },
+  { word: 'medium', weight: 500 },
+  { word: 'semibold', weight: 600 },
+  { word: 'demibold', weight: 600 },
+  { word: 'bold', weight: 700 },
+  { word: 'extrabold', weight: 800 },
+  { word: 'ultrabold', weight: 800 },
+  { word: 'black', weight: 900 },
+  { word: 'heavy', weight: 900 },
+  { word: 'italic', weight: 400, italic: true },
+  { word: 'oblique', weight: 400, italic: true },
+]
+
+function decode(bytes: Uint8Array, encoding: string): string | null {
+  try {
+    return new TextDecoder(encoding).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/** A table's offset and length in the file, or null when the file has no such table. */
+export function sfntTable(view: DataView, tag: string): { offset: number; length: number } | null {
+  if (view.byteLength < 12) return null
+  // A collection (ttcf) holds several fonts; its first font's table directory starts after the header.
+  const collection = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)) === 'ttcf'
+  const directory = collection ? (view.byteLength >= 16 ? view.getUint32(12) : 0) : 0
+  if (directory + 12 > view.byteLength) return null
+  const count = view.getUint16(directory + 4)
+  for (let i = 0; i < count; i++) {
+    const record = directory + 12 + i * 16
+    if (record + 16 > view.byteLength) return null
+    let found = ''
+    for (let c = 0; c < 4; c++) found += String.fromCharCode(view.getUint8(record + c))
+    if (found !== tag) continue
+    const offset = view.getUint32(record + 8)
+    const length = view.getUint32(record + 12)
+    return offset + length <= view.byteLength ? { offset, length } : null
+  }
+  return null
+}
+
+/** One of a font's name records by name ID, Windows English first, then any Windows name, then Mac Roman. */
+function nameRecord(view: DataView, name: { offset: number; length: number }, id: number): string | null {
+  const end = name.offset + name.length
+  if (name.length < 6) return null
+  const count = view.getUint16(name.offset + 2)
+  const strings = name.offset + view.getUint16(name.offset + 4)
+  if (name.offset + 6 + count * 12 > end) return null
+  let fallback: string | null = null
+  for (let i = 0; i < count; i++) {
+    const record = name.offset + 6 + i * 12
+    if (view.getUint16(record + 6) !== id) continue
+    const platform = view.getUint16(record)
+    const language = view.getUint16(record + 4)
+    const length = view.getUint16(record + 8)
+    const start = strings + view.getUint16(record + 10)
+    if (start + length > end) continue
+    const bytes = new Uint8Array(view.buffer, view.byteOffset + start, length)
+    if (platform === WINDOWS_PLATFORM) {
+      const value = decode(bytes, 'utf-16be')
+      if (value === null) continue
+      if (language === ENGLISH_US) return value
+      fallback ??= value
+    } else if (platform === MAC_PLATFORM && view.getUint16(record + 2) === 0 && fallback === null) {
+      fallback = decode(bytes, 'macintosh')
+    }
+  }
+  return fallback
+}
+
+/** Splits "Space Grotesk Bold" into its family and its style when a font names no typographic family. */
+export function splitFamilyStyle(family: string): { family: string; style: string } | null {
+  const words = family.trim().split(/\s+/)
+  if (words.length < 2) return null
+  const last = words.at(-1)?.toLowerCase() ?? ''
+  const suffix = STYLE_SUFFIXES.find((entry) => entry.word === last.replace(/[^a-z]/g, ''))
+  if (!suffix) return null
+  return { family: words.slice(0, -1).join(' '), style: words.at(-1) ?? '' }
+}
+
+/** The family and style a font file names itself with, as Figma names them. */
+export function fontNames(bytes: Uint8Array): { family: string; style: string } | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const name = sfntTable(view, 'name')
+  if (!name) return null
+  const family =
+    nameRecord(view, name, TYPOGRAPHIC_FAMILY_NAME) ?? nameRecord(view, name, FAMILY_NAME)
+  if (!family) return null
+  const style =
+    nameRecord(view, name, TYPOGRAPHIC_SUBFAMILY_NAME) ?? nameRecord(view, name, SUBFAMILY_NAME) ?? 'Regular'
+  const trimmed = family.trim()
+  if (!trimmed) return null
+  const cleanStyle = style.trim() || 'Regular'
+  // Legacy names bake the style into the family ("Arial Bold" / "Regular"); split it back apart.
+  if (/^(regular|normal)$/i.test(cleanStyle)) {
+    const split = splitFamilyStyle(trimmed)
+    if (split) return split
+  }
+  return { family: trimmed, style: cleanStyle }
+}
+
+/** The weights a font's `fvar` table names, when it is a variable font: one entry per named instance. */
+export function fontInstances(bytes: Uint8Array): Array<{ style: string; weight: number }> | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const fvar = sfntTable(view, 'fvar')
+  if (!fvar) return null
+  if (fvar.length < 16) return []
+  const axesOffset = fvar.offset + view.getUint16(fvar.offset + 4)
+  const axisCount = view.getUint16(fvar.offset + 8)
+  const axisSize = view.getUint16(fvar.offset + 10)
+  const instanceCount = view.getUint16(fvar.offset + 12)
+  const instanceSize = view.getUint16(fvar.offset + 14)
+  if (axisSize < 20 || instanceSize < 4 + axisCount * 4) return []
+  if (axesOffset + axisCount * axisSize + instanceCount * instanceSize > fvar.offset + fvar.length) return []
+  const name = sfntTable(view, 'name')
+  if (!name) return []
+  const weightAxis = Array.from({ length: axisCount }, (_, index) => {
+    const axis = axesOffset + index * axisSize
+    let tag = ''
+    for (let c = 0; c < 4; c++) tag += String.fromCharCode(view.getUint8(axis + c))
+    return tag
+  }).indexOf('wght')
+  const instancesOffset = axesOffset + axisCount * axisSize
+  const found: Array<{ style: string; weight: number }> = []
+  for (let index = 0; index < instanceCount; index++) {
+    const instance = instancesOffset + index * instanceSize
+    const style = nameRecord(view, name, view.getUint16(instance))
+    if (!style?.trim()) continue
+    const weight =
+      weightAxis >= 0
+        ? view.getInt32(instance + 4 + weightAxis * 4) / 65536
+        : 400
+    found.push({ style: style.trim(), weight: Math.round(weight) })
+  }
+  return found
+}
+
+/** The weight a font declares in `OS/2`, and whether it is italic there or in `head`. */
+export function fontMetrics(bytes: Uint8Array): { weight: number | null; italic: boolean | null } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const os2 = sfntTable(view, 'OS/2')
+  const head = sfntTable(view, 'head')
+  const weight = os2 && os2.length >= 6 ? view.getUint16(os2.offset + 4) : null
+  let italic: boolean | null = null
+  if (os2 && os2.length >= 64) italic = (view.getUint16(os2.offset + 62) & 0b1000000001) !== 0
+  else if (head && head.length >= 46) italic = (view.getUint16(head.offset + 44) & 0b10) !== 0
+  return { weight: weight && weight >= 1 && weight <= 1000 ? weight : null, italic }
+}
+
+/**
+ * The faces one font file adds: a variable font's named instances, else its one style. Collections and files that
+ * name no family are skipped. `fallback` fills in a weight or slant the file does not declare.
+ */
+export function facesInFile(bytes: Uint8Array, path: string): HostFace[] {
+  const names = fontNames(bytes)
+  if (!names) return []
+  const metrics = fontMetrics(bytes)
+  const instances = fontInstances(bytes)
+  if (instances && instances.length > 0) {
+    return instances.map((instance) => ({
+      family: names.family,
+      style: instance.style,
+      weight: instance.weight,
+      italic: metrics.italic ?? /italic|oblique/i.test(instance.style),
+      path,
+    }))
+  }
+  const style = names.style
+  const weight = metrics.weight ?? weightOfStyleName(style)
+  return [
+    {
+      family: names.family,
+      style,
+      weight,
+      italic: metrics.italic ?? /italic|oblique/i.test(style),
+      path,
+    },
+  ]
+}
+
+/** The weight a style name stands for, for a file that declares none: "Bold" is 700, anything else 400. */
+export function weightOfStyleName(style: string): number {
+  const name = style.toLowerCase().replace(/italic|oblique/gu, '').replace(/[^a-z0-9]+/gu, '')
+  const numeric = style.match(/(?:^|[^0-9])([1-9]00)(?:[^0-9]|$)/u)?.[1]
+  if (numeric) return Number(numeric)
+  for (const entry of STYLE_SUFFIXES) if (entry.word === name) return entry.weight
+  return 400
+}
+
+/** Groups faces into families, each family's faces once per style, sorted by family. */
+export function groupFamilies(faces: HostFace[]): Array<{ family: string; faces: HostFace[] }> {
+  const byFamily = new Map<string, HostFace[]>()
+  const seen = new Set<string>()
+  for (const face of faces) {
+    const key = `${face.family}|${face.style.toLowerCase()}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const list = byFamily.get(face.family) ?? []
+    list.push(face)
+    byFamily.set(face.family, list)
+  }
+  return [...byFamily]
+    .map(([family, list]) => ({ family, faces: list.sort((a, b) => a.weight - b.weight) }))
+    .sort((a, b) => a.family.localeCompare(b.family))
+}
+
+// ---- The catalog this build installed, read by the Design panel, the MCP tool and the renderer.
+
+let installed: HostFontCatalog = { faces: [], note: undefined }
+
+/** The message for a computer whose fonts could not be listed, in the tool result and the picker. */
+export const NO_SYSTEM_FONTS_NOTE =
+  'System fonts could not be listed on this computer, so only the bundled Inter family is offered. ' +
+  'Installed fonts are read from the system font folders; none were readable.'
+
+/** Installs the catalog the font picker, the MCP tool and the renderer read from now on. */
+export function installHostFonts(catalog: HostFontCatalog): void {
+  installed = { faces: catalog.faces, note: catalog.faces.length === 0 ? (catalog.note ?? NO_SYSTEM_FONTS_NOTE) : undefined }
+}
+
+/** The installed catalog: every system face, and why there are none when the list is empty. */
+export function hostFontCatalog(): HostFontCatalog {
+  return installed
+}
+
+/** The families the system fonts offer, with their faces, sorted. */
+export function hostFontFamilies(): Array<{ family: string; faces: HostFace[] }> {
+  return groupFamilies(installed.faces)
+}
+
+/** The font file a family's face is drawn from, by style name first, then by weight and slant. */
+export function hostFontPath(family: string, style: string, weight?: number, italic?: boolean): string | null {
+  const faces = installed.faces.filter((face) => face.family === family)
+  if (faces.length === 0) return null
+  const spelling = (value: string) => value.toLowerCase().replace(/\s+/gu, '')
+  const byName = faces.find((face) => spelling(face.style) === spelling(style))
+  if (byName) return byName.path
+  if (weight === undefined) return null
+  const sameSlant = faces.filter((face) => face.italic === (italic ?? false))
+  const candidates = sameSlant.length > 0 ? sameSlant : faces
+  let nearest = candidates[0]
+  for (const face of candidates) {
+    if (Math.abs(face.weight - weight) < Math.abs(nearest.weight - weight)) nearest = face
+  }
+  return nearest?.path ?? null
+}

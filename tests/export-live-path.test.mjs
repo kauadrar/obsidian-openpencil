@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { createDocumentGraph } from '@open-pencil/core'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
-import { wireExportImage } from '../src/stdio/headless.ts'
+import { wireExportImage } from '../src/stdio/export-image.ts'
 
 const exportImage = ALL_TOOLS.find((t) => t.name === 'export_image')
 

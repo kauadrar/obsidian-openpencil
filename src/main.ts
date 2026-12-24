@@ -31,6 +31,7 @@ import { buildClientConfig } from './mcp/client-config'
 import { toVaultPath } from './mcp/vault-path'
 import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile } from './mcp/adapter'
 import type { McpServerController, McpServerStatus } from './mcp/server'
+import type { HostFontCatalog } from './host-fonts'
 
 export const VIEW_TYPE = 'openpencil-design'
 const EXTENSIONS = ['fig', 'pen'] as const
@@ -159,6 +160,26 @@ export default class OpenPencilPlugin extends Plugin {
     this.mcpServer = null
     this.embedManager?.destroy()
     this.embedManager = null
+  }
+
+  /** The fonts installed on this computer, read once per session (spec 49). Node-only, so not on mobile; the Node
+   *  modules load on first use so mobile's main.js never requires them. */
+  private hostFontsPromise: Promise<HostFontCatalog> | null = null
+
+  systemFonts(): Promise<HostFontCatalog> {
+    this.hostFontsPromise ??= import('./host-font-scan')
+      .then((scan) => scan.readSystemFonts())
+      .catch((e: unknown) => {
+        console.warn('[openpencil] could not read the installed fonts', e)
+        return { faces: [], note: `The system font folders could not be read: ${message(e)}` }
+      })
+    return this.hostFontsPromise
+  }
+
+  /** One installed font file, for the renderer to draw a family the picker offers. */
+  async readFontFile(path: string): Promise<ArrayBuffer | null> {
+    const scan = await import('./host-font-scan')
+    return await scan.readFontFile(path)
   }
 
   /** Loads the editor bundle once. A dynamic import of the plugin folder's own URL keeps
@@ -409,6 +430,8 @@ export default class OpenPencilPlugin extends Plugin {
         const mod = await this.loadEditor()
         const raw = new Uint8Array(await this.app.vault.readBinary(file))
         const ext = file.extension.toLowerCase() === 'pen' ? 'pen' : 'fig'
+        // The installed fonts, so a headless tool lists and renders them too (spec 49).
+        mod.setHostFonts(await this.systemFonts(), (path) => this.readFontFile(path))
         const result = await mod.executeHeadlessTool(raw, ext, command, args)
         if (result.updatedBytes) {
           if (findOpenView(normalized)) {
@@ -611,6 +634,9 @@ class DesignView extends FileView {
       if (this.host !== host) return // another file was opened meanwhile
       loading.remove()
       console.info(`[openpencil] mounting ${file.name}`)
+      // The fonts installed on this computer (spec 49). Read here, in Node, so the editor bundle stays free of
+      // Node imports; the desktop app reads them once per session and mobile has none to read.
+      const hostFonts = Platform.isMobile ? { faces: [] } : await this.plugin.systemFonts()
       const mounting = mod.mountEditor(host, {
         data: new Uint8Array(data),
         fileName: file.name,
@@ -630,6 +656,8 @@ class DesignView extends FileView {
         pickImage: () => this.pickVaultImage(),
         openVariables: () => void this.openVariablesDialog(),
         openBatchRename: () => void this.openBatchRename(),
+        hostFonts,
+        readHostFont: (path) => this.plugin.readFontFile(path),
         initialSettings: this.plugin.settings,
       })
       // On Android a mount that never settles left the view blank with no error, so it gets a limit there.

@@ -46,6 +46,9 @@ mkdirSync('data', { recursive: true })
 const files = [
   ['node_modules/@open-pencil/taffy/dist/taffy.wasm', 'bin/taffy.wasm'],
   ['node_modules/@open-pencil/canvaskit/dist/canvaskit.wasm', 'bin/canvaskit.wasm'],
+  // HarfBuzz reads glyph outlines and shapes text for every face; without its wasm beside the bin, text loads no
+  // font and falls back, which hid installed fonts (spec 49).
+  ['node_modules/harfbuzzjs/dist/harfbuzz.wasm', 'bin/harfbuzz.wasm'],
   ['node_modules/css-tree/data/patch.json', 'data/patch.json'],
   ['node_modules/mdn-data/css/at-rules.json', 'data/mdn-data/css/at-rules.json'],
   ['node_modules/mdn-data/css/properties.json', 'data/mdn-data/css/properties.json'],
