@@ -150,6 +150,55 @@ try {
   check('the Optical size select is not truncated', optical.truncated === false,
     `${optical.shown} in ${optical.selectWidth}px`)
 
+  // 4. A layer inside a component instance cannot be replaced, so the menu item is off for it (0.6.2-beta.3, N3).
+  //    QA's path: expand the instance in Layers, click its child, right-click that row.
+  await page.evaluate(async () => {
+    const e = window.smokeEditor
+    const p = e.graph.getPages()[0]
+    const comp = e.createShape('COMPONENT', 1400, 100, 160, 48, p.id, 'Btn')
+    const label = e.createShape('TEXT', 1420, 112, 100, 24, comp, 'Label')
+    e.graph.updateNode(label, { characters: 'Hi' })
+    const inst = e.createInstanceFromComponent(comp, 1400, 400)
+    window.instanceChildId = e.graph.getNode(inst).childIds[0]
+    e.select([comp])
+    e.requestRender()
+  })
+  await page.waitForTimeout(600)
+  const instRow = page.locator('.op-row.op-layer', { hasText: 'Btn' }).first()
+  if (await instRow.count()) {
+    const twisty = instRow.locator('.op-twisty')
+    if (await twisty.count()) await twisty.first().click()
+    await page.waitForTimeout(400)
+  }
+  const labelRow = page.locator('.op-row.op-layer', { hasText: 'Label' }).first()
+  let instanceMenu = null
+  if (await labelRow.count()) {
+    await labelRow.click()
+    await page.waitForTimeout(250)
+    await labelRow.click({ button: 'right' })
+    await page.waitForTimeout(400)
+    instanceMenu = await page.evaluate(() => {
+      const entries = window.smokeLastMenu?.entries ?? []
+      const flat = []
+      const walk = (l) => l.forEach((e) => { if (e.separator) return; flat.push({ label: e.label, disabled: !!e.disabled }); if (e.submenu) walk(e.submenu) })
+      walk(entries)
+      return {
+        selected: [...window.smokeEditor.state.selectedIds].map((i) => window.smokeEditor.graph.getNode(i)?.type),
+        entry: flat.find((e) => /paste to replace/i.test(e.label)) ?? null,
+      }
+    })
+  }
+  check('Paste to replace is disabled on a layer inside a component instance',
+    instanceMenu?.selected?.includes('TEXT') === true && instanceMenu?.entry?.disabled === true,
+    JSON.stringify(instanceMenu))
+
+  // The shortcut explains the same refusal instead of doing nothing.
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+R' : 'Control+Shift+R')
+  await page.waitForTimeout(500)
+  const refusal = await page.evaluate(() => window.smokeLastNotice ?? null)
+  check('the shortcut says why an instance layer cannot be replaced',
+    /inside a component instance/.test(refusal ?? ''), refusal ?? 'none')
+
   await page.screenshot({ path: 'build/optical-size.png' })
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } finally {

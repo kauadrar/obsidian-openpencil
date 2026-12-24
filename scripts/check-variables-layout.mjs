@@ -93,6 +93,24 @@ try {
     hex.map((h) => `${h.value}${h.cut ? ' CUT' : ''} (${h.box}px for ${h.needed}px)`).join(', '))
   check('a hex input is at least 60px wide', hex.every((h) => h.width >= 60), `${Math.min(...hex.map((h) => h.width))}px`)
 
+  // The colour opacity input must match the fields beside it: QA measured it 26px tall inside a 28px field
+  // (0.6.2-beta.3, item 9).
+  const opacity = await page.evaluate(() => {
+    const input = document.querySelector('.op-variables-scroll .op-color-opacity input')
+    const number = document.querySelector('.op-variables-scroll td input[type="number"]')
+    if (!input) return null
+    const cs = getComputedStyle(input)
+    return {
+      height: Math.round(input.getBoundingClientRect().height),
+      numberHeight: number ? Math.round(number.getBoundingClientRect().height) : null,
+      font: `${cs.fontFamily.split(',')[0]} ${cs.fontSize}`,
+      radius: cs.borderTopLeftRadius,
+    }
+  })
+  check('the colour opacity input matches its neighbouring fields',
+    opacity?.height === 28 && opacity?.numberHeight === 28 && /system-ui 13px/.test(opacity?.font ?? '') && opacity?.radius === '4px',
+    JSON.stringify(opacity))
+
   // 3. Filtering to nothing keeps the dialog the same size and shows the empty-state line.
   const before = await box()
   await page.fill('.op-variables-search', 'zzz')

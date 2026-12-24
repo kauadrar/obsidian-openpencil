@@ -2367,11 +2367,22 @@
   font-variant-numeric: tabular-nums;
   text-transform: uppercase;
 }
+/* The dialog's fields are plain containers, so their input fills the box rather than carrying its own 28px frame
+   inside a 28px field, which left the colour opacity input 26px tall (0.6.2-beta.3, item 9). */
+.op-variables-modal .op-variables-dialog .op-field {
+  box-sizing: border-box;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
 .op-variables-modal .op-variables-dialog .op-field {
   display: flex;
   align-items: center;
   gap: var(--size-4-1);
   min-width: 0;
+  /* border-box, so the 1px border sits inside the 28px: without it the box was 30px and the input inside 26px,
+     which is what QA measured on the colour opacity field (0.6.2-beta.3). */
+  box-sizing: border-box;
   height: 28px;
   padding: 0 var(--size-4-1);
   border: 1px solid var(--background-modifier-border);
@@ -2383,14 +2394,18 @@
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
+/* The input is the whole field: 28px with its border inside the box, so it lines up with the number and hex fields
+   beside it (item 9: it measured 26px inside a 28px field). */
 .op-variables-modal .op-variables-dialog .op-field input {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  height: 28px;
+  padding: 0 var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  color: var(--text-normal);
   box-shadow: none;
 }
 .op-variables-modal .op-variables-dialog .op-color-opacity {
