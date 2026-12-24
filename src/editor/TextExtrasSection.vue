@@ -95,7 +95,8 @@ function setMaxLines(lines: number) {
       </div>
     </template>
 
-    <div class="op-grid2" style="margin-top: 4px">
+    <!-- One column, not two: a half-width cell leaves a select 35px once its label has taken the rest. -->
+    <div class="op-field-row" style="margin-top: 4px">
       <label class="op-field" title="Text direction">
         <span class="op-field-label">Direction</span>
         <select
@@ -108,6 +109,10 @@ function setMaxLines(lines: number) {
           <option v-for="d in TEXT_DIRECTIONS" :key="d.value" :value="d.value">{{ d.label }}</option>
         </select>
       </label>
+    </div>
+    <!-- Full width: in a half-width grid cell the "Truncate" label left the select 35px, so "Disabled" was cut
+         to "Disab". The same reason the Optical size field has a row of its own. -->
+    <div class="op-field-row" style="margin-top: 4px">
       <label class="op-field" title="Truncation">
         <span class="op-field-label">Truncate</span>
         <select

@@ -1,9 +1,27 @@
 // Icon section rules (spec 44): the preview URL, the swap confirmation, and when the controls are off. Pure, so the
 // unit tests run without the editor.
 
-/** An icon's SVG text as a data URL, so the markup is shown as an image and never inserted into the page. */
-export function iconPreviewUrl(svg: string | null | undefined): string | null {
-  return svg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` : null
+/**
+ * An icon's SVG text as a data URL, so the markup is shown as an image and never inserted into the page.
+ *
+ * An SVG loaded as an image cannot inherit the page's colour: `currentColor` resolves against the SVG's own
+ * `color`, which defaults to black, so every preview drew black on the dark panel. Setting `color` on the root
+ * makes Iconify's `currentColor` fills and strokes follow the panel's text colour.
+ */
+export function iconPreviewUrl(svg: string | null | undefined, color?: string): string | null {
+  if (!svg) return null
+  const painted = color ? withIconColor(svg, color) : svg
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(painted)}`
+}
+
+/** The SVG with its root `color` set, replacing one already there. */
+export function withIconColor(svg: string, color: string): string {
+  const root = svg.match(/<svg\b[^>]*>/i)?.[0]
+  if (!root) return svg
+  const painted = /\scolor="/i.test(root)
+    ? root.replace(/\scolor="[^"]*"/i, ` color="${color}"`)
+    : root.replace(/>$/, ` color="${color}">`)
+  return svg.replace(root, painted)
 }
 
 /**

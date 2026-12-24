@@ -9,6 +9,9 @@ import { appliedStyleName, pickerVisible, styleAction, styleMatches } from './st
 
 const props = defineProps<{ kind: SharedStyleKind; label: string; disabled?: boolean }>()
 
+/** A search field earns its space only when the list is long enough that scanning it is slow. */
+const SEARCH_THRESHOLD = 8
+
 const shared = useSharedStyleBinding(props.kind)
 const query = ref('')
 const mixed = computed(() => shared.styleId.value === MIXED)
@@ -30,12 +33,22 @@ function choose(event: Event) {
     <span v-if="mixed" class="op-style-current">Mixed</span>
     <span v-else class="op-style-current">{{ currentName ?? 'None' }}</span>
     <template v-if="shared.styles.value.length">
-      <input v-model="query" class="op-style-search" type="search" placeholder="Search" :aria-label="`Search ${label.toLowerCase()}s`" :disabled="disabled" />
+      <!-- The select takes the row, since its value is what a person reads; the search sits under it and only
+           appears when the list is long enough to need narrowing. -->
       <select class="op-style-select" :aria-label="label" :value="applied ?? ''" :disabled="disabled" @change="choose">
         <option v-if="mixed" value="" disabled>Mixed</option>
         <option value="">None</option>
         <option v-for="s in choices" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
+      <input
+        v-if="shared.styles.value.length > SEARCH_THRESHOLD"
+        v-model="query"
+        class="op-style-search"
+        type="search"
+        placeholder="Search styles"
+        :aria-label="`Search ${label.toLowerCase()}s`"
+        :disabled="disabled"
+      />
     </template>
   </div>
 </template>

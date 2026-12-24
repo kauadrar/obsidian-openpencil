@@ -633,6 +633,10 @@
 .op-shell .op-prop-note.is-warning {
   color: #f5a623;
 }
+/* An empty layer is a normal state, not a failure: the export note says so in the muted colour it has by default. */
+.op-shell .op-prop-note.is-empty {
+  color: var(--op-text-muted);
+}
 .op-shell .op-link {
   align-self: flex-start;
   color: var(--op-accent);
@@ -1089,14 +1093,17 @@
   justify-content: space-between;
   gap: 6px;
 }
-.op-cp-select {
+/* Scoped to the shell: an unscoped rule never sees the shell's own colour variables, so this select fell back to
+   Obsidian's light background while inheriting the panel's light text, which made it unreadable in the dark theme. */
+.op-shell .op-cp-select {
   height: 24px;
   padding: 0 6px;
   font-size: 11px;
   border-radius: 4px;
   border: 1px solid var(--op-border, var(--background-modifier-border));
-  background: var(--op-surface, var(--background-secondary));
-  color: inherit;
+  background: var(--op-hover);
+  color: var(--op-text);
+  font-family: inherit;
 }
 .op-cp-gamut {
   font-size: 10px;
@@ -2208,9 +2215,27 @@
   margin: 0;
   padding: 0;
   display: grid;
+  /* One column that never grows past the panel: a plain 1fr still sizes to its longest child, which gave the list
+     a horizontal scrollbar and cut long names. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   max-height: 240px;
   overflow-y: auto;
+  overflow-x: hidden;
+}
+/* A long icon name ("material-symbols:keyboard-command-key") wraps rather than running past the panel, which
+   forced a horizontal scrollbar and cut the name. */
+.op-shell .op-icon-results .op-add-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.op-shell .op-icon-results .op-add-item img {
+  flex: 0 0 auto;
+  margin-right: 0;
 }
 .op-shell .op-icon-results img {
   width: 16px;
@@ -2573,22 +2598,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The search and the select share the second row, so a long style name never pushes the label out. */
-.op-shell .op-style-search {
-  grid-column: 1 / 2;
+/* The select spans the whole row, so the applied style's name is readable: a narrow select showed "N" for None
+   and "B" for Brand/Fill. The search, when the list is long, sits under it. */
+.op-shell .op-style-select {
+  grid-column: 1 / -1;
   min-width: 0;
+  width: 100%;
   height: 24px;
-  padding: 0 6px;
   border-radius: 4px;
   border: 1px solid var(--op-border);
   background: var(--op-hover);
   color: var(--op-text);
   font-size: 11px;
 }
-.op-shell .op-style-select {
-  grid-column: 2 / 3;
+.op-shell .op-style-search {
+  grid-column: 1 / -1;
   min-width: 0;
   height: 24px;
+  padding: 0 6px;
   border-radius: 4px;
   border: 1px solid var(--op-border);
   background: var(--op-hover);
@@ -2641,10 +2668,11 @@
   gap: 6px;
   min-width: 0;
 }
+/* A long icon name wraps onto a second line rather than being cut at the panel edge with a horizontal scrollbar. */
 .op-shell .op-icon-swap .op-add-item span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* A labelled field that needs the full panel width: its label plus a select never fit a half-width grid cell,

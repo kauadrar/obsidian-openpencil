@@ -91,6 +91,7 @@ function commitHex() {
 
     <input
       class="op-hex"
+      type="text"
       :value="hexText"
       spellcheck="false"
       @focus="(e) => { hexFocused = true; if (mixed) hexText = colorToHex(color); (e.target as HTMLInputElement).select() }"

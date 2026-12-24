@@ -164,6 +164,45 @@ try {
   check('the text buttons are styled', styled?.cursor === 'pointer' && styled?.padding >= 1,
     JSON.stringify(styled))
 
+  // 6. The swap search takes focus on opening, so typing filters instead of reaching the canvas, and Escape closes
+  //    it without dropping the selection (the 0.6.2-beta.1 report).
+  await page.locator('.op-icon-section').scrollIntoViewIfNeeded()
+  await page.locator('button', { hasText: 'Swap icon' }).click()
+  await page.waitForTimeout(700)
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
+  check('opening the swap search focuses it', focused === 'Search icons', focused)
+  // The field keeps the last query by design, so clear it before typing (an earlier step left "heart").
+  await page.locator('.op-icon-swap input[aria-label="Search icons"]').fill('')
+  await page.keyboard.type('he')
+  await page.waitForTimeout(300)
+  const typed = await page.evaluate(() => document.querySelector('.op-icon-swap input[aria-label="Search icons"]')?.value ?? null)
+  check('typing reaches the search field', typed === 'he', typed)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const closed = await page.evaluate(() => ({
+    open: !!document.querySelector('.op-icon-swap'),
+    selected: window.smokeEditor.getSelectedNodes().length,
+  }))
+  check('Escape closes the search and keeps the selection',
+    closed.open === false && closed.selected > 0, JSON.stringify(closed))
+
+  // 7. Previews carry the panel's colour, so they are not black on the dark panel.
+  const painted = await page.evaluate(() => {
+    const img = document.querySelector('.op-icon-section .op-icon-preview')
+    const src = img?.getAttribute('src')
+    return src ? decodeURIComponent(src).includes('color=') : false
+  })
+  check('the icon preview carries a colour, not black', painted === true, String(painted))
+
+  // 8. A search with no hits says so.
+  await page.locator('button', { hasText: 'Swap icon' }).click()
+  await page.waitForTimeout(500)
+  await page.locator('.op-icon-swap input[aria-label="Search icons"]').fill('zzzznotanicon')
+  await page.waitForTimeout(2200)
+  const empty = await page.evaluate(() => document.querySelector('.op-icon-swap .op-icon-status')?.textContent?.trim() ?? null)
+  check('an empty search shows a message', /No icons match/.test(empty ?? ''), empty ?? 'none')
+  await page.keyboard.press('Escape')
+
   await page.screenshot({ path: 'build/icon-section.png' })
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } finally {

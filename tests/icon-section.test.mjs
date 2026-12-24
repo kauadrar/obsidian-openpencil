@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote } from '../src/editor/icon-section.ts'
+import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote, withIconColor } from '../src/editor/icon-section.ts'
 
 test('swap: an unmodified icon swaps without asking', () => {
   let asked = false
@@ -37,4 +37,25 @@ test('unavailable: the note says the data is not available here, and only then',
   assert.equal(iconUnavailableNote('host'), 'Icon data is not available here')
   assert.equal(iconUnavailableNote('system'), 'Icon data is not available here')
   assert.equal(iconUnavailableNote(null), null)
+})
+
+test('preview: the panel colour is set on the SVG, so currentColor is not black', () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M0 0"/></svg>'
+  const url = iconPreviewUrl(svg, 'rgb(232, 232, 232)')
+  const decoded = decodeURIComponent(url.split(',')[1])
+  assert.match(decoded, /color="rgb\(232, 232, 232\)"/)
+  // The path keeps currentColor: it is the root colour that decides what that resolves to.
+  assert.match(decoded, /fill="currentColor"/)
+  // Without a colour the SVG is unchanged, for a caller that has none.
+  assert.equal(decodeURIComponent(iconPreviewUrl(svg).split(',')[1]), svg)
+})
+
+test('preview: an existing root colour is replaced, not duplicated', () => {
+  const out = withIconColor('<svg color="rgb(1, 2, 3)"><path/></svg>', 'red')
+  assert.equal(out, '<svg color="red"><path/></svg>')
+  assert.equal((out.match(/color=/g) ?? []).length, 1)
+})
+
+test('preview: an SVG with no root tag is left alone', () => {
+  assert.equal(withIconColor('not svg', 'red'), 'not svg')
 })

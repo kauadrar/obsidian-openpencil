@@ -2,7 +2,7 @@
 // Authoring for a selected main component or component set (spec 40): nested instances to expose, variant
 // properties and values, slots, and the interaction-state behaviour. Instances get none of these; they use the
 // instance controls from spec 28.
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useEditor } from '@open-pencil/vue'
 import { useComponentPropertyAuthoring } from '@open-pencil/vue/controls/component-props'
 import { useVariantAuthoring } from '@open-pencil/vue/controls/variants'
@@ -27,6 +27,24 @@ const editor = useEditor()
 
 const editable = computed(() => comp.editable.value)
 const note = ref<string | null>(null)
+const noteEl = ref<HTMLElement | null>(null)
+
+// The note is the last element in the panel, so it lands under Obsidian's status bar and reads as cut off. Bring
+// it into view when it appears.
+watch(note, async (text) => {
+  if (!text) return
+  await nextTick()
+  noteEl.value?.scrollIntoView({ block: 'nearest' })
+})
+
+/**
+ * The names of the variants a conflict names, each once. A duplicate-combination conflict lists every component
+ * that shares the values, so the same variant would otherwise be named twice in its own message.
+ */
+function conflictNames(ids: readonly string[]): string {
+  const names = [...new Set(ids.map((id) => comp.componentName(id)))]
+  return names.join(', ')
+}
 const behaviourSearch = ref('')
 const behaviourOpen = ref(false)
 /** Whether the behaviour list has to open upward to stay inside the panel. */
@@ -216,7 +234,7 @@ function toggleBehaviourMenu(event: MouseEvent) {
       <button type="button" class="op-icon-btn" title="Add property" aria-label="Add variant property" :disabled="!editable" @click="apply(variants.addProperty() !== undefined ? true : false)">+ Property</button>
       <ul v-if="variants.diagnostics.value.length" class="op-variant-diagnostics">
         <li v-for="(d, i) in variants.diagnostics.value" :key="i">
-          Conflicts with {{ d.componentIds.map((id) => comp.componentName(id)).join(', ') }}
+          Conflicts with {{ conflictNames(d.componentIds) }}
         </li>
       </ul>    </section>
 
@@ -294,6 +312,6 @@ function toggleBehaviourMenu(event: MouseEvent) {
       </div>
     </section>
 
-    <div v-if="note" class="op-prop-error" role="alert">{{ note }}</div>
+    <div v-if="note" ref="noteEl" class="op-prop-error" role="alert">{{ note }}</div>
   </div>
 </template>

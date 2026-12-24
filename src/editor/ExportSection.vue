@@ -221,7 +221,7 @@ watch(
       <button v-if="settings.length" class="op-export-btn" :disabled="busy" @click="runExport">
         {{ busy ? 'Exporting…' : buttonLabel }}
       </button>
-      <div v-if="status" class="op-prop-note" :class="{ 'is-warning': status.startsWith('Export failed') || status === 'Nothing to export' }">{{ status }}</div>
+      <div v-if="status" class="op-prop-note" :class="{ 'is-warning': status.startsWith('Export failed'), 'is-empty': status === 'Nothing to export' }">{{ status }}</div>
 
       <button v-if="settings.length" type="button" class="op-export-preview-toggle" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
         Preview

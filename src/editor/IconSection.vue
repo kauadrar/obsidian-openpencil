@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The Design panel's Icon section (spec 44): for a selected icon, its preview and name, a swap search,
 // its tint colour, its set options, Reset when its paths were edited, and Detach. Shown only for an icon.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 import { iconOptionApplies } from '@open-pencil/core/icons'
 import { useIcon, useIconSearch } from '@open-pencil/vue/controls/icon'
@@ -12,21 +12,31 @@ import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote }
 // Top-level refs are unwrapped in the template; nested ones are not, so the composables are destructured.
 const { frameId, name, color, preview, options, controls, unavailable, modified, swap, reset, detach, setColor, setOption } =
   useIcon()
-const { query, visible, loading, failed, previews, hasMore, loadMore, want, loadSets } = useIconSearch()
+const { query, visible, loading, failed, found, previews, hasMore, loadMore, want, loadSets } = useIconSearch()
 const { node } = useNodeProps()
 
 const locked = computed(() => !!node.value?.locked)
 const disabled = computed(() => iconControlsDisabled(unavailable.value, locked.value))
 const note = computed(() => iconUnavailableNote(unavailable.value))
-const previewSrc = computed(() => iconPreviewUrl(preview.value))
+/** The panel's own text colour, so previews follow the theme instead of drawing black. */
+function panelTextColor(): string {
+  const el = swapWrap.value ?? document.querySelector('.op-shell')
+  if (!el) return 'currentColor'
+  const color = getComputedStyle(el).color
+  return color || 'currentColor'
+}
+
+const previewSrc = computed(() => iconPreviewUrl(preview.value, panelTextColor()))
 const shownOptions = computed(() => controls.value.filter((o) => iconOptionApplies(o, options.value)))
-const swapResults = computed(() =>
-  visible.value.map((n) => ({ name: n, src: iconPreviewUrl(previews.value.get(n) ?? null) })),
-)
+const swapResults = computed(() => {
+  const color = panelTextColor()
+  return visible.value.map((n) => ({ name: n, src: iconPreviewUrl(previews.value.get(n) ?? null, color) }))
+})
 
 const swapOpen = ref(false)
 const error = ref<string | null>(null)
 const swapWrap = ref<HTMLElement | null>(null)
+const searchField = ref<HTMLInputElement | null>(null)
 
 // Previews for the swap results are drawn as they come into view.
 watch(visible, (names) => want(names))
@@ -36,12 +46,26 @@ function toggleSwap() {
   if (swapOpen.value) void loadSets()
 }
 
-/** Escape closes the swap search without applying anything, as OpenPencil's does. */
+// Opening the search focuses it, so typing right away filters the list instead of reaching the canvas. Escape
+// returns the focus to the Swap icon button, where it started.
+watch(swapOpen, async (open) => {
+  if (open) {
+    await nextTick()
+    searchField.value?.focus()
+  }
+})
+
+/**
+ * Escape closes the swap search without applying anything, as OpenPencil's does. The panel is inside the canvas
+ * shell, whose own Escape handler clears the selection, so the event is stopped here; otherwise closing the search
+ * also dropped what was selected.
+ */
 function onSwapKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   event.preventDefault()
   event.stopPropagation()
   swapOpen.value = false
+  query.value = ''
 }
 
 // A click anywhere outside the panel closes it, so it never sits open over the panel.
@@ -88,9 +112,18 @@ function setOpacity(a: number) {
           Swap icon
         </button>
         <div v-if="swapOpen" class="op-add-menu op-icon-swap" @keydown="onSwapKeydown">
-          <input v-model="query" class="op-icon-search" type="search" placeholder="Search icons" aria-label="Search icons" />
+          <input
+            ref="searchField"
+            v-model="query"
+            class="op-icon-search"
+            type="search"
+            placeholder="Search icons"
+            aria-label="Search icons"
+            @keydown.escape.stop.prevent="onSwapKeydown($event)"
+          />
           <div v-if="failed" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
           <div v-else-if="loading" class="op-icon-status">Searching…</div>
+          <div v-else-if="found === 0" class="op-icon-status">No icons match “{{ query.trim() }}”.</div>
           <ul v-else class="op-icon-results" role="menu">
             <li v-for="r in swapResults" :key="r.name">
               <button type="button" role="menuitem" class="op-add-item" @click="pick(r.name)">

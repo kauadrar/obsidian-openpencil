@@ -306,6 +306,7 @@ async function exportTokens() {
               </button>
               <input
                 v-else
+                type="text"
                 :value="c.name"
                 aria-label="Collection name"
                 @keydown.enter="commitCollectionName(c.id, ($event.target as HTMLInputElement).value)"
@@ -369,6 +370,7 @@ async function exportTokens() {
                   <td class="op-variables-name-col">
                     <input
                       :data-var-name="v.id"
+                      type="text"
                       :value="v.name"
                       aria-label="Variable name"
                       @change="renameVariableTo(v.id, v.name, ($event.target as HTMLInputElement).value)"
@@ -421,6 +423,7 @@ async function exportTokens() {
             <li v-for="m in activeModes" :key="m.modeId" class="op-variables-mode">
               <div class="op-variables-mode-head">
                 <input
+                  type="text"
                   :value="m.name"
                   :aria-label="`Mode name ${m.name}`"
                   @change="renameMode(m.modeId, ($event.target as HTMLInputElement).value.trim() || m.name)"
@@ -450,6 +453,7 @@ async function exportTokens() {
               <label v-if="conditionKind(m.modeId) === 'custom'" class="op-variables-field">
                 <span class="op-variables-label">Condition</span>
                 <input
+                  type="text"
                   :value="draftCondition(m.modeId)"
                   placeholder='[data-theme="dark"]'
                   :aria-label="`Condition for ${m.name}`"
@@ -464,6 +468,7 @@ async function exportTokens() {
           <label v-if="activeCollection" class="op-variables-field">
             <span class="op-variables-label">Switch attribute</span>
             <input
+              type="text"
               :value="switchAttribute"
               placeholder="data-theme"
               aria-label="Switch attribute"
@@ -713,13 +718,17 @@ async function exportTokens() {
 .op-variables-scroll .op-color {
   gap: var(--size-4-1);
 }
-/* The hex keeps its full RRGGBB: it never shrinks below the width of six tabular characters. */
+/* The hex keeps its full RRGGBB. It is a text input now, so it carries the dialog's 13px font rather than the
+   browser's default, and six digits plus padding need about 84px; the swatch and the opacity field share the cell,
+   so the opacity drops to its own line when the room runs out rather than squeezing the hex. */
+.op-variables-scroll .op-color {
+  flex-wrap: wrap;
+}
 .op-variables-scroll .op-hex {
   flex: 1 0 auto;
-  min-width: 0;
-  width: 4.6em;
-  padding: 0 4px;
-  font-size: var(--font-ui-smaller);
+  min-width: 84px;
+  width: auto;
+  padding: 0 8px;
   font-variant-numeric: tabular-nums;
 }
 .op-variables-scroll .op-color-opacity {
@@ -788,6 +797,8 @@ async function exportTokens() {
 }
 .op-variables-wide {
   width: 100%;
+  /* The pane is a flex column with a fixed height, so a button with no flex rule shrinks to its text (18px). */
+  flex: none;
 }
 
 /* Actions sit on their own row, so a button never touches the heading above it. */
