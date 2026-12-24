@@ -133,6 +133,11 @@ try {
   check('the pickers use a real layout', pickers.every((p) => p.display === 'grid' && p.width > 100),
     pickers.map((p) => `${p.label}:${p.display} ${p.width}px`).join(', '))
   check('a picker label does not overlap its status', pickers.every((p) => !p.overlaps))
+  // F2 (0.6.2-beta.2): the select was 73px in a 219px picker, so "None" showed as "N" and a style name as "B".
+  // It now spans the picker's row; the name it shows must fit.
+  check('every style select is wide enough to read its value',
+    pickers.every((p) => p.selectWidth >= 150),
+    pickers.map((p) => `${p.label}:${p.selectWidth}px`).join(', '))
   const fillPicker = pickers.find((p) => p.label === 'Fill style')
   check('the Fill style picker lists the document style',
     !!fillPicker && fillPicker.options.includes('Brand/Fill'), fillPicker?.options.join(', ') ?? 'none')

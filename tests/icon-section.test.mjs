@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote, withIconColor } from '../src/editor/icon-section.ts'
+import {
+  decideSwap,
+  iconControlsDisabled,
+  iconPreviewUrl,
+  iconSearchStatus,
+  iconUnavailableNote,
+  withIconColor,
+} from '../src/editor/icon-section.ts'
 
 test('swap: an unmodified icon swaps without asking', () => {
   let asked = false
@@ -58,4 +65,16 @@ test('preview: an existing root colour is replaced, not duplicated', () => {
 
 test('preview: an SVG with no root tag is left alone', () => {
   assert.equal(withIconColor('not svg', 'red'), 'not svg')
+})
+
+test('search status: an empty query prompts, it never claims nothing matched', () => {
+  // The 0.6.2-beta.2 report: an empty field showed `No icons match ""`.
+  assert.equal(iconSearchStatus({ failed: false, loading: false, query: '', found: 0 }), 'prompt')
+  assert.equal(iconSearchStatus({ failed: false, loading: false, query: '   ', found: 0 }), 'prompt')
+  // A real query with no hits is the only state that says nothing matched.
+  assert.equal(iconSearchStatus({ failed: false, loading: false, query: 'zzzz', found: 0 }), 'no-match')
+  // Hits, and the states that come first.
+  assert.equal(iconSearchStatus({ failed: false, loading: false, query: 'heart', found: 64 }), 'results')
+  assert.equal(iconSearchStatus({ failed: false, loading: true, query: 'heart', found: 0 }), 'loading')
+  assert.equal(iconSearchStatus({ failed: true, loading: false, query: 'heart', found: 0 }), 'failed')
 })

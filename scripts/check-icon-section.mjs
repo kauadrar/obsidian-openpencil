@@ -194,13 +194,30 @@ try {
   })
   check('the icon preview carries a colour, not black', painted === true, String(painted))
 
-  // 8. A search with no hits says so.
+  // 8. An empty field prompts for a query, and only a query with no hits says nothing matched. The field kept the
+  //    last query by design, so it is cleared after opening.
   await page.locator('button', { hasText: 'Swap icon' }).click()
   await page.waitForTimeout(500)
-  await page.locator('.op-icon-swap input[aria-label="Search icons"]').fill('zzzznotanicon')
+  const field = page.locator('.op-icon-swap input[aria-label="Search icons"]')
+  await field.fill('')
+  await page.waitForTimeout(600)
+  const blank = await page.evaluate(() => {
+    const panel = document.querySelector('.op-icon-swap')
+    return { status: panel?.querySelector('.op-icon-status')?.textContent?.trim() ?? null, text: panel?.textContent ?? '' }
+  })
+  check('an empty query prompts instead of claiming no match',
+    !/No icons match/.test(blank.text) && /Type to search/.test(blank.status ?? ''), blank.status ?? 'none')
+
+  await field.fill('zzzznotanicon')
   await page.waitForTimeout(2200)
-  const empty = await page.evaluate(() => document.querySelector('.op-icon-swap .op-icon-status')?.textContent?.trim() ?? null)
-  check('an empty search shows a message', /No icons match/.test(empty ?? ''), empty ?? 'none')
+  const miss = await page.evaluate(() => document.querySelector('.op-icon-swap .op-icon-status')?.textContent?.trim() ?? null)
+  check('a query with no hits says so', /No icons match/.test(miss ?? ''), miss ?? 'none')
+
+  // Clearing it returns to the prompt, not the no-match line.
+  await field.fill('')
+  await page.waitForTimeout(600)
+  const cleared = await page.evaluate(() => document.querySelector('.op-icon-swap .op-icon-status')?.textContent?.trim() ?? null)
+  check('clearing the query returns to the prompt', /Type to search/.test(cleared ?? ''), cleared ?? 'none')
   await page.keyboard.press('Escape')
 
   await page.screenshot({ path: 'build/icon-section.png' })

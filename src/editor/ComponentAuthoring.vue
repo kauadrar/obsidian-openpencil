@@ -38,12 +38,17 @@ watch(note, async (text) => {
 })
 
 /**
- * The names of the variants a conflict names, each once. A duplicate-combination conflict lists every component
- * that shares the values, so the same variant would otherwise be named twice in its own message.
+ * What a duplicate-variant conflict names: the values the clashing variants share, then how many share them. The
+ * variants are duplicates by definition, so their own names are identical ("Size=Small / Size=Small" read as a
+ * stutter); the combination is what a person has to change.
  */
-function conflictNames(ids: readonly string[]): string {
-  const names = [...new Set(ids.map((id) => comp.componentName(id)))]
-  return names.join(', ')
+function conflictMessage(conflict: { values?: Record<string, string>; componentIds: readonly string[] }): string {
+  const shared = Object.entries(conflict.values ?? {})
+    .map(([property, value]) => `${property}=${value}`)
+    .join(' / ')
+  const count = conflict.componentIds.length
+  if (!shared) return `${count} variants share the same values`
+  return `${count} variants share ${shared}`
 }
 const behaviourSearch = ref('')
 const behaviourOpen = ref(false)
@@ -234,7 +239,7 @@ function toggleBehaviourMenu(event: MouseEvent) {
       <button type="button" class="op-icon-btn" title="Add property" aria-label="Add variant property" :disabled="!editable" @click="apply(variants.addProperty() !== undefined ? true : false)">+ Property</button>
       <ul v-if="variants.diagnostics.value.length" class="op-variant-diagnostics">
         <li v-for="(d, i) in variants.diagnostics.value" :key="i">
-          Conflicts with {{ conflictNames(d.componentIds) }}
+          {{ conflictMessage(d) }}
         </li>
       </ul>    </section>
 

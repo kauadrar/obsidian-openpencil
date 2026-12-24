@@ -132,6 +132,10 @@ try {
     }
   })
   check('a variant conflict is reported', diag.present === true)
+  // 0.6.2-beta.2: duplicates are named by the values they share, once, instead of "Size=Small / Size=Small".
+  check('the conflict names the shared values once',
+    /2 variants share Size=Small/.test(diag.text ?? '') && !/Size=Small.*Size=Small/.test(diag.text ?? ''),
+    diag.text?.slice(0, 80) ?? 'none')
   check('the conflict message wraps instead of being cut',
     diag.whiteSpace === 'normal' && diag.overflowWrap === 'anywhere' && !diag.cut && !diag.widerThanPanel,
     diag.text?.slice(0, 80) ?? 'none')

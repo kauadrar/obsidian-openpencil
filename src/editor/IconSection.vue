@@ -7,7 +7,7 @@ import { iconOptionApplies } from '@open-pencil/core/icons'
 import { useIcon, useIconSearch } from '@open-pencil/vue/controls/icon'
 import { useNodeProps } from '@open-pencil/vue/controls/node-props'
 import { ColorField, NumField } from './fields'
-import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconUnavailableNote } from './icon-section'
+import { decideSwap, iconControlsDisabled, iconPreviewUrl, iconSearchStatus, iconUnavailableNote } from './icon-section'
 
 // Top-level refs are unwrapped in the template; nested ones are not, so the composables are destructured.
 const { frameId, name, color, preview, options, controls, unavailable, modified, swap, reset, detach, setColor, setOption } =
@@ -28,6 +28,16 @@ function panelTextColor(): string {
 
 const previewSrc = computed(() => iconPreviewUrl(preview.value, panelTextColor()))
 const shownOptions = computed(() => controls.value.filter((o) => iconOptionApplies(o, options.value)))
+/** What the search shows under its field: a prompt while empty, else its results or its no-hit message. */
+const searchState = computed(() =>
+  iconSearchStatus({
+    failed: failed.value,
+    loading: loading.value,
+    query: query.value,
+    found: found.value,
+  }),
+)
+
 const swapResults = computed(() => {
   const color = panelTextColor()
   return visible.value.map((n) => ({ name: n, src: iconPreviewUrl(previews.value.get(n) ?? null, color) }))
@@ -121,9 +131,11 @@ function setOpacity(a: number) {
             aria-label="Search icons"
             @keydown.escape.stop.prevent="onSwapKeydown($event)"
           />
-          <div v-if="failed" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
-          <div v-else-if="loading" class="op-icon-status">Searching…</div>
-          <div v-else-if="found === 0" class="op-icon-status">No icons match “{{ query.trim() }}”.</div>
+          <div v-if="searchState === 'failed'" class="op-icon-status">Icons unavailable. Iconify needs an internet connection.</div>
+          <div v-else-if="searchState === 'loading'" class="op-icon-status">Searching…</div>
+          <!-- An empty field searches for nothing, so it prompts rather than claiming nothing matched "". -->
+          <div v-else-if="searchState === 'no-match'" class="op-icon-status">No icons match “{{ query.trim() }}”.</div>
+          <div v-else-if="searchState === 'prompt'" class="op-icon-status">Type to search icons.</div>
           <ul v-else class="op-icon-results" role="menu">
             <li v-for="r in swapResults" :key="r.name">
               <button type="button" role="menuitem" class="op-add-item" @click="pick(r.name)">

@@ -41,3 +41,22 @@ export function iconControlsDisabled(unavailable: 'host' | 'system' | null, lock
 export function iconUnavailableNote(unavailable: 'host' | 'system' | null): string | null {
   return unavailable ? 'Icon data is not available here' : null
 }
+
+/** What the swap search shows under its field. */
+export type IconSearchStatus = 'failed' | 'loading' | 'no-match' | 'prompt' | 'results'
+
+/**
+ * The state of the swap search: its failure, its loading, a query with no hits, a prompt while the field is empty,
+ * or the results. An empty field searches for nothing, so it prompts rather than claiming that nothing matched "".
+ */
+export function iconSearchStatus(state: {
+  failed: boolean
+  loading: boolean
+  query: string
+  found: number
+}): IconSearchStatus {
+  if (state.failed) return 'failed'
+  if (state.loading) return 'loading'
+  if (state.query.trim().length === 0) return 'prompt'
+  return state.found === 0 ? 'no-match' : 'results'
+}
