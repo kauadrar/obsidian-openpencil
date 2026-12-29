@@ -357,6 +357,26 @@
   width: 100%;
   height: 100%;
 }
+.op-shell .op-canvas-stack {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+.op-shell .op-surface-scene,
+.op-shell .op-surface-overlay {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.op-shell .op-surface-scene {
+  z-index: 0;
+  pointer-events: none;
+}
+.op-shell .op-surface-overlay {
+  z-index: 1;
+}
 .op-shell .op-sidebar-toggle {
   position: absolute;
   top: 28px;

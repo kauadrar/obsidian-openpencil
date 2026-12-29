@@ -2,11 +2,9 @@
 // The editor shell, laid out like OpenPencil's own window: a sidebar with pages and layers,
 // the canvas with rulers, and a floating icon toolbar. Built from @open-pencil/vue's unstyled
 // primitives; the look lives in styles.css under .op-shell.
-import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, watchEffect, type Ref } from 'vue'
+import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, type Ref } from 'vue'
 import { EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
-import { CanvasRoot, CanvasSurface, useCanvasContext, useCanvasInput } from '@open-pencil/vue/canvas'
-import { useTextEdit } from '@open-pencil/vue/canvas/text-edit'
-import { toolCursor } from '@open-pencil/vue/editor/tool-cursor'
+import SplitCanvas from './SplitCanvas.vue'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
 import { readIcon } from '@open-pencil/scene-graph/icons'
 import IconInsertPopover from './IconInsertPopover.vue'
@@ -49,31 +47,6 @@ const props = defineProps<{
   fileName: string
 }>()
 const emit = defineEmits<{ save: [] }>()
-
-/** Bridges CanvasRoot's input so zoomSpeed can be updated live from Obsidian settings. */
-const CanvasInputBridge = defineComponent({
-  setup() {
-    const { canvasRef, hitTestSectionTitle, hitTestComponentLabel, hitTestFrameTitle } = useCanvasContext()
-    const { cursorOverride } = useCanvasInput(
-      canvasRef,
-      props.editor,
-      hitTestSectionTitle,
-      hitTestComponentLabel,
-      hitTestFrameTitle,
-      undefined,
-      undefined,
-      undefined,
-      () => props.zoomSpeed.value,
-    )
-    useTextEdit(canvasRef, props.editor)
-    watchEffect(() => {
-      const el = canvasRef.value
-      if (!el) return
-      el.style.cursor = toolCursor(props.editor.state.activeTool, cursorOverride.value) ?? ''
-    })
-    return () => null
-  },
-})
 
 const notify = inject(NOTIFY, null)
 useEditorKeyboard({
@@ -661,20 +634,21 @@ defineExpose({ canRunCommand, runCommand, placeFiles })
     </aside>
 
     <main class="op-canvas">
-      <CanvasRoot :key="showRulers ? 'rulers' : 'no-rulers'" :show-rulers="showRulers" :input="false" @ready="onReady" @failed="onFailed">
-        <CanvasSurface
-          class="op-surface"
-          @contextmenu.prevent="onCanvasContextMenu"
-          @pointermove="onCanvasPointerMove"
-          @pointerleave="setPointerCanvasPoint(null)"
-          @dragover.prevent="($event.dataTransfer && ($event.dataTransfer.dropEffect = 'copy'))"
-          @drop.prevent="onCanvasDrop"
-          @touchstart.passive="onPreviewTouchStart"
-          @touchmove.prevent="onPreviewTouchMove"
-          @touchend="onPreviewTouchEnd"
-        />
-        <CanvasInputBridge v-if="!previewOnly" />
-      </CanvasRoot>
+      <SplitCanvas
+        :editor="editor"
+        :show-rulers="showRulers"
+        :preview-only="previewOnly"
+        :zoom-speed="zoomSpeed"
+        @ready="onReady"
+        @failed="onFailed"
+        @contextmenu="onCanvasContextMenu"
+        @pointermove="onCanvasPointerMove"
+        @pointerleave="setPointerCanvasPoint(null)"
+        @drop="onCanvasDrop"
+        @touchstart="onPreviewTouchStart"
+        @touchmove="onPreviewTouchMove"
+        @touchend="onPreviewTouchEnd"
+      />
 
       <button v-if="!previewOnly && !sidebarOpen" class="op-icon-btn op-sidebar-toggle" title="Show sidebar" @click="sidebarOpen = true">
         <svg class="op-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
