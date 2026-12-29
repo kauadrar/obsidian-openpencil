@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.6.2-beta.4](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.3...0.6.2-beta.4) (2026-12-29)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Performance
+
+* **canvas:** split the scene and overlay layers so the design is drawn in cached tiles (eee1801)
+  * Large files open faster: the 16,827-node test file first paints in about 3.5 s (was 7.7 s); the 18,646-node file in about 4.8 s (was 10.6 s).
+  * Panning and zooming are much smoother: zoom-to-fit pan drops to about 19 ms on the large test files (was 310 to 1,341 ms), and zoom updates are about 20 ms (was about 1.8 s).
+  * Moving and undoing an edit takes about 17 to 24 ms (was about 90 to 120 ms).
+  * Toggling rulers no longer redraws the whole design.
+  * Measured on two real files with no visual or data loss.
+
+### Bug Fixes
+
+* **layout:** keep the layer tree inside the sidebar so scrolling to a layer cannot move the editor off screen (55396d2)
+  * On large files, marquee selection, Shift+Right and layer scroll could push the whole editor thousands of pixels off screen. The layer list is now contained.
+
+### Known limits for this beta
+
+* Still slow on very large files: opening the full file parse takes about 1.3 s, the layer tree takes about 0.7 s to appear, and exporting takes about 1.2 s. These live in the shared SDK and are not changed in this beta.
+* Occasional short stalls (tile flushes or shader compiles) can appear when zooming or selecting on the larger test file.
+
 ## [0.6.2-beta.3](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.2...0.6.2-beta.3) (2026-12-24)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
