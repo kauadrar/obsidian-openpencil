@@ -44,6 +44,8 @@
 
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr) 248px;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
   width: 100%;
   height: 100%;
   font-family: Inter, var(--font-interface);
@@ -179,7 +181,9 @@
 .op-shell .op-sidebar {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--op-border);
   background: var(--op-bg);
 }
@@ -213,6 +217,17 @@
 }
 .op-shell .op-layers {
   flex: 1;
+  overflow: hidden;
+}
+/* LayerTreeRoot renders a TreeRoot wrapper styled with Tailwind utilities (flex min-h-0 flex-1 flex-col
+   overflow-hidden), which Obsidian does not load. Without these rules the layer list expands past the
+   viewport and any scrollIntoView shifts the entire shell and canvas off-screen. */
+.op-shell .op-layers > :not(.op-section-head) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 .op-shell .op-section-head {
   display: flex;
