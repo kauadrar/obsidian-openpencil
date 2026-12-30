@@ -25,6 +25,7 @@ import {
   componentError,
   computePlanToken,
   recordReplacedIds,
+  type ReplacedIdDocKey,
 } from './errors.ts'
 import { describeBehaviourKinds, executeSetBehaviour } from './behaviour.ts'
 import { COMPONENT_MCP_TOOL_NAMES } from './tools.ts'
@@ -33,7 +34,7 @@ export interface ComponentMcpContext {
   readLibraryFile?: LibraryFileReader
   documentName?: string
   /** Key for per-document session stale-ID tracking. Defaults to `graph`. */
-  docKey?: object
+  docKey?: ReplacedIdDocKey
   /** Optional hook indicating whether Spec 58 wire remapping is available for create mode. */
   remapWires?: (remaps: Array<{ from: string; to: string }>) => Array<{ from: string; to: string; kind: string }>
 }
@@ -170,7 +171,7 @@ function generateLibraryId(): string {
 function handleConvertToComponents(
   graph: SceneGraph,
   figma: FigmaAPI,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const ids = Array.isArray(args.ids) ? args.ids.map(String) : []
@@ -331,7 +332,7 @@ async function handleListComponents(
 function handleCombineAsVariants(
   graph: SceneGraph,
   figma: FigmaAPI,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const ids = Array.isArray(args.ids) ? args.ids.map(String) : []
@@ -753,7 +754,7 @@ async function handleSyncLibrary(
 
 function handleReplaceMatchingWithInstance(
   graph: SceneGraph,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const mode = args.mode === 'create' ? 'create' : 'swap'
@@ -810,7 +811,9 @@ function handleReplaceMatchingWithInstance(
     })
   }
 
-  if (candidates.length > limit) {
+  const totalMatched = candidates.length
+  const truncated = totalMatched > limit
+  if (truncated) {
     candidates = candidates.slice(0, limit)
   }
 
@@ -843,6 +846,9 @@ function handleReplaceMatchingWithInstance(
       output: {
         mode: 'swap',
         matchedCount: plan.length,
+        totalMatched,
+        truncated,
+        limit,
         replacedCount: 0,
         items: plan,
         wireRemaps: [],
@@ -869,6 +875,9 @@ function handleReplaceMatchingWithInstance(
     output: {
       mode: 'swap',
       matchedCount: plan.length,
+      totalMatched,
+      truncated,
+      limit,
       replacedCount: candidates.length,
       items: plan,
       wireRemaps: [],
@@ -881,7 +890,7 @@ function handleReplaceMatchingWithInstance(
 function handleAddVariant(
   graph: SceneGraph,
   figma: FigmaAPI,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const setId = typeof args.set_id === 'string' ? args.set_id.trim() : ''
@@ -959,7 +968,7 @@ function handleAddVariant(
 function handleRenameVariant(
   graph: SceneGraph,
   figma: FigmaAPI,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const id = typeof args.id === 'string' ? args.id.trim() : ''
@@ -1006,7 +1015,7 @@ function handleRenameVariant(
 function handleSetVariantProperties(
   graph: SceneGraph,
   figma: FigmaAPI,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const id = typeof args.id === 'string' ? args.id.trim() : ''
@@ -1079,7 +1088,7 @@ function handleSetVariantProperties(
 
 function handleLayoutComponentSets(
   graph: SceneGraph,
-  docKey: object,
+  docKey: ReplacedIdDocKey,
   args: Record<string, unknown>,
 ): { output: unknown; mutates: boolean } {
   const columns = args.columns === undefined ? 3 : Number(args.columns)

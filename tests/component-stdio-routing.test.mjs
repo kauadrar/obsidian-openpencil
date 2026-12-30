@@ -37,7 +37,8 @@ test('stdio routeRpc handles Spec 61 component & cross-file library tools on dis
         readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
         writeDocumentFile,
       },
-      executeTool: (data, ext, tool, args) => executeHeadlessTool(data, ext, tool, args, { vaultRoot }),
+      executeTool: (data, ext, tool, args, documentPath) =>
+        executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),
       blankDocument: async () => exportFigFile(new SceneGraph(), { documentName: 'blank' }),
     }
 
@@ -62,6 +63,30 @@ test('stdio routeRpc handles Spec 61 component & cross-file library tools on dis
     assert.equal(listed.ok, true)
     assert.equal(listed.result.count, 1)
     assert.equal(listed.result.components[0].page, 'Components')
+
+    // Sequential headless calls preserve replaced-ID tracking per normalized file path (BUG-1).
+    const convGraph = new SceneGraph()
+    const convPage = convGraph.getPages()[0]
+    const f1 = convGraph.createNode('FRAME', convPage.id, { name: 'Chip A', width: 80, height: 32 })
+    const f2 = convGraph.createNode('FRAME', convPage.id, { name: 'Chip B', width: 80, height: 32 })
+    writeFileSync(join(vaultRoot, 'convert.fig'), await exportFigFile(convGraph, { documentName: 'convert' }))
+
+    const conv = await routeRpc(deps, 0, {
+      command: 'tool',
+      args: { name: 'convert_to_components', document_id: 'convert.fig', args: { ids: [f1.id, f2.id] } },
+    })
+    assert.equal(conv.ok, true)
+    const newId1 = conv.result.replacedIds[f1.id]
+    assert.ok(newId1)
+
+    await assert.rejects(
+      () =>
+        routeRpc(deps, 0, {
+          command: 'tool',
+          args: { name: 'combine_as_variants', document_id: 'convert.fig', args: { ids: [f1.id, f2.id] } },
+        }),
+      new RegExp(`NODE_ID_REPLACED:.*${f1.id}.*${newId1}`),
+    )
   } finally {
     rmSync(vaultRoot, { recursive: true, force: true })
   }

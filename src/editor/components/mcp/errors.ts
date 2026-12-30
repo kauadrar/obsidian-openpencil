@@ -48,19 +48,42 @@ export function componentError(
 /**
  * Per-document session map of node IDs replaced by `convert_to_components` (R2, E9).
  * Never persisted to the document; cleared when the document closes.
+ * Accepts either an object key (live Editor/SceneGraph) or a normalized file path string (headless stdio).
  */
-const replacedIdsByDoc = new WeakMap<object, Map<string, string>>()
+export type ReplacedIdDocKey = object | string
 
-function getOrCreateMap(docKey: object): Map<string, string> {
-  let map = replacedIdsByDoc.get(docKey)
+const replacedIdsByObj = new WeakMap<object, Map<string, string>>()
+const replacedIdsByPath = new Map<string, Map<string, string>>()
+
+function normalizeDocPath(key: string): string {
+  return key.replace(/\\/g, '/')
+}
+
+function getExistingMap(docKey: ReplacedIdDocKey): Map<string, string> | undefined {
+  return typeof docKey === 'string'
+    ? replacedIdsByPath.get(normalizeDocPath(docKey))
+    : replacedIdsByObj.get(docKey)
+}
+
+function getOrCreateMap(docKey: ReplacedIdDocKey): Map<string, string> {
+  if (typeof docKey === 'string') {
+    const norm = normalizeDocPath(docKey)
+    let map = replacedIdsByPath.get(norm)
+    if (!map) {
+      map = new Map<string, string>()
+      replacedIdsByPath.set(norm, map)
+    }
+    return map
+  }
+  let map = replacedIdsByObj.get(docKey)
   if (!map) {
     map = new Map<string, string>()
-    replacedIdsByDoc.set(docKey, map)
+    replacedIdsByObj.set(docKey, map)
   }
   return map
 }
 
-export function recordReplacedIds(docKey: object, replacements: Record<string, string>): void {
+export function recordReplacedIds(docKey: ReplacedIdDocKey, replacements: Record<string, string>): void {
   const entries = Object.entries(replacements)
   if (entries.length === 0) return
   const map = getOrCreateMap(docKey)
@@ -69,20 +92,24 @@ export function recordReplacedIds(docKey: object, replacements: Record<string, s
   }
 }
 
-export function lookupReplacedId(docKey: object, id: string): string | undefined {
-  return replacedIdsByDoc.get(docKey)?.get(id)
+export function lookupReplacedId(docKey: ReplacedIdDocKey, id: string): string | undefined {
+  return getExistingMap(docKey)?.get(id)
 }
 
-export function clearReplacedIds(docKey: object): void {
-  replacedIdsByDoc.delete(docKey)
+export function clearReplacedIds(docKey: ReplacedIdDocKey): void {
+  if (typeof docKey === 'string') {
+    replacedIdsByPath.delete(normalizeDocPath(docKey))
+  } else {
+    replacedIdsByObj.delete(docKey)
+  }
 }
 
 /**
  * Throws `NODE_ID_REPLACED` if any ID in `ids` was replaced by `convert_to_components` in this session.
  * Does not alias/resolve the ID (D3).
  */
-export function assertNoReplacedIds(docKey: object, ids: readonly string[]): void {
-  const map = replacedIdsByDoc.get(docKey)
+export function assertNoReplacedIds(docKey: ReplacedIdDocKey, ids: readonly string[]): void {
+  const map = getExistingMap(docKey)
   if (!map || map.size === 0) return
   for (const id of ids) {
     const newId = map.get(id)

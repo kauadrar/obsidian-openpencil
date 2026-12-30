@@ -41,7 +41,7 @@ export async function executeHeadlessTool(
   extension: 'fig' | 'pen',
   command: string,
   args: Record<string, unknown>,
-  options?: { vaultRoot?: string; readLibraryFile?: LibraryFileReader },
+  options?: { vaultRoot?: string; documentPath?: string; readLibraryFile?: LibraryFileReader },
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   await prepareHostFonts()
   let graph
@@ -69,8 +69,12 @@ export async function executeHeadlessTool(
             }
           }
         : undefined)
+    const docKey =
+      options?.documentPath && options.documentPath.trim()
+        ? options.documentPath.trim()
+        : graph
     const res = await executeComponentMcpCommand(graph, figma, command, args, {
-      docKey: graph,
+      docKey,
       readLibraryFile,
     })
     if (res.handled) {

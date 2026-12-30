@@ -27,7 +27,8 @@ function routerDeps(vaultRoot: string): RouterDeps {
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
       writeDocumentFile,
     },
-    executeTool: (data, ext, tool, args) => executeHeadlessTool(data, ext, tool, args, { vaultRoot }),
+    executeTool: (data, ext, tool, args, documentPath) =>
+      executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),
     blankDocument: blankFigBytes,
   }
 }

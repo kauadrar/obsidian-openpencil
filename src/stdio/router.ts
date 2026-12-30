@@ -24,7 +24,7 @@ export interface RouterDeps {
   callLive: (port: number, tool: string, args: unknown) => Promise<unknown>
   vault: VaultOps
   /** Runs one core tool on the bytes of a document. Returns the tool's output and any bytes it changed. */
-  executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
+  executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>, documentPath?: string) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
 }
 
 /** Document commands: live when Obsidian answers, else on disk. */
@@ -164,7 +164,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   // A core tool on disk: run it on the document it names, and save the file when the tool changed it.
   const { file, data } = deps.vault.readDocumentFile(document)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const result = await deps.executeTool(data, ext, tool, args)
+  const result = await deps.executeTool(data, ext, tool, args, file)
   const output = failedOutput(result.output)
   if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
   return { ok: true, result: output }

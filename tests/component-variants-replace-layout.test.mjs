@@ -78,6 +78,17 @@ test('replace_matching_with_instance dry run, plan token check, swap preserves I
   )
   assert.equal(graph.getNode(inst1.id)?.componentId, oldBar.id)
 
+  // limit truncation reports totalMatched, truncated, and limit (GAP-3)
+  const limited = await executeComponentMcpCommand(graph, figma, 'replace_matching_with_instance', {
+    component_id: newBar.id,
+    match_component_id: oldBar.id,
+    limit: 1,
+  })
+  assert.equal(limited.output.matchedCount, 1)
+  assert.equal(limited.output.totalMatched, 2)
+  assert.equal(limited.output.truncated, true)
+  assert.equal(limited.output.limit, 1)
+
   // dry run returns planToken and changes nothing
   const dry = await executeComponentMcpCommand(graph, figma, 'replace_matching_with_instance', {
     component_id: newBar.id,
@@ -85,6 +96,9 @@ test('replace_matching_with_instance dry run, plan token check, swap preserves I
   })
   assert.equal(dry.mutates, false)
   assert.equal(dry.output.matchedCount, 2)
+  assert.equal(dry.output.totalMatched, 2)
+  assert.equal(dry.output.truncated, false)
+  assert.equal(dry.output.limit, 500)
   assert.deepEqual(dry.output.wireRemaps, [])
   assert.equal(graph.getNode(inst1.id)?.componentId, oldBar.id)
 
