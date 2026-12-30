@@ -48,3 +48,36 @@ export function applyCorePatch(patch, code) {
   if (!patch.find.test(code)) throw new Error(`${patch.find} not found in @open-pencil/core/dist/${patch.file}; check ${patch.name}`)
   return code.replace(patch.find, () => patch.replacement)
 }
+
+/**
+ * A .fig parsed whole in a worker keeps its original file and records, as one parsed on the main thread does, so a
+ * save patches that file instead of writing a new one from the layers alone (spec 71). Two rewrites: keep a copy of
+ * the bytes, since the worker takes them, then register it with the graph the worker sends back.
+ */
+const figWorkerKeepsBytes = {
+  name: 'fig-worker-keeps-bytes',
+  file: 'io/formats/fig/read.js',
+  find: /worker\.postMessage\(request, \[buffer, channel\.port2\]\);/,
+  replacement: `if (options.populate !== "first-page" && options.populate !== "none") kept = buffer.slice(0);
+\t\tworker.postMessage(request, [buffer, channel.port2]);`,
+}
+const figWorkerKeepsArchive = {
+  name: 'fig-worker-keeps-archive',
+  file: 'io/formats/fig/read.js',
+  find: /makeDuplicateResourcesLocal\(graph, e\.data\.archiveInfo\?\.duplicateResources \?\? \[\]\);/,
+  replacement: `const { checkpoint, archiveInfo } = e.data;
+\t\t\t\t\tif (kept && checkpoint && archiveInfo) {
+\t\t\t\t\t\tregisterReaderRecovery(graph, kept, checkpoint);
+\t\t\t\t\t\tconst archive = localFigArchive(kept, () => archiveInfo);
+\t\t\t\t\t\tregisterFigArchive(graph, archive);
+\t\t\t\t\t\tregisterOriginalArchiveRequest(graph, () => archive.original());
+\t\t\t\t\t}
+\t\t\t\t\tmakeDuplicateResourcesLocal(graph, archiveInfo?.duplicateResources ?? []);`,
+}
+const figWorkerDeclaresBytes = {
+  name: 'fig-worker-declares-bytes',
+  file: 'io/formats/fig/read.js',
+  find: /const channel = new MessageChannel\(\);\n/,
+  replacement: 'const channel = new MessageChannel();\n\t\tlet kept = null;\n',
+}
+export const FIG_WORKER_PATCHES = [figWorkerDeclaresBytes, figWorkerKeepsBytes, figWorkerKeepsArchive]

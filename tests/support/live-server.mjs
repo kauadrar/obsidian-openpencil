@@ -32,7 +32,7 @@ async function loadEditorModule(name) {
         name: 'node-editor',
         setup(b) {
           b.onResolve({ filter: /^#mcp\// }, (a) => ({ path: path.join(mcpSrc, `${a.path.slice(5)}.ts`) }))
-          b.onResolve({ filter: /\.(vue|css)$|\?url$|runtime-assets\/install$/ }, (a) => ({ path: a.path, namespace: 'stub' }))
+          b.onResolve({ filter: /\.(vue|css)$|\?(worker&)?url$|runtime-assets\/install$/ }, (a) => ({ path: a.path, namespace: 'stub' }))
           b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: "export default ''", loader: 'js' }))
         },
       },
