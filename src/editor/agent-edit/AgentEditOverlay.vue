@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Visual feedback overlay for nodes edited by an MCP agent (spec 56).
-// GPU-only animations (transform & opacity), zero cost when idle (v-if unmounted),
-// pointer-events: none, screen-fixed 1px outline and 14px AI sparkle badge.
+// Visual feedback overlay for nodes edited by an MCP agent (spec 56 v2).
+// GPU-only animations (transform, opacity, @property angle), zero cost when idle (v-if unmounted),
+// pointer-events: none, pink orbiting border ring, dual shimmer waves, and floating sparkle pill.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import type { ViewportTransform } from '@open-pencil/core/geometry'
@@ -172,13 +172,15 @@ function markerStyle(m: RenderedMarker) {
       :class="{
         'is-active': m.phase === 'active' || m.phase === 'fade-in',
         'is-fading-out': m.phase === 'fade-out',
+        'is-badge-below': m.y < 32,
       }"
       :style="markerStyle(m)"
     >
       <div class="op-agent-outline" />
       <div class="op-agent-clip">
         <div class="op-agent-glow" />
-        <div class="op-agent-shimmer" />
+        <div class="op-agent-shimmer op-agent-shimmer-a" />
+        <div class="op-agent-shimmer op-agent-shimmer-b" />
       </div>
       <span class="op-agent-sparkle" aria-hidden="true">
         <svg class="op-agent-sparkle-main" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
