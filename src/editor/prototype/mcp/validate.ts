@@ -328,7 +328,13 @@ export function validateUrl(raw: unknown): string {
   return trimmed
 }
 
-const TRIGGER_FIELDS = new Set(['type', 'delayMs', 'key', 'scrollAxis', 'scrollThresholdPx'])
+// The one trigger type each optional field belongs to.
+const TRIGGER_FIELDS: Record<string, TriggerType> = {
+  delayMs: 'AFTER_DELAY',
+  key: 'KEY',
+  scrollAxis: 'ON_SCROLL',
+  scrollThresholdPx: 'ON_SCROLL',
+}
 
 export function validateTrigger(raw: unknown): PrototypeTrigger {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -345,12 +351,18 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
   if (!TRIGGER_TYPES.has(type)) {
     protoError('BAD_TRIGGER', `unknown trigger type "${obj.type}"; expected one of: ${TRIGGER_LIST.join(', ')}`)
   }
-  const unknown = Object.keys(obj).filter((field) => !TRIGGER_FIELDS.has(field))
+  const known = ['type', ...Object.keys(TRIGGER_FIELDS)]
+  const unknown = Object.keys(obj).filter((field) => !known.includes(field))
   if (unknown.length > 0) {
     protoError(
       'BAD_TRIGGER',
-      `unknown trigger field ${unknown.map((field) => `"${field}"`).join(', ')}; expected one of: ${[...TRIGGER_FIELDS].join(', ')}`,
+      `unknown trigger field ${unknown.map((field) => `"${field}"`).join(', ')}; expected one of: ${known.join(', ')}`,
     )
+  }
+  for (const [field, owner] of Object.entries(TRIGGER_FIELDS)) {
+    if (type !== owner && obj[field] !== undefined) {
+      protoError('BAD_TRIGGER', `trigger.${field} is only allowed on ${owner} triggers (got ${type})`)
+    }
   }
   const trigger: PrototypeTrigger = { type: type as TriggerType }
   if (type === 'AFTER_DELAY') {
@@ -362,8 +374,6 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
       protoError('BAD_TRIGGER', `trigger.delayMs must be between 0 and ${MAX_DELAY_MS} (got ${delayMs})`)
     }
     trigger.delayMs = delayMs
-  } else if (obj.delayMs !== undefined) {
-    protoError('BAD_TRIGGER', `trigger.delayMs is only allowed on AFTER_DELAY triggers (got ${type})`)
   }
   if (type === 'KEY') {
     if (typeof obj.key !== 'string' || obj.key.length === 0) {

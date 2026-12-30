@@ -4,8 +4,12 @@
 import { computeAllLayouts } from '@open-pencil/core/layout'
 import { extractExportGraph } from '@open-pencil/core/io'
 import type { SceneGraph } from '@open-pencil/scene-graph'
-import { reconcileVariableBindings } from '@open-pencil/scene-graph/variables'
-import type { PresentSessionState, VariablePrimitive } from './runtime.ts'
+import {
+  collectionHoldsMode,
+  reconcileVariableBindings,
+  resolveVariableInModes,
+} from '@open-pencil/scene-graph/variables'
+import { type PresentSessionState, type VariablePrimitive, variablePrimitive } from './runtime.ts'
 
 function hexColor(hex: string) {
   const digits = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex)
@@ -13,6 +17,38 @@ function hexColor(hex: string) {
   const channel = (text: string, at: number) => parseInt(text.slice(at, at + 2), 16) / 255
   const [, rgb, alpha] = digits
   return { r: channel(rgb, 0), g: channel(rgb, 2), b: channel(rgb, 4), a: alpha ? channel(alpha, 0) : 1 }
+}
+
+/** Every variable as `frameId` shows it: in its active modes, with this session's assigned values. */
+export function presentVariableValues(
+  graph: SceneGraph,
+  frameId: string,
+  session: PresentSessionState,
+): Record<string, VariablePrimitive> {
+  const modeFor = (collectionId: string): string => {
+    for (let node = graph.getNode(frameId); node; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
+      const modeId = session.scopedModes.get(`${node.id}:${collectionId}`) ?? node.variableModes[collectionId]
+      if (modeId && collectionHoldsMode(graph, collectionId, modeId)) return modeId
+    }
+    return graph.variableCollections.get(collectionId)?.defaultModeId ?? ''
+  }
+  const assigned = new Map(
+    [...session.assignedVariables].flatMap((id) => {
+      const value = session.variables[id]
+      const stored = graph.variables.get(id)?.type === 'COLOR' && typeof value === 'string' ? hexColor(value) : value
+      return stored === null ? [] : [[id, stored] as const]
+    }),
+  )
+  const values: Record<string, VariablePrimitive> = {}
+  for (const id of graph.variables.keys()) {
+    try {
+      const value = variablePrimitive(resolveVariableInModes(graph, id, modeFor, new Set(), undefined, assigned))
+      if (value !== undefined) values[id] = value
+    } catch {
+      // A broken alias or a missing value has nothing to report.
+    }
+  }
+  return values
 }
 
 /** `source` itself while the session changes nothing; otherwise a copy of `frameIds` as the session shows them. */

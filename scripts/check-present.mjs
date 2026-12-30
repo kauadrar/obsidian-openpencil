@@ -26,7 +26,16 @@ async function fixture(device) {
   layer('Top', { x: 0, y: 0, width: 390, height: 60, fills: paint(1, 0, 0) }, 'STICKY_SCROLLS')
   layer('Bottom', { x: 0, y: 1340, width: 390, height: 60, fills: paint(0, 0, 1), verticalConstraint: 'MAX' }, 'FIXED')
   layer('Chip', { x: 330, y: 1270, width: 40, height: 40, fills: paint(0, 1, 0), horizontalConstraint: 'MAX', verticalConstraint: 'MAX' }, 'FIXED')
+  // A FIXED badge with a later, scrolling layer drawn over it.
+  layer('Badge', { x: 20, y: 100, width: 40, height: 40, fills: paint(0, 1, 1) }, 'FIXED')
+  const over = layer('Over', { x: 20, y: 100, width: 40, height: 40, fills: paint(1, 0, 1) })
   const sheet = graph.createNode('FRAME', page.id, { name: 'Sheet', x: 600, width: 100, height: 100, fills: paint(1, 1, 0) })
+  writeNodeInteractions(graph, over.id, [{
+    id: 'covered',
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'OPEN_OVERLAY', destinationId: sheet.id },
+    animation: { type: 'INSTANT', durationMs: 0, easing: 'LINEAR' },
+  }])
   writeNodeInteractions(graph, tall.id, [{
     id: 'scrolled',
     trigger: { type: 'ON_SCROLL', scrollThresholdPx: 100 },
@@ -113,6 +122,15 @@ async function run(device, zoom, size) {
     const v = document.querySelector('.op-present-viewport')
     return v.scrollHeight - v.clientHeight
   })
+  const badge = await pixel(page, start.view.left + 40 * scale, start.view.top + 120 * scale)
+  check(scrollable > 100 ? 'the FIXED badge is on top before any scroll' : 'a frame that cannot scroll keeps its layer order',
+    badge === (scrollable > 100 ? '0,255,255' : '255,0,255'), badge)
+  await page.mouse.click(start.view.left + 40 * scale, start.view.top + 120 * scale)
+  await page.waitForTimeout(300)
+  const tapped = (await layout(page)).overlay
+  check(scrollable > 100 ? 'the badge takes the click from the layer under it' : 'the layer on top takes the click',
+    tapped === !(scrollable > 100), `overlay ${tapped}`)
+  if (tapped) await page.keyboard.press('Escape')
   if (scrollable > 100) {
     await page.mouse.move(cx, (start.view.top + start.view.bottom) / 2)
     await page.mouse.wheel(0, 500)

@@ -21,6 +21,7 @@ import {
   frameLayers,
   liftableSets,
   nodeShift,
+  pinFor,
   pinnedChildren,
   pinShift,
   type PinnedNode,
@@ -50,7 +51,7 @@ import {
   resolveEffectiveOverflow,
   setSessionVariableMode,
 } from './runtime'
-import { projectSessionGraph } from './session-graph'
+import { presentVariableValues, projectSessionGraph } from './session-graph'
 import { EASING_CSS, effectiveAnimationType } from './transitions'
 import {
   registerPresentController,
@@ -239,7 +240,8 @@ const pins = computed(() => {
   return currentFrame.value ? pinnedChildren(viewGraph.value, currentFrame.value.id, screenViewport.value) : []
 })
 
-const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value))
+const frameScrolls = computed(() => currentOverflowDirection.value !== 'NONE')
+const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value, frameScrolls.value))
 
 // Falls back to the whole-frame image until every layer of the split has been drawn.
 const layerImages = computed(() => {
@@ -257,25 +259,27 @@ const layerImages = computed(() => {
   return images.every((image) => image.url) ? images : flat
 })
 
-// A hotspot on or inside a pinned node follows it; `pinned` marks one that has moved.
+// A hotspot on or inside a pinned node follows it; `pinned` marks one painted above the scrolling layers.
 const hotspots = computed(() => {
   void graphRev.value
   void sessionRev.value
   if (!currentFrame.value) return []
   return collectHotspots(currentFrame.value.id).map((spot) => {
     const shift = nodeShift(viewGraph.value, pins.value, spot.nodeId, currentScrollOffset.value)
-    return { ...spot, x: spot.x + shift.x, y: spot.y + shift.y, pinned: shift.x !== 0 || shift.y !== 0 }
+    const pin = pinFor(viewGraph.value, pins.value, spot.nodeId)
+    const pinned = pin !== undefined && layering.value.lifted.includes(pin.nodeId)
+    return { ...spot, x: spot.x + shift.x, y: spot.y + shift.y, pinned }
   })
 })
 
-// A pinned node covers what scrolled under it, so those hotspots must not take its clicks.
+// A lifted node covers the layers under it, so their hotspots must not take its clicks.
 const pinBlockers = computed(() =>
   pins.value.flatMap((pin) => {
     const shift = pinShift(pin, currentScrollOffset.value)
     const node = viewGraph.value.getNode(pin.nodeId)
     // Only a painted node covers anything; a bare container lets clicks through.
     const painted = node?.fills.some((fill) => fill.visible)
-    if (!node || !painted || (shift.x === 0 && shift.y === 0)) return []
+    if (!node || !painted || !layering.value.lifted.includes(pin.nodeId)) return []
     return [{ key: pin.nodeId, x: pin.x + shift.x, y: pin.y + shift.y, w: node.width, h: node.height }]
   }),
 )
@@ -899,7 +903,7 @@ const controller: PresentController = {
       scroll: currentScrollOffset.value,
       overflowDirection: currentOverflowDirection.value,
       framePlacement: framePlacement.value,
-      presentVariables: { ...session.variables },
+      presentVariables: presentVariableValues(props.editor.graph, nav.value.currentFrameId, session),
       presentModes: Object.fromEntries(session.scopedModes),
       instanceOverrides: Object.fromEntries(session.instanceOverrides),
       hotspots: hotspots.value.map((spot) => ({
@@ -998,7 +1002,7 @@ const controller: PresentController = {
       const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
       const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
       const pinned = pinnedChildren(graph, frame.id, vp)
-      const { split, lifted, layers } = frameLayers(pinned, scrollOff)
+      const { split, lifted, layers } = frameLayers(pinned, scrollOff, frameScrolls.value)
       if (!split) {
         ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
       } else {
@@ -1172,8 +1176,9 @@ onUnmounted(() => {
               height: `${blocker.h}px`,
             }"
           />
+          <!-- The list is top-most first and the DOM paints later buttons on top, so render it backwards. -->
           <button
-            v-for="spot in hotspots"
+            v-for="spot in [...hotspots].reverse()"
             :key="spot.nodeId"
             type="button"
             class="op-present-hotspot"

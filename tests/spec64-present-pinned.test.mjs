@@ -40,7 +40,7 @@ function scene() {
 async function renderScreen({ graph, frame }, scroll) {
   const ck = await getCanvasKit()
   const pins = pinnedChildren(graph, frame.id, VIEWPORT)
-  const { split, lifted, layers } = frameLayers(pins, scroll)
+  const { split, lifted, layers } = frameLayers(pins, scroll, true)
   const surface = ck.MakeSurface(VIEWPORT.width, VIEWPORT.height)
   const canvas = surface.getCanvas()
   canvas.clear(ck.TRANSPARENT)
@@ -111,8 +111,8 @@ test('until pinning moves a node the frame stays one image in design order', () 
   writeNodeScrollSettings(graph, cover.id, { scrollBehavior: 'SCROLLS' })
   writeNodeScrollSettings(graph, bar.id, { scrollBehavior: 'STICKY_SCROLLS' })
   const pins = pinnedChildren(graph, frame.id, VIEWPORT)
-  assert.equal(frameLayers(pins, { x: 0, y: 150 }).split, false)
-  assert.equal(frameLayers(pins, { x: 0, y: 151 }).split, true)
+  assert.equal(frameLayers(pins, { x: 0, y: 150 }, true).split, false)
+  assert.equal(frameLayers(pins, { x: 0, y: 151 }, true).split, true)
 })
 
 test('AC-64-05f/g/h: a FIXED child docks to the viewport edge its constraint names', async () => {
@@ -169,6 +169,23 @@ test('a pinned node that has not moved keeps its design paint order beside one t
   const pins = pinnedChildren(graph, frame.id, VIEWPORT)
   const sets = liftableSets(pins).map((set) => set.join(' '))
   for (const y of [0, 0.5, 5, 400]) {
-    assert.ok(sets.includes(frameLayers(pins, { x: 0, y }).lifted.join(' ')), `a frame image for scroll ${y}`)
+    assert.ok(sets.includes(frameLayers(pins, { x: 0, y }, true).lifted.join(' ')), `a frame image for scroll ${y}`)
   }
+})
+
+test('05i: in a scrolling frame a FIXED node paints above a later sibling, before any scroll too', async () => {
+  const s = scene()
+  const { graph, frame } = s
+  graph.createNode('RECTANGLE', frame.id, { name: 'Later', x: 0, y: 150, width: 100, height: 40, fills: solid(0, 0, 1) })
+  const pins = pinnedChildren(graph, frame.id, VIEWPORT)
+
+  for (const y of [0, 1, 0]) {
+    const screen = await renderScreen(s, { x: 0, y })
+    assert.deepEqual(screen(50, 170), GREEN, `fixed bar over the later sibling at scroll ${y}`)
+  }
+  // A sticky node is only raised while it is stuck.
+  assert.equal(frameLayers(pins, { x: 0, y: 0 }, true).lifted.includes(s.cover.id), false)
+  assert.ok(liftableSets(pins).some((set) => set.join() === s.bar.id), 'the image for scroll 0 is drawn ahead')
+  // A frame that does not scroll keeps its layer order.
+  assert.equal(frameLayers(pins, { x: 0, y: 0 }, false).split, false)
 })

@@ -24,20 +24,23 @@ export interface PresentSessionState {
   firedScrollInteractions: Set<string>
 }
 
+/** A variable value as Present reports it: colors as `#RRGGBB`. */
+export function variablePrimitive(raw: unknown): VariablePrimitive | undefined {
+  if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') return raw
+  if (!raw || typeof raw !== 'object' || !('r' in raw && 'g' in raw && 'b' in raw)) return undefined
+  const c = raw as { r: number; g: number; b: number }
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0').toUpperCase()
+  return `#${byte(c.r)}${byte(c.g)}${byte(c.b)}`
+}
+
 export function createPresentSessionState(graph: SceneGraph): PresentSessionState {
   const variables: Record<string, VariablePrimitive> = {}
   for (const variable of graph.variables.values()) {
     const col = graph.variableCollections.get(variable.collectionId)
     const activeModeId = col?.defaultModeId ?? col?.modes[0]?.modeId
     if (!activeModeId) continue
-    const raw = variable.valuesByMode[activeModeId]
-    if (typeof raw === 'string' || typeof raw === 'number' || typeof raw === 'boolean') {
-      variables[variable.id] = raw
-    } else if (raw && typeof raw === 'object' && 'r' in raw && 'g' in raw && 'b' in raw) {
-      const c = raw as { r: number; g: number; b: number }
-      const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0').toUpperCase()
-      variables[variable.id] = `#${byte(c.r)}${byte(c.g)}${byte(c.b)}`
-    }
+    const value = variablePrimitive(variable.valuesByMode[activeModeId])
+    if (value !== undefined) variables[variable.id] = value
   }
   return {
     variables,

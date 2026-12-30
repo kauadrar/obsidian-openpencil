@@ -7,7 +7,7 @@ import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { pngFormat } from '@open-pencil/core/io'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { createPresentSessionState, setSessionVariableMode } from '../src/editor/prototype/present/runtime.ts'
-import { projectSessionGraph } from '../src/editor/prototype/present/session-graph.ts'
+import { presentVariableValues, projectSessionGraph } from '../src/editor/prototype/present/session-graph.ts'
 
 const color = (r, g, b) => ({ r, g, b, a: 1 })
 const paint = (value) => ({ type: 'SOLID', color: value, opacity: 1, visible: true })
@@ -100,4 +100,24 @@ test('Present paints each state change, on a renderer that has already painted t
   session.variables[doc.isOpen] = false
   session.instanceOverrides.set(doc.swap, doc.a)
   assert.deepEqual(await painted(), { surface: BLACK, badge: BLACK, button: RED, wide: BLACK })
+})
+
+test('state reports each variable as the current frame shows it in the active mode', async () => {
+  const doc = await reopened()
+  const surface = [...doc.graph.variables.values()].find((v) => v.name === 'surface').id
+  const session = createPresentSessionState(doc.graph)
+  const reported = () => presentVariableValues(doc.graph, doc.start, session)[surface]
+
+  assert.equal(reported(), '#FFFFFF')
+  setSessionVariableMode(session, doc.collection, doc.dark, doc.start)
+  assert.equal(reported(), '#000000')
+
+  // A value written this session wins in every mode.
+  session.variables[surface] = '#FF0000'
+  session.assignedVariables.add(surface)
+  assert.equal(reported(), '#FF0000')
+
+  // A mode the document sets on the frame counts too.
+  doc.graph.updateNode(doc.start, { variableModes: { [doc.collection]: doc.dark } })
+  assert.equal(presentVariableValues(doc.graph, doc.start, createPresentSessionState(doc.graph))[surface], '#000000')
 })

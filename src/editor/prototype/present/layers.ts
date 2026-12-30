@@ -54,6 +54,16 @@ export function pinShift(pin: PinnedNode, scroll: ScrollOffset): { x: number; y:
   }
 }
 
+/** The pinned node `nodeId` is, or sits inside. */
+export function pinFor(graph: SceneGraph, pins: readonly PinnedNode[], nodeId: string): PinnedNode | undefined {
+  for (let node = graph.getNode(nodeId); node; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
+    const id = node.id
+    const pin = pins.find((candidate) => candidate.nodeId === id)
+    if (pin) return pin
+  }
+  return undefined
+}
+
 /** The shift of `nodeId`: that of the pinned node it is, or sits inside. */
 export function nodeShift(
   graph: SceneGraph,
@@ -61,12 +71,8 @@ export function nodeShift(
   nodeId: string,
   scroll: ScrollOffset,
 ): { x: number; y: number } {
-  for (let node = graph.getNode(nodeId); node; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
-    const id = node.id
-    const pin = pins.find((candidate) => candidate.nodeId === id)
-    if (pin) return pinShift(pin, scroll)
-  }
-  return { x: 0, y: 0 }
+  const pin = pinFor(graph, pins, nodeId)
+  return pin ? pinShift(pin, scroll) : { x: 0, y: 0 }
 }
 
 export interface FrameLayer {
@@ -78,17 +84,18 @@ export interface FrameLayer {
 }
 
 /**
- * The images to stack for a frame at `scroll`, bottom first. Only the nodes that pinning is holding
- * (`lifted`) paint on top; everything else stays in the frame image, in design paint order.
+ * The images to stack for a frame at `scroll`, bottom first. `lifted` nodes paint on top: every FIXED
+ * node of a frame that scrolls, also before it has moved, and a STICKY node while it is stuck.
+ * Everything else stays in the frame image, in design paint order.
  */
 export function frameLayers(
   pins: readonly PinnedNode[],
   scroll: ScrollOffset,
+  scrolls: boolean,
 ): { split: boolean; lifted: string[]; layers: FrameLayer[] } {
   const moved = pins.flatMap((pin) => {
     const shift = pinShift(pin, scroll)
-    // A FIXED node stays on top for the whole scroll, also where docking brings it back to its stored place.
-    const held = pin.behavior === 'FIXED' && (scroll.x !== 0 || scroll.y !== 0)
+    const held = pin.behavior === 'FIXED' && scrolls
     return held || shift.x !== 0 || shift.y !== 0 ? [{ nodeId: pin.nodeId, ...shift }] : []
   })
   return {
@@ -106,7 +113,7 @@ export function liftableSets(pins: readonly PinnedNode[]): string[][] {
   const sets = new Map<string, string[]>()
   for (const x of past(sticky.map((pin) => pin.x))) {
     for (const y of past(sticky.map((pin) => pin.y))) {
-      const { lifted } = frameLayers(pins, { x, y })
+      const { lifted } = frameLayers(pins, { x, y }, true)
       if (lifted.length > 0) sets.set(lifted.join(' '), lifted)
     }
   }

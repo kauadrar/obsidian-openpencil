@@ -716,3 +716,14 @@ test('a tap that only scrolls the frame counts as moved (SCROLL_TO)', async () =
   assert.equal(navMoved(start, setFrameScroll(start, '0:1', { x: 0, y: 776 })), true)
   assert.equal(navMoved(start, setFrameScroll(start, '0:1', { x: 0, y: 0 })), false)
 })
+
+test('a trigger field that does not apply to the trigger is refused, not dropped', () => {
+  const fields = { delayMs: ['AFTER_DELAY', 5], key: ['KEY', 'a'], scrollAxis: ['ON_SCROLL', 'VERTICAL'], scrollThresholdPx: ['ON_SCROLL', 100] }
+  for (const [field, [owner, value]] of Object.entries(fields)) {
+    for (const type of ['ON_CLICK', 'AFTER_DELAY', 'KEY', 'ON_SCROLL']) {
+      const trigger = { type, ...(type === 'KEY' ? { key: 'a' } : {}), [field]: value }
+      if (type === owner) assert.equal(validateTrigger(trigger)[field], value)
+      else assert.throws(() => validateTrigger(trigger), /BAD_TRIGGER/, `${field} on ${type}`)
+    }
+  }
+})
