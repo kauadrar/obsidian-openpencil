@@ -3112,12 +3112,7 @@
 .op-shell .op-present-controls button:hover, .op-shell .op-present-controls select:hover { background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }
 .op-shell .op-present-controls button:focus-visible, .op-shell .op-present-controls select:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }
 
-/* Agent edit marker (spec 56 v4 — discreet Claude terracotta orbiting ring + soft sheen + bare 2-star sparkle) */
-@property --op-agent-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
+/* Agent edit marker (spec 56 v5 — static 1px Claude terracotta border + soft sheen + bare 2-star sparkle) */
 
 .op-shell {
   --op-agent-accent: #d97757;
@@ -3169,7 +3164,7 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 1.5px solid var(--op-agent-accent);
+  border: 1px solid var(--op-agent-accent);
   pointer-events: none;
   box-sizing: border-box;
 }
@@ -3185,34 +3180,6 @@
   pointer-events: none;
   z-index: -1;
   animation: op-agent-halo-breathe 2.8s ease-in-out infinite;
-}
-@supports (background: conic-gradient(from 0deg, red, blue)) and ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
-  .op-shell .op-agent-outline {
-    border: none;
-  }
-  .op-shell .op-agent-outline::after {
-    content: '';
-    position: absolute;
-    inset: -1px;
-    border-radius: inherit;
-    padding: 1.5px;
-    background: conic-gradient(
-      from var(--op-agent-angle),
-      var(--op-agent-accent-2) 0deg,
-      var(--op-agent-accent) 75deg,
-      var(--op-agent-accent-3) 120deg,
-      var(--op-agent-ring-core) 148deg,
-      var(--op-agent-accent-4) 190deg,
-      var(--op-agent-accent) 265deg,
-      var(--op-agent-accent-2) 360deg
-    );
-    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    mask-composite: exclude;
-    pointer-events: none;
-    animation: op-agent-ring-spin 3.2s linear infinite;
-  }
 }
 .op-shell .op-agent-clip {
   position: absolute;
@@ -3325,9 +3292,6 @@
   animation: op-agent-sparkle-pulse 1.9s ease-in-out infinite;
 }
 
-@keyframes op-agent-ring-spin {
-  to { --op-agent-angle: 360deg; }
-}
 @keyframes op-agent-halo-breathe {
   0%, 100% { opacity: var(--op-agent-halo-min); }
   50% { opacity: var(--op-agent-halo-max); }
@@ -3346,11 +3310,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .op-shell .op-agent-outline {
-    border: 1.5px solid var(--op-agent-accent);
-  }
   .op-shell .op-agent-outline::before,
-  .op-shell .op-agent-outline::after,
   .op-shell .op-agent-glow,
   .op-shell .op-agent-shimmer {
     display: none;
