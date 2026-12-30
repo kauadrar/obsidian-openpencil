@@ -597,6 +597,7 @@ export default class OpenPencilPlugin extends Plugin {
         // The installed fonts, so a headless tool lists and renders them too (spec 49).
         mod.setHostFonts(await this.systemFonts(), (path) => this.readFontFile(path))
         const result = await mod.executeHeadlessTool(raw, ext, command, args, {
+          documentPath: file.path,
           documentName: file.basename,
           readLibraryFile: (libraryPath) => this.readLibraryFile(libraryPath),
         })

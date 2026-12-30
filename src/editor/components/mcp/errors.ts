@@ -15,8 +15,11 @@ export type ComponentMcpErrorCode =
   | 'LIBRARY_REVISION_CONFLICT'
   | 'LIBRARY_INTEGRITY_ERROR'
   | 'LIBRARY_ASSET_MISSING'
+  | 'LIBRARY_NO_ASSETS'
   | 'BEHAVIOUR_VALUE_UNKNOWN'
   | 'BEHAVIOUR_SLOT_UNKNOWN'
+  | 'BEHAVIOUR_STATE_AMBIGUOUS'
+  | 'BEHAVIOUR_SCAFFOLD_FAILED'
 
 export interface ComponentMcpErrorOptions {
   retryable?: boolean
@@ -145,7 +148,7 @@ export function assertNoReplacedIds(docKey: ReplacedIdDocKey, ids: readonly stri
 /**
  * FNV-1a 32-bit digest for deterministic plan tokens (Node & browser safe, no node:crypto import).
  */
-function fnv1aHex(input: string): string {
+export function fnv1aHex(input: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < input.length; i++) {
     hash ^= input.charCodeAt(i)

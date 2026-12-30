@@ -61,7 +61,10 @@ import {
 } from './tokens/mcp/handle.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
 import { executeComponentMcpCommand, isComponentMcpCommand, type ComponentMcpContext } from './components/mcp/handle.ts'
-import { registerComponentMcpTools } from './components/mcp/tools.ts'
+import {
+  ENHANCED_CORE_COMPONENT_TOOLS,
+  registerComponentMcpTools,
+} from './components/mcp/tools.ts'
 import { clearReplacedIds, findReplacedIdInArgs } from './components/mcp/errors.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
@@ -502,7 +505,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
 
   registerTools(patchedServer, {
     policy: {
-      disabledTools: [...ENHANCED_CORE_TOKEN_TOOLS],
+      disabledTools: [...ENHANCED_CORE_TOKEN_TOOLS, ...ENHANCED_CORE_COMPONENT_TOOLS],
       allowEval: false,
       scope: 'document',
     },
