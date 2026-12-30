@@ -198,6 +198,16 @@ const FLOAT_FIELDS = new Set<string>([
   'gridColumnGap',
 ])
 
+/** The paths `allowedVariableTypesForField` accepts, as the tool descriptions list them. N is the paint or effect index. */
+export const BIND_FIELD_PATHS =
+  'COLOR: fills/N/color, strokes/N/color, effects/N/color. ' +
+  `FLOAT: ${[...FLOAT_FIELDS].join(', ')}, effects/N/radius, effects/N/spread, effects/N/offsetX, effects/N/offsetY. ` +
+  'STRING: fontFamily. STRING or FLOAT: text. BOOLEAN or STRING: visible.'
+
+function unknownFieldReason(field: string): string {
+  return clampReason(`Unsupported bind field "${field}". For a solid fill use "fills/0/color"; the tool description lists every field.`)
+}
+
 export function allowedVariableTypesForField(field: string): VariableType[] | null {
   if (COLOR_FIELD_RE.test(field)) return ['COLOR']
   if (FLOAT_FIELDS.has(field) || EFFECT_FLOAT_FIELD_RE.test(field)) return ['FLOAT']
@@ -450,7 +460,7 @@ export function execBindVariable(
 
   const allowedTypes = allowedVariableTypesForField(field)
   if (!allowedTypes) {
-    const reason = clampReason(`Unknown binding field "${field}"`)
+    const reason = unknownFieldReason(field)
     return { ok: false, code: 'UNKNOWN_FIELD' as const, error: reason, message: reason }
   }
   const variable = resolveVariableByIdOrName(graph, variableId)
@@ -620,7 +630,7 @@ export function execBatchBindVariables(
 
     const allowedTypes = allowedVariableTypesForField(field)
     if (!allowedTypes) {
-      pushError(i, nodeId, field, 'UNKNOWN_FIELD', `Unsupported bind field "${field}"`)
+      pushError(i, nodeId, field, 'UNKNOWN_FIELD', unknownFieldReason(field))
       continue
     }
 

@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import { VARIABLE_TYPES } from '@open-pencil/scene-graph'
 import * as v from 'valibot'
+import { BIND_FIELD_PATHS } from './bind.ts'
 import { ENHANCED_SELECTION_TOOLS, SELECTION_MCP_TOOLS } from './selection.ts'
 import { ANALYZE_SPACING_DESCRIPTION, ANALYZE_SPACING_SCHEMA } from '../../../stdio/spec62/tools.ts'
 
@@ -179,7 +180,8 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     name: 'bind_variable',
     mutates: true,
     description:
-      'Bind a variable to a node property, unbind with variable_id: null, or bind composite textStyle atomically with field "textStyle" and value object of text subfields.',
+      'Bind a variable to a node property, unbind with variable_id: null, or bind composite textStyle atomically with field "textStyle" and value object of text subfields. Accepted field paths: ' +
+      BIND_FIELD_PATHS,
     schema: v.strictObject({
       ...commonDocArgs,
       node_id: v.string(),
@@ -194,7 +196,8 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     name: 'batch_bind_variables',
     mutates: true,
     description:
-      'Bind or unbind up to 10,000 variable-to-field operations atomically in one undo step. Supports composite field "textStyle" with object value. On rejection returns BATCH_VALIDATION_FAILED with sorted per-op errors. Supports dry_run (default false).',
+      'Bind or unbind up to 10,000 variable-to-field operations atomically in one undo step. Supports composite field "textStyle" with object value. On rejection returns BATCH_VALIDATION_FAILED with sorted per-op errors. Supports dry_run (default false). Accepted field paths, besides textStyle: ' +
+      BIND_FIELD_PATHS,
     schema: v.strictObject({
       ...commonDocArgs,
       operations: v.array(

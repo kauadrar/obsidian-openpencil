@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createDocumentGraph } from '@open-pencil/core'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
+import { allowedVariableTypesForField } from '../src/editor/tokens/mcp/bind.ts'
 import { executeTokensTool } from '../src/editor/tokens/mcp/handle.ts'
 import { TOKENS_MCP_TOOLS, ENHANCED_CORE_TOKEN_TOOLS } from '../src/editor/tokens/mcp/tools.ts'
 import {
@@ -330,4 +331,23 @@ test('AC-66-21: enhanced tool schemas expose all Spec 66 fields', () => {
   // Empty ids array is valid per R2 (no minLength constraint)
   const emptyCheck = setSelSchema['~standard'].validate({ ids: [] })
   assert.equal(emptyCheck.issues, undefined)
+})
+
+test('bind_variable lists its field paths and UNKNOWN_FIELD points to the fill path', async () => {
+  const { run, graph, page } = makeEnv()
+  const node = graph.createNode('RECTANGLE', page.id, { name: 'R' })
+  for (const name of ['bind_variable', 'batch_bind_variables']) {
+    const { description } = TOKENS_MCP_TOOLS.find((tool) => tool.name === name)
+    const listed = description.slice(description.indexOf('Accepted field paths'))
+    for (const path of ['fills/N/color', 'strokes/N/color', 'effects/N/radius', 'cornerRadius', 'fontFamily', 'visible']) {
+      assert.ok(listed.includes(path), `${name} lists ${path}`)
+    }
+    const floats = listed.match(/FLOAT: (.*?)\. STRING/)[1].split(', ')
+    for (const field of floats) assert.deepEqual(allowedVariableTypesForField(field.replace('/N/', '/0/')), ['FLOAT'], field)
+  }
+  const single = await run('bind_variable', { node_id: node.id, field: 'fill', variable_id: 'x' })
+  assert.equal(single.code, 'UNKNOWN_FIELD')
+  assert.match(single.error, /"fills\/0\/color"/)
+  const batch = await run('batch_bind_variables', { operations: [{ node_id: node.id, field: 'fill', variable_id: 'x' }] })
+  assert.match(batch.errors[0].message ?? batch.errors[0].reason, /"fills\/0\/color"/)
 })
