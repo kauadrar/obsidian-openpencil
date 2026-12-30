@@ -4,17 +4,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { makeTempDir, removeTempDir } from './support/temp-dir.mjs'
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ready = fs.existsSync(path.join(repo, 'build/stdio-payload.js'))
 
 /** Bundles src/unpack.ts into a real module file, with Obsidian's normalizePath stubbed. Returns its path. */
 async function bundleUnpack() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unpack-mod-'))
+  const dir = makeTempDir('unpack-mod-')
   const outfile = path.join(dir, 'unpack.mjs')
   await build({
     entryPoints: [path.join(repo, 'src/unpack.ts')],
@@ -61,19 +61,23 @@ function diskAdapter(root) {
 
 test('the stdio payload unpacks into bin/ and data/, byte for byte, and a second run leaves it alone', { skip: !ready && 'run npm run build first' }, async () => {
   const mod = await import(pathToFileURL(await bundleUnpack()).href)
-  const plugin = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-fresh-'))
-  const adapter = diskAdapter(plugin)
-  await mod.ensureStdioUnpacked(adapter, plugin)
-  for (const f of ['bin/openpencil-mcp.mjs', 'bin/taffy.wasm', 'data/patch.json', 'data/mdn-data/css/at-rules.json']) {
-    assert.ok(fs.existsSync(path.join(plugin, f)), `${f} is unpacked`)
-    assert.ok(fs.readFileSync(path.join(plugin, f)).equals(fs.readFileSync(path.join(repo, f))), `${f} matches the built file`)
+  const plugin = makeTempDir('plugin-fresh-')
+  try {
+    const adapter = diskAdapter(plugin)
+    await mod.ensureStdioUnpacked(adapter, plugin)
+    for (const f of ['bin/openpencil-mcp.mjs', 'bin/taffy.wasm', 'data/patch.json', 'data/mdn-data/css/at-rules.json']) {
+      assert.ok(fs.existsSync(path.join(plugin, f)), `${f} is unpacked`)
+      assert.ok(fs.readFileSync(path.join(plugin, f)).equals(fs.readFileSync(path.join(repo, f))), `${f} matches the built file`)
+    }
+    const marker = fs.readFileSync(path.join(plugin, 'bin/.payload-id'), 'utf8')
+    const stamp = fs.statSync(path.join(plugin, 'bin/openpencil-mcp.mjs')).mtimeMs
+    await new Promise((r) => setTimeout(r, 20))
+    await mod.ensureStdioUnpacked(adapter, plugin)
+    assert.equal(fs.readFileSync(path.join(plugin, 'bin/.payload-id'), 'utf8'), marker)
+    assert.equal(fs.statSync(path.join(plugin, 'bin/openpencil-mcp.mjs')).mtimeMs, stamp, 'a second run leaves the files alone')
+  } finally {
+    removeTempDir(plugin)
   }
-  const marker = fs.readFileSync(path.join(plugin, 'bin/.payload-id'), 'utf8')
-  const stamp = fs.statSync(path.join(plugin, 'bin/openpencil-mcp.mjs')).mtimeMs
-  await new Promise((r) => setTimeout(r, 20))
-  await mod.ensureStdioUnpacked(adapter, plugin)
-  assert.equal(fs.readFileSync(path.join(plugin, 'bin/.payload-id'), 'utf8'), marker)
-  assert.equal(fs.statSync(path.join(plugin, 'bin/openpencil-mcp.mjs')).mtimeMs, stamp, 'a second run leaves the files alone')
 })
 
 test('a payload path that tries to leave the folder is refused', async () => {

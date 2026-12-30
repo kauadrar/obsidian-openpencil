@@ -2,17 +2,17 @@
 // in, and a session that talks to it over stdin/stdout. The bin derives its vault from its own location, so the vault
 // here is the real layout, not a --root flag. Needs `npm run build:stdio` first.
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { makeTempDir, trackChild } from './temp-dir.mjs'
 
 export const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
 /** A new vault with the built bin under its plugin folder. Returns the vault root and the bin's path. */
 export function pluginVault() {
-  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'op-vault-'))
+  const vault = makeTempDir('op-vault-')
   const plugin = path.join(vault, '.obsidian', 'plugins', 'openpencil')
   fs.mkdirSync(plugin, { recursive: true })
   fs.cpSync(path.join(repo, 'bin'), path.join(plugin, 'bin'), { recursive: true })
@@ -34,7 +34,7 @@ export function freePort() {
 
 /** Starts the bin and returns a `call(method, params)` that resolves with the JSON-RPC reply, plus `stop()`. */
 export function startBin(bin, port) {
-  const p = spawn(process.execPath, [bin, '--port', String(port)], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const p = trackChild(spawn(process.execPath, [bin, '--port', String(port)], { stdio: ['pipe', 'pipe', 'pipe'] }))
   let buf = ''
   let id = 0
   const waiters = new Map()
