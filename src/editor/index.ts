@@ -51,10 +51,24 @@ import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpCon
 import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
-import { notifyAgentEdit, notifyMcpEdit } from './agent-edit/store'
+import {
+  AGENT_EDIT_CSS_VARS,
+  buildAgentEditColorVars,
+  isAgentEditAnimationEnabled,
+  notifyAgentEdit,
+  notifyMcpEdit,
+  setAgentEditAnimationEnabled,
+} from './agent-edit/store'
 import { collectMcpNodeIds } from './agent-edit/timing'
 
-export { notifyAgentEdit, notifyMcpEdit }
+export {
+  AGENT_EDIT_CSS_VARS,
+  buildAgentEditColorVars,
+  isAgentEditAnimationEnabled,
+  notifyAgentEdit,
+  notifyMcpEdit,
+  setAgentEditAnimationEnabled,
+}
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -293,8 +307,22 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
         })
     },
   })
+  const applyAgentEditStyles = (color: string) => {
+    const shellEl = el.querySelector('.op-shell') as HTMLElement | null
+    if (!shellEl) return
+    const vars = buildAgentEditColorVars(color)
+    for (const key of AGENT_EDIT_CSS_VARS) {
+      const value = vars[key]
+      if (value) shellEl.style.setProperty(key, value)
+      else shellEl.style.removeProperty(key)
+    }
+  }
   const app: VueApp = createApp(Root)
   app.mount(el)
+  if (opts.initialSettings) {
+    setAgentEditAnimationEnabled(opts.initialSettings.agentEditAnimationEnabled)
+    applyAgentEditStyles(opts.initialSettings.agentEditHighlightColor)
+  }
   registerPresentOpener(editor, () => shellRef.value?.runCommand('app.present'))
 
   const exportFig = async (documentName?: string) =>
@@ -316,6 +344,8 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       editor.state.snappingPreferences.pixelGrid = next.snapToPixelGrid
       zoomSpeed.value = next.zoomSpeed
       iconifyImport.value = next.iconifyImport
+      setAgentEditAnimationEnabled(next.agentEditAnimationEnabled)
+      applyAgentEditStyles(next.agentEditHighlightColor)
     },
     canWrite,
     async exportNative(documentName) {

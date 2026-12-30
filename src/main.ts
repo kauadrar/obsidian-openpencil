@@ -1115,6 +1115,39 @@ class OpenPencilSettingTab extends PluginSettingTab {
         }),
       )
 
+    new Setting(containerEl)
+      .setName('MCP agent edit animation')
+      .setDesc('Show an animated highlight around components while an MCP agent edits them.')
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.agentEditAnimationEnabled).onChange((value) => {
+          void this.plugin.updateSettings({ agentEditAnimationEnabled: value })
+        }),
+      )
+
+    const defaultHighlightHex = document.body.classList.contains('theme-light') ? '#9d174d' : '#c0267a'
+    const highlightSetting = new Setting(containerEl)
+      .setName('MCP agent highlight color')
+      .setDesc('Color of the outline, glow, and sparkle icon for MCP edits. Leave default for dark magenta.')
+    let pickerRef: { setValue(value: string): unknown } | null = null
+    highlightSetting.addColorPicker((picker) => {
+      pickerRef = picker
+      picker
+        .setValue(this.plugin.settings.agentEditHighlightColor || defaultHighlightHex)
+        .onChange((value) => {
+          void this.plugin.updateSettings({ agentEditHighlightColor: value })
+        })
+    })
+    highlightSetting.addExtraButton((btn) =>
+      btn
+        .setIcon('reset')
+        .setTooltip('Reset to default dark magenta')
+        .onClick(() => {
+          void this.plugin.updateSettings({ agentEditHighlightColor: '' }).then(() => {
+            pickerRef?.setValue(defaultHighlightHex)
+          })
+        }),
+    )
+
     containerEl.createEl('h3', { text: 'MCP Server' })
 
     if (!Platform.isDesktopApp) {

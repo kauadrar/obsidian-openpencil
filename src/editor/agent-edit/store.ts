@@ -30,6 +30,66 @@ interface DocumentBucket {
 const stringBuckets = new Map<string, DocumentBucket>()
 const objectIds = new WeakMap<object, string>()
 let nextObjectId = 1
+let animationEnabled = true
+
+export function isAgentEditAnimationEnabled(): boolean {
+  return animationEnabled
+}
+
+export function setAgentEditAnimationEnabled(enabled: boolean): void {
+  const next = Boolean(enabled)
+  if (animationEnabled === next) return
+  animationEnabled = next
+  if (!animationEnabled) {
+    for (const [key, bucket] of [...stringBuckets.entries()]) {
+      if (bucket.entries.size === 0) continue
+      bucket.entries.clear()
+      emit(bucket)
+      if (bucket.listeners.size === 0) stringBuckets.delete(key)
+    }
+  }
+}
+
+export const AGENT_EDIT_CSS_VARS = [
+  '--op-agent-accent',
+  '--op-agent-accent-2',
+  '--op-agent-accent-3',
+  '--op-agent-accent-4',
+  '--op-agent-accent-light',
+  '--op-agent-halo',
+  '--op-agent-ring-core',
+  '--op-agent-shimmer-b',
+] as const
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)))
+}
+
+function mixChannel(a: number, b: number, t: number): number {
+  return clampByte(a + (b - a) * t)
+}
+
+/**
+ * Derives the `--op-agent-*` CSS custom property overrides for a custom `#rrggbb` highlight color.
+ * Returns `{}` for empty or invalid input so theme defaults apply.
+ */
+export function buildAgentEditColorVars(hex: string): Record<string, string> {
+  const trimmed = hex.trim().toLowerCase()
+  if (!/^#[0-9a-f]{6}$/.test(trimmed)) return {}
+  const r = Number.parseInt(trimmed.slice(1, 3), 16)
+  const g = Number.parseInt(trimmed.slice(3, 5), 16)
+  const b = Number.parseInt(trimmed.slice(5, 7), 16)
+  return {
+    '--op-agent-accent': trimmed,
+    '--op-agent-accent-2': `rgb(${mixChannel(r, 0, 0.22)}, ${mixChannel(g, 0, 0.22)}, ${mixChannel(b, 0, 0.22)})`,
+    '--op-agent-accent-3': `rgb(${mixChannel(r, 255, 0.14)}, ${mixChannel(g, 255, 0.14)}, ${mixChannel(b, 255, 0.14)})`,
+    '--op-agent-accent-4': `rgb(${mixChannel(r, 255, 0.24)}, ${mixChannel(g, 255, 0.24)}, ${mixChannel(b, 255, 0.24)})`,
+    '--op-agent-accent-light': `rgba(${r}, ${g}, ${b}, 0.22)`,
+    '--op-agent-halo': `rgba(${r}, ${g}, ${b}, 0.30)`,
+    '--op-agent-ring-core': `rgba(${mixChannel(r, 255, 0.86)}, ${mixChannel(g, 255, 0.86)}, ${mixChannel(b, 255, 0.86)}, 0.92)`,
+    '--op-agent-shimmer-b': `rgba(${r}, ${g}, ${b}, 0.24)`,
+  }
+}
 
 function resolveKey(documentId: string | object): string {
   if (typeof documentId === 'string') return documentId
@@ -57,6 +117,7 @@ function emit(bucket: DocumentBucket): void {
 }
 
 export function notifyAgentEdit(event: AgentEditEvent): void {
+  if (!animationEnabled) return
   const ids = event.nodeIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
   if (ids.length === 0) return
 

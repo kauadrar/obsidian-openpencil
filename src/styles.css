@@ -3262,9 +3262,9 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(157, 23, 77, 0.22) 22%,
+    var(--op-agent-shimmer-b) 22%,
     var(--op-agent-shimmer-a) 50%,
-    rgba(157, 23, 77, 0.22) 78%,
+    var(--op-agent-shimmer-b) 78%,
     transparent 100%
   );
   opacity: 0.95;
@@ -3273,9 +3273,9 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(157, 23, 77, 0.18) 32%,
+    var(--op-agent-shimmer-b) 32%,
     rgba(255, 255, 255, 0.68) 50%,
-    rgba(157, 23, 77, 0.18) 68%,
+    var(--op-agent-shimmer-b) 68%,
     transparent 100%
   );
   opacity: 0.8;

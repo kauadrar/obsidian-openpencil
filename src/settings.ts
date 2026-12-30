@@ -6,6 +6,10 @@ export interface OpenPencilSettings {
   /** Whether the Insert icon popover searches and fetches icons from Iconify (needs internet access). */
   iconifyImport: boolean
   mcpPort: number
+  /** Whether to show an animated highlight around nodes while an MCP agent edits them. */
+  agentEditAnimationEnabled: boolean
+  /** Custom `#rrggbb` color for the MCP agent edit highlight, or `''` for the theme default dark magenta. */
+  agentEditHighlightColor: string
 }
 
 export const DEFAULT_MCP_PORT = 3978
@@ -17,6 +21,17 @@ export const DEFAULT_SETTINGS: OpenPencilSettings = {
   zoomSpeed: 1,
   iconifyImport: true,
   mcpPort: DEFAULT_MCP_PORT,
+  agentEditAnimationEnabled: true,
+  agentEditHighlightColor: '',
+}
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+/** Normalizes a `#rrggbb` hex string to lowercase, returning `''` for empty or invalid values. */
+export function normalizeHexColor(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toLowerCase() : ''
 }
 
 export function sanitizeSettings(raw: unknown): OpenPencilSettings {
@@ -36,5 +51,10 @@ export function sanitizeSettings(raw: unknown): OpenPencilSettings {
     zoomSpeed: zoom,
     iconifyImport: typeof obj.iconifyImport === 'boolean' ? obj.iconifyImport : DEFAULT_SETTINGS.iconifyImport,
     mcpPort,
+    agentEditAnimationEnabled:
+      typeof obj.agentEditAnimationEnabled === 'boolean'
+        ? obj.agentEditAnimationEnabled
+        : DEFAULT_SETTINGS.agentEditAnimationEnabled,
+    agentEditHighlightColor: normalizeHexColor(obj.agentEditHighlightColor),
   }
 }
