@@ -14,6 +14,7 @@ import {
   normalizeHexToSolidPaint,
   SPEC62_MCP_TOOLS,
 } from '../src/stdio/spec62/index.ts'
+import { executeTokensTool } from '../src/editor/tokens/mcp/handle.ts'
 
 // Deterministic fake measurer for R1 unit tests so bounds recompute is exact without system fonts.
 function withFakeMeasurer(fn) {
@@ -453,5 +454,30 @@ test('R6: spec62_* aliases share exact schema object references and deprecated p
       def.description.startsWith(`Deprecated alias of ${primaryName}. Identical behavior.`),
       `${aliasName} description must start with deprecation prefix`,
     )
+  }
+})
+
+test('R5: fractional spacing and radii are rounded to 2 decimals on the primary and alias routes', async () => {
+  const graph = createDocumentGraph('design', 'light')
+  const page = graph.getPages()[0]
+  graph.createNode('FRAME', page.id, {
+    layoutMode: 'HORIZONTAL',
+    layoutWrap: 'WRAP',
+    itemSpacing: 3.5999999046325684,
+    counterAxisSpacing: 7.123456,
+    paddingTop: 10.006,
+    paddingLeft: 10.0099,
+    cornerRadius: 4.4444,
+  })
+  const figma = new FigmaAPI(graph)
+
+  const primary = await executeTokensTool(graph, figma, 'analyze_spacing', {}, { pageId: page.id })
+  const alias = await executeSpec62Command(figma, 'spec62_analyze_spacing', {}, { graph })
+
+  for (const result of [primary, alias]) {
+    assert.deepEqual(result.gaps.map((g) => g.value).sort(), [3.6, 7.12])
+    assert.deepEqual(result.paddings.map((p) => [p.value, p.count]), [[10.01, 2]])
+    assert.deepEqual(result.spacing.values, [3.6, 7.12, 10.01])
+    assert.deepEqual(result.radii.values, [4.44])
   }
 })
