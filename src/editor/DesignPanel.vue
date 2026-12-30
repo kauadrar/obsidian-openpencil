@@ -440,7 +440,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
           title="Preview (⌥⌘↵)"
           aria-label="Preview"
           @click="togglePreview()"
-        >▷ Preview</button>
+        ><svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M3 2l7 4-7 4V2z" /></svg><span>Preview</span></button>
         <button
           v-if="openPresent"
           type="button"
@@ -448,7 +448,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
           title="Present (⇧⌘↵)"
           aria-label="Present"
           @click="openPresent()"
-        >▶ Present</button>
+        ><svg width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 1.75l7.25 4.25L3 10.25V1.75z" /></svg><span>Present</span></button>
       </div>
     </div>
     <PrototypePanel v-if="panelTab === 'prototype'" />

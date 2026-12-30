@@ -633,7 +633,10 @@ class DesignView extends FileView {
     const paletteHint = Platform.isMacOS ? '⌘K' : 'Ctrl+K'
     const previewHint = Platform.isMacOS ? '⌥⌘↵' : 'Ctrl+Alt+Enter'
     const saveHint = Platform.isMacOS ? '⌘S' : 'Ctrl+S'
-    menu.addSeparator()
+    const existingItems = (menu as { items?: unknown[] }).items
+    if (!Array.isArray(existingItems) || existingItems.length > 0) {
+      menu.addSeparator()
+    }
     menu.addItem((item) => {
       item
         .setTitle(menuTitle('Command palette…', paletteHint))

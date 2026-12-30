@@ -2851,6 +2851,10 @@
 .op-shell .op-preview-pill-reset:hover {
   background: var(--op-hover);
 }
+.op-shell .op-preview-pill-reset:focus-visible {
+  outline: 2px solid var(--op-accent);
+  outline-offset: 1px;
+}
 .op-shell .op-preview-pill-close {
   display: inline-flex;
   align-items: center;
@@ -2867,6 +2871,10 @@
 .op-shell .op-preview-pill-close:hover {
   background: var(--op-hover);
   color: var(--op-text);
+}
+.op-shell .op-preview-pill-close:focus-visible {
+  outline: 2px solid var(--op-accent);
+  outline-offset: 1px;
 }
 
 /* Command palette (spec 51) */
@@ -2910,6 +2918,13 @@
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+.op-shell .op-cmdk-back button:hover {
+  background: var(--op-hover);
+}
+.op-shell .op-cmdk-back button:focus-visible {
+  outline: 2px solid var(--op-accent);
+  outline-offset: 1px;
 }
 .op-shell .op-cmdk-search-wrap {
   display: flex;
@@ -3003,6 +3018,8 @@
 .op-shell .op-design-tab-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .op-shell .op-design-header-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .op-shell button.op-design-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--op-text-muted); font: inherit; font-size: 11px; padding: 13px 0 11px; cursor: pointer; white-space: nowrap; }
+.op-shell button.op-design-tab:hover { color: var(--op-text); }
+.op-shell button.op-design-tab:focus-visible { outline: 2px solid var(--op-accent); outline-offset: -2px; border-radius: 3px; }
 .op-shell button.op-design-tab.is-active { color: var(--op-text); border-bottom-color: var(--op-accent); }
 .op-shell .op-proto-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
 .op-shell .op-proto-svg { position: absolute; inset: 0; overflow: visible; }
@@ -3017,12 +3034,52 @@
 .op-shell .op-proto-head { display: flex; align-items: center; justify-content: space-between; }
 .op-shell .op-proto-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--op-border); border-radius: 6px; background: var(--op-bg-raised); }
 .op-shell .op-proto-card-row { display: flex; align-items: end; gap: 6px; }
-.op-shell .op-proto-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--op-text-muted); flex: 1 1 auto; }
-.op-shell .op-proto-field select, .op-shell .op-proto-field input { height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-proto-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 11px; color: var(--op-text-muted); flex: 1 1 auto; }
+.op-shell .op-proto-field select, .op-shell .op-proto-field input { height: 26px; min-width: 0; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-proto-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 22px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23a0a0a0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 12px 12px;
+}
+.theme-light .op-shell .op-proto-field select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%236b6b6b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
+.op-shell .op-proto-field select option { background: var(--op-bg-raised); color: var(--op-text); }
+.op-shell .op-proto-field select:hover, .op-shell .op-proto-field input:hover { border-color: var(--op-text-muted); }
+.op-shell .op-proto-field select:focus-visible, .op-shell .op-proto-field input:focus-visible { outline: 2px solid var(--op-accent); outline-offset: -1px; border-color: var(--op-accent); }
 .op-shell .op-proto-missing { color: #e03e3e; font-size: 11px; }
-.op-shell .op-proto-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--op-text); }
+.op-shell .op-proto-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--op-text); cursor: pointer; }
+.op-shell .op-proto-check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--op-border);
+  border-radius: 3px;
+  background: var(--op-bg);
+  cursor: pointer;
+}
+.op-shell .op-proto-check input[type="checkbox"]:hover { border-color: var(--op-text-muted); }
+.op-shell .op-proto-check input[type="checkbox"]:checked {
+  border-color: var(--op-accent);
+  background-color: var(--op-accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none' stroke='%23ffffff' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5.2l2 2 4-4.2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+}
+.op-shell .op-proto-check input[type="checkbox"]:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }
 .op-shell .op-proto-flow-row { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
-.op-shell .op-proto-flow-name { flex: 1 1 auto; height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-proto-flow-name { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-proto-flow-name:hover { border-color: var(--op-text-muted); }
+.op-shell .op-proto-flow-name:focus-visible { outline: 2px solid var(--op-accent); outline-offset: -1px; border-color: var(--op-accent); }
 .op-shell .op-present-root { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; overflow: auto; }
 .op-shell .op-present-stage { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
 .op-shell .op-present-stage:not(.is-actual) .op-present-frame { max-width: 100%; max-height: 100%; }
@@ -3041,3 +3098,16 @@
 .op-shell .op-present-controls.is-hidden { opacity: 0; }
 .op-shell .op-present-controls:hover { opacity: 1; }
 .op-shell .op-present-controls button, .op-shell .op-present-controls select { height: 26px; padding: 0 8px; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; background: transparent; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+.op-shell .op-present-controls select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 24px;
+  background-color: rgba(255, 255, 255, 0.1);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 12px 12px;
+}
+.op-shell .op-present-controls select option { background: #1e1e1e; color: #fff; }
+.op-shell .op-present-controls button:hover, .op-shell .op-present-controls select:hover { background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }
+.op-shell .op-present-controls button:focus-visible, .op-shell .op-present-controls select:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }

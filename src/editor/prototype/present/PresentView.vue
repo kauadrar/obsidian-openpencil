@@ -254,25 +254,39 @@ function onKeydown(event: KeyboardEvent) {
     if (res.exit) emit('close')
     return
   }
-  if (event.key === '\\') {
+  const hasMod = event.metaKey || event.ctrlKey || event.altKey
+  const target = event.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+  if (!hasMod && event.key === '\\') {
+    event.preventDefault()
+    event.stopPropagation()
     chromeVisible.value = !chromeVisible.value
     return
   }
-  if (event.key === 'r' || event.key === 'R') {
+  if (!hasMod && (event.key === 'r' || event.key === 'R')) {
+    event.preventDefault()
+    event.stopPropagation()
     restartFlow()
     return
   }
-  if (event.shiftKey && event.key === ')') {
+  if (!hasMod && event.shiftKey && (event.key === ')' || event.code === 'Digit0')) {
+    event.preventDefault()
+    event.stopPropagation()
     zoomMode.value = 'fit'
     return
   }
-  if (event.shiftKey && event.key === '!') {
+  if (!hasMod && event.shiftKey && (event.key === '!' || event.code === 'Digit1')) {
+    event.preventDefault()
+    event.stopPropagation()
     zoomMode.value = 'actual'
     return
   }
+  if (hasMod) return
   for (const spot of hotspots.value) {
     for (const ix of spot.interactions) {
       if (ix.trigger.type === 'KEY' && ix.trigger.key && ix.trigger.key.toLowerCase() === event.key.toLowerCase()) {
+        event.preventDefault()
+        event.stopPropagation()
         runInteraction(ix)
         return
       }

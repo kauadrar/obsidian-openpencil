@@ -104,7 +104,7 @@ function isPreviewing(): boolean {
 }
 
 useEditorKeyboard({
-  active: () => !props.previewOnly && props.active.value,
+  active: () => !props.previewOnly && props.active.value && !presentOpen.value,
   shortcuts: [
     {
       id: 'command-palette',
