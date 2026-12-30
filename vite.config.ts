@@ -22,28 +22,47 @@ function replaceSdkModule(fileName: string, replacement: string): Plugin {
   }
 }
 
+/** Rewrites one expression in a module of @open-pencil/core. The build stops if the SDK no longer reads this way. */
+function patchCore(name: string, file: string, find: RegExp, replacement: string): Plugin {
+  let replaced = false
+  return {
+    name: `openpencil-${name}`,
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').endsWith(`/@open-pencil/core/dist/${file}`)) return null
+      if (!find.test(code)) this.error(`${find} not found in @open-pencil/core/dist/${file}; check ${name}`)
+      replaced = true
+      return { code: code.replace(find, () => replacement), map: null }
+    },
+    buildEnd(error) {
+      if (!error && !replaced) this.error(`@open-pencil/core/dist/${file} was not built; check ${name}`)
+    },
+  }
+}
+
 /**
  * Runs auto arrange on the main thread. OpenPencil starts ELK in a Web Worker loaded from this bundle's folder,
  * which Obsidian serves from another origin than the page, and unlike the SDK's other workers it has no fallback,
  * so every Arrange command failed. Without a worker factory the SDK uses ELK's bundled build instead.
- * The build stops if the SDK no longer reads this way.
  */
 function elkOnMainThread(): Plugin {
   const factory = /createElkLayout\(typeof Worker === "undefined" \? null : \(\) => new Worker\([^;]*\);/
-  let replaced = false
-  return {
-    name: 'openpencil-elk-on-main-thread',
-    enforce: 'pre',
-    transform(code, id) {
-      if (!id.replace(/\\/g, '/').endsWith('/@open-pencil/core/dist/layout/arrange/elk.js')) return null
-      if (!factory.test(code)) this.error('ELK worker factory not found in @open-pencil/core; check elkOnMainThread')
-      replaced = true
-      return { code: code.replace(factory, 'createElkLayout(null);'), map: null }
-    },
-    buildEnd(error) {
-      if (!error && !replaced) this.error('@open-pencil/core layout/arrange/elk.js was not built; check elkOnMainThread')
-    },
-  }
+  return patchCore('elk-on-main-thread', 'layout/arrange/elk.js', factory, 'createElkLayout(null);')
+}
+
+/**
+ * Makes a flow or a tree of layers with no connectors run the way its command says. ELK sees each as a graph of
+ * its own and packs those side by side, so "top to bottom" gave a row. They are chained in the order they stand.
+ */
+function arrangeUnconnectedInOrder(): Plugin {
+  const edges = `edges: edges.length > 0 || (options.layout !== "flow" && options.layout !== "tree") ? edges : ((along) => {
+    const back = options.direction === "RL" || options.direction === "BT" ? -1 : 1;
+    const across = along === "x" ? "y" : "x";
+    const order = [...top].sort((a, b) => back * (a[along] - b[along] || a[across] - b[across]));
+    return order.slice(1).map((node, i) => ({ id: "order-" + i, from: order[i].id, to: node.id }));
+  })(options.direction === "LR" || options.direction === "RL" ? "x" : "y")
+\t};`
+  return patchCore('arrange-unconnected-in-order', 'layout/arrange/layers.js', /\bedges\n\t\};/, edges)
 }
 
 /**
@@ -89,6 +108,7 @@ export default defineConfig({
   plugins: [
     replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
     elkOnMainThread(),
+    arrangeUnconnectedInOrder(),
     vue(),
     openPencil({ inject: false }),
     inlineComponentStyles(),

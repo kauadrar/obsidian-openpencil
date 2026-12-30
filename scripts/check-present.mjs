@@ -46,7 +46,25 @@ async function fixture(device) {
   return Buffer.from(await exportFigFile(graph))
 }
 
-const fixtures = { fit: await fixture('None (fit frame)'), phone: await fixture(null) }
+// An ON_CLICK NAVIGATE layer in a 1200px screen, clicked with the mouse below.
+async function navigateFixture(behavior) {
+  const graph = createDocumentGraph()
+  const page = graph.getPages()[0]
+  const long = graph.createNode('FRAME', page.id, { name: 'Long', width: 390, height: 1200, fills: paint(1, 1, 1) })
+  const badge = graph.createNode('RECTANGLE', long.id, { name: 'Badge', x: 20, y: 500, width: 80, height: 60, fills: paint(0, 1, 1) })
+  if (behavior !== 'SCROLLS') writeNodeScrollSettings(graph, badge.id, { scrollBehavior: behavior })
+  const next = graph.createNode('FRAME', page.id, { name: 'Next', x: 600, width: 390, height: 844, fills: paint(1, 1, 0) })
+  writeNodeInteractions(graph, badge.id, [{
+    id: 'go',
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'NAVIGATE', destinationId: next.id },
+    animation: { type: 'INSTANT', durationMs: 0, easing: 'LINEAR' },
+  }])
+  return Buffer.from(await exportFigFile(graph))
+}
+
+const BEHAVIORS = ['SCROLLS', 'FIXED', 'STICKY_SCROLLS']
+const fixtures = { ...Object.fromEntries(await Promise.all(BEHAVIORS.map(async (b) => [b, await navigateFixture(b)]))), fit: await fixture('None (fit frame)'), phone: await fixture(null) }
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm',
   '.ttf': 'font/ttf', '.woff2': 'font/woff2', '.json': 'application/json' }
 const server = createServer(async (req, res) => {
@@ -175,7 +193,42 @@ async function run(device, zoom, size) {
   await page.close()
 }
 
+async function clickBadge(behavior, zoom, scrolled) {
+  const page = await browser.newPage({ viewport: { width: 1024, height: 700 } })
+  await page.goto(`${base}/smoke/present.html?device=${behavior}`)
+  await page.waitForFunction(() => window.ready === true, null, { timeout: 30_000 })
+  await page.keyboard.press('ControlOrMeta+Shift+Enter')
+  await page.waitForSelector('.op-present-img')
+  const toast = page.locator('.op-present-toast')
+  if (await toast.isVisible()) await toast.click()
+  if (zoom === '100%') await page.keyboard.press('Shift+Digit1')
+  await page.waitForTimeout(500)
+  const start = await layout(page)
+  if (scrolled) {
+    await page.mouse.move((start.view.left + start.view.right) / 2, (start.view.top + start.view.bottom) / 2)
+    await page.mouse.wheel(0, 250)
+    await page.waitForTimeout(500)
+  }
+  const { view, scrollTop } = await layout(page)
+  const scale = start.frame.width / 390
+  // Where the badge is drawn: it stays put when FIXED and moves with the screen otherwise (it has not stuck yet).
+  const y = behavior === 'FIXED' ? 530 : 530 - scrollTop
+  const at = { x: view.left + 60 * scale, y: view.top + y * scale }
+  const drawn = await pixel(page, at.x, at.y)
+  await page.mouse.click(at.x, at.y)
+  await page.waitForTimeout(500)
+  const shown = await page.locator('.op-present-frame .op-present-img').first().getAttribute('alt')
+  check(`${behavior} badge, ${zoom}, ${scrolled ? `scrolled ${scrollTop}px` : 'not scrolled'}: a mouse click navigates`,
+    drawn === '0,255,255' && shown === 'Next' && (!scrolled || scrollTop > 100), `pixel ${drawn}, shows ${shown}`)
+  await page.close()
+}
+
 try {
+  for (const behavior of BEHAVIORS) {
+    for (const zoom of ['fit', '100%']) {
+      for (const scrolled of [false, true]) await clickBadge(behavior, zoom, scrolled)
+    }
+  }
   for (const device of ['fit', 'phone']) {
     for (const zoom of ['fit', '100%']) await run(device, zoom, { width: 1024, height: 700 })
   }
