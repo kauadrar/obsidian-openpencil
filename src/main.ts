@@ -579,13 +579,27 @@ export default class OpenPencilPlugin extends Plugin {
         }
         if (!documentPath) {
           if (command.startsWith('prototype_')) {
-            throw mcpError('DOC_NOT_OPEN', `document must be open in an OpenPencil tab to run "${command}"`)
+            throw mcpError(
+              'DOC_NOT_OPEN',
+              `document must be open in an OpenPencil tab to run "${command}"`,
+              {
+                document_id: null,
+                hint: 'Open the document in Obsidian, or call open_document first.',
+              },
+            )
           }
           throw mcpError('INVALID_ARGUMENT', 'no document named and no active tab')
         }
         const normalized = normalizePath(documentPath)
         if (command.startsWith('prototype_')) {
-          throw mcpError('DOC_NOT_OPEN', `"${normalized}" must be open in an OpenPencil tab to run "${command}"`)
+          throw mcpError(
+            'DOC_NOT_OPEN',
+            `"${normalized}" must be open in an OpenPencil tab to run "${command}"`,
+            {
+              document_id: normalized,
+              hint: 'Open the document in Obsidian, or call open_document first.',
+            },
+          )
         }
         const file = this.app.vault.getAbstractFileByPath(normalized)
         if (!(file instanceof TFile)) {

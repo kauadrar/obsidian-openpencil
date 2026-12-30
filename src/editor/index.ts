@@ -51,6 +51,7 @@ import BatchRenameDialog from './BatchRenameDialog.vue'
 import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpContext } from './prototype/mcp/handle.ts'
 import { enqueueEditorOp } from './prototype/mcp/write.ts'
 import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
+import { buildUpdateNodeStandardSchema } from './prototype/mcp/node-scroll.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { mcpError } from '../mcp/errors.ts'
 import {
@@ -476,6 +477,19 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
           return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
         },
       )
+    }
+    if (name === 'update_node') {
+      const updateTool = ALL_TOOLS.find((entry) => entry.name === 'update_node')
+      if (updateTool) {
+        return (originalRegisterTool as Function)(
+          name,
+          {
+            ...(config && typeof config === 'object' ? (config as Record<string, unknown>) : {}),
+            inputSchema: buildUpdateNodeStandardSchema(updateTool.input),
+          },
+          cb,
+        )
+      }
     }
     if (!LIVE_FILE_OUTPUT_TOOLS.has(name)) {
       return (originalRegisterTool as Function)(name, config, cb)

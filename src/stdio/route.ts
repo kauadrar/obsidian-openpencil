@@ -24,7 +24,6 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'rollback_transaction',
   'prototype_get_state',
   'prototype_list_frames',
-  'prototype_audit',
   'prototype_list_device_presets',
   'prototype_add_flow',
   'prototype_rename_flow',

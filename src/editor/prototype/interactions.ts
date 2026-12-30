@@ -13,6 +13,7 @@ export type TriggerType =
   | 'MOUSE_UP'
   | 'AFTER_DELAY'
   | 'KEY'
+  | 'ON_SCROLL'
 
 export type ActionType =
   | 'NAVIGATE'
@@ -23,6 +24,15 @@ export type ActionType =
   | 'SCROLL_TO'
   | 'OPEN_LINK'
   | 'SET_VARIABLE_MODE'
+  | 'SET_VARIABLE'
+  | 'CHANGE_TO'
+  | 'CONDITIONAL'
+
+export type ScrollAxis = 'VERTICAL' | 'HORIZONTAL'
+export type ConditionOperator = 'EQ' | 'NEQ' | 'GT' | 'GTE' | 'LT' | 'LTE'
+export type OverflowDirection = 'NONE' | 'VERTICAL' | 'HORIZONTAL' | 'BOTH'
+export type ScrollBehavior = 'SCROLLS' | 'FIXED' | 'STICKY_SCROLLS'
+export type PropagateMatchBy = 'NAME' | 'TYPE'
 
 export type AnimationType =
   | 'INSTANT'
@@ -40,8 +50,10 @@ export type OverlayPosition = 'CENTER' | 'TRIGGER' | 'OFFSET'
 
 export interface PrototypeTrigger {
   type: TriggerType
-  delayMs?: number // AFTER_DELAY (default 1000)
+  delayMs?: number // AFTER_DELAY (default 1000, range 0..60000)
   key?: string // KEY (single key)
+  scrollAxis?: ScrollAxis // ON_SCROLL (default VERTICAL)
+  scrollThresholdPx?: number // ON_SCROLL (default 0, must be >= 0)
 }
 
 export interface OverlayOptions {
@@ -53,6 +65,17 @@ export interface OverlayOptions {
   dimOpacity: number // 0..1
 }
 
+export interface SetVariablePayload {
+  variableId: string
+  value: string | number | boolean
+}
+
+export interface ConditionPayload {
+  variableId: string
+  operator: ConditionOperator
+  value: string | number | boolean
+}
+
 export interface PrototypeAction {
   type: ActionType
   destinationId?: string | null
@@ -61,6 +84,12 @@ export interface PrototypeAction {
   overlay?: OverlayOptions
   collectionId?: string
   modeId?: string
+  scopeFrameId?: string
+  variable?: SetVariablePayload
+  componentId?: string
+  condition?: ConditionPayload
+  ifActions?: PrototypeAction[]
+  elseActions?: PrototypeAction[]
 }
 
 export interface PrototypeAnimation {
@@ -110,6 +139,7 @@ export const TRIGGER_OPTIONS: readonly { value: TriggerType; label: string }[] =
   { value: 'MOUSE_UP', label: 'Mouse up' },
   { value: 'AFTER_DELAY', label: 'After delay' },
   { value: 'KEY', label: 'Key press' },
+  { value: 'ON_SCROLL', label: 'On scroll' },
 ]
 
 export const ACTION_OPTIONS: readonly { value: ActionType; label: string }[] = [
@@ -121,7 +151,16 @@ export const ACTION_OPTIONS: readonly { value: ActionType; label: string }[] = [
   { value: 'SCROLL_TO', label: 'Scroll to' },
   { value: 'OPEN_LINK', label: 'Open link' },
   { value: 'SET_VARIABLE_MODE', label: 'Set variable mode' },
+  { value: 'SET_VARIABLE', label: 'Set variable' },
+  { value: 'CHANGE_TO', label: 'Change to' },
+  { value: 'CONDITIONAL', label: 'Conditional' },
 ]
+
+export const SCROLL_AXIS_OPTIONS: readonly ScrollAxis[] = ['VERTICAL', 'HORIZONTAL']
+export const CONDITION_OPERATOR_OPTIONS: readonly ConditionOperator[] = ['EQ', 'NEQ', 'GT', 'GTE', 'LT', 'LTE']
+export const OVERFLOW_DIRECTION_OPTIONS: readonly OverflowDirection[] = ['NONE', 'VERTICAL', 'HORIZONTAL', 'BOTH']
+export const SCROLL_BEHAVIOR_OPTIONS: readonly ScrollBehavior[] = ['SCROLLS', 'FIXED', 'STICKY_SCROLLS']
+export const PROPAGATE_MATCH_BY_OPTIONS: readonly PropagateMatchBy[] = ['NAME', 'TYPE']
 
 export const ANIMATION_OPTIONS: readonly { value: AnimationType; label: string }[] = [
   { value: 'INSTANT', label: 'Instant' },
@@ -179,6 +218,7 @@ export const TRIGGER_COMPATIBILITY_MATRIX: Readonly<Record<TriggerType, { web: s
   MOUSE_UP: { web: 'yes', mobile: 'no', notes: 'Pointer up event.' },
   AFTER_DELAY: { web: 'yes', mobile: 'yes', notes: 'delayMs default 1000, max 60000; starts on frame enter.' },
   KEY: { web: 'yes', mobile: 'keyboard', notes: 'Single key, case-insensitive, no modifiers.' },
+  ON_SCROLL: { web: 'yes', mobile: 'yes', notes: 'Fires once per threshold crossing on scrollAxis; resets below threshold.' },
 }
 
 export const DEFAULT_ANIMATION: PrototypeAnimation = {
@@ -223,6 +263,27 @@ export function requiresDestination(action: ActionType): boolean {
 
 export function requiresFrameDestination(action: ActionType): boolean {
   return action === 'NAVIGATE' || action === 'OPEN_OVERLAY' || action === 'SWAP_OVERLAY'
+}
+
+export function requiresNodeInFrame(action: ActionType): boolean {
+  return action === 'SCROLL_TO'
+}
+
+/**
+ * Shared case-insensitive enum normalizer (Spec 64 §4).
+ * Strings are trimmed, whitespace/hyphens collapsed to `_`, and uppercased.
+ * Non-strings pass through unchanged so validation reports a type error.
+ */
+export function normalizeEnumInput(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  return value.trim().replace(/[\s-]+/g, '_').toUpperCase()
+}
+
+/** Normalizes scrollBehavior and maps alias `STICKY` -> `STICKY_SCROLLS` (Spec 64 §4/§5). */
+export function normalizeScrollBehaviorInput(value: unknown): unknown {
+  const normalized = normalizeEnumInput(value)
+  if (normalized === 'STICKY') return 'STICKY_SCROLLS'
+  return normalized
 }
 
 export function nextFlowName(flows: readonly PrototypeFlow[]): string {

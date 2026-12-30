@@ -6,14 +6,17 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   usesDirection,
+  type OverflowDirection,
   type PagePrototypeData,
   type PresentationSettings,
   type PrototypeInteraction,
+  type ScrollBehavior,
 } from './interactions.ts'
 import { resolvePresentation, type ResolvedPresentation } from './present/defaults.ts'
 
 export const PROTO_PLUGIN_ID = 'open-pencil'
 export const PROTO_KEY = 'openpencil.prototype'
+export const SCROLL_KEY = 'openpencil.scroll'
 
 interface PluginDataEntry {
   pluginId?: string
@@ -168,4 +171,67 @@ export function removeWiresTo(graph: SceneGraph, pageId: string, deletedIds: Rea
     writePagePrototypeData(graph, pageId, { ...pageData, flows: nextFlows })
   }
   return removed
+}
+
+export interface NodeScrollSettings {
+  overflowDirection?: OverflowDirection
+  scrollBehavior?: ScrollBehavior
+}
+
+function readRawKey(node: SceneNode | undefined, key: string): string | null {
+  const entry = getEntries(node).find((e) => e.key === key)
+  return entry ? entry.value : null
+}
+
+function writeRawKey(graph: SceneGraph, nodeId: string, key: string, value: string | null): void {
+  const node = graph.getNode(nodeId)
+  if (!node) return
+  const kept = getEntries(node).filter((e) => e.key !== key)
+  const next = value === null ? kept : [...kept, { pluginId: PROTO_PLUGIN_ID, key, value }]
+  graph.updateNode(nodeId, { pluginData: next } as Partial<SceneNode>)
+}
+
+/** Reads Spec 64 scroll settings stored on a node (if any). */
+export function readNodeScrollSettings(graph: SceneGraph, nodeId: string): NodeScrollSettings {
+  const raw = readRawKey(graph.getNode(nodeId), SCROLL_KEY)
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as NodeScrollSettings)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+export function readOverflowDirection(graph: SceneGraph, nodeId: string): OverflowDirection {
+  const val = readNodeScrollSettings(graph, nodeId).overflowDirection
+  if (val === 'VERTICAL' || val === 'HORIZONTAL' || val === 'BOTH' || val === 'NONE') return val
+  return 'NONE'
+}
+
+export function readScrollBehavior(graph: SceneGraph, nodeId: string): ScrollBehavior {
+  const val = readNodeScrollSettings(graph, nodeId).scrollBehavior
+  if (val === 'FIXED' || val === 'STICKY_SCROLLS' || val === 'SCROLLS') return val
+  return 'SCROLLS'
+}
+
+export function writeNodeScrollSettings(
+  graph: SceneGraph,
+  nodeId: string,
+  patch: NodeScrollSettings,
+): void {
+  const current = readNodeScrollSettings(graph, nodeId)
+  const next: NodeScrollSettings = { ...current }
+  if (patch.overflowDirection !== undefined) {
+    if (patch.overflowDirection === 'NONE') delete next.overflowDirection
+    else next.overflowDirection = patch.overflowDirection
+  }
+  if (patch.scrollBehavior !== undefined) {
+    if (patch.scrollBehavior === 'SCROLLS') delete next.scrollBehavior
+    else next.scrollBehavior = patch.scrollBehavior
+  }
+  const hasAny = next.overflowDirection !== undefined || next.scrollBehavior !== undefined
+  writeRawKey(graph, nodeId, SCROLL_KEY, hasAny ? JSON.stringify(next) : null)
 }

@@ -28,6 +28,10 @@ export interface PresentStateSnapshot {
   zoomMode?: 'fit' | 'actual'
   backdropColor?: string | null
   pendingLink?: string | null
+  scroll?: { x: number; y: number }
+  presentVariables?: Record<string, string | number | boolean>
+  presentModes?: Record<string, string>
+  instanceOverrides?: Record<string, string>
   hotspots?: PresentHotspotSnapshot[]
 }
 
@@ -51,9 +55,12 @@ export interface PresentScreenshotResult {
   data: string
   mimeType: 'image/png'
   meta: {
+    frameId: string
     width: number
     height: number
     scale: number
+    bytes: number
+    source: 'live'
     currentFrameId: string
     overlayStack: string[]
   }

@@ -123,7 +123,7 @@ test('prototype_get_state and prototype_list_frames on an empty page', async () 
       device: 'None (fit frame)',
       width: null,
       height: null,
-      backgroundColor: null,
+      backgroundColor: '#1E1E1E',
       source: { device: 'inferred', backdrop: 'theme' },
     },
     flows: [],
@@ -247,7 +247,7 @@ test('flows CRUD: add -> get_state -> rename -> remove with undo/redo and errors
 })
 
 test('interactions CRUD covers all 10 triggers, all 7 actions, instance children, and default Instant animation', async () => {
-  const { editor, f2, f3, btn, label, instChild } = makeRichEditor()
+  const { editor, f1, f2, f3, btn, label, instChild } = makeRichEditor()
 
   // All 10 triggers
   for (const opt of TRIGGER_OPTIONS) {
@@ -267,7 +267,8 @@ test('interactions CRUD covers all 10 triggers, all 7 actions, instance children
     assert.equal(res.output.animation.type, 'INSTANT')
   }
 
-  // All 7 actions
+  // All actions (mark f1 as VERTICAL scrolling for SCROLL_TO; skip actions requiring dedicated fixtures)
+  editor.graph.updateNode(f1.id, { pluginData: [{ pluginId: 'open-pencil', key: 'openpencil.scroll', value: JSON.stringify({ overflowDirection: 'VERTICAL' }) }] })
   for (const opt of ACTION_OPTIONS) {
     let action
     if (opt.value === 'NAVIGATE' || opt.value === 'OPEN_OVERLAY' || opt.value === 'SWAP_OVERLAY') {
@@ -276,8 +277,13 @@ test('interactions CRUD covers all 10 triggers, all 7 actions, instance children
       action = { type: opt.value, destinationId: label.id }
     } else if (opt.value === 'OPEN_LINK') {
       action = { type: opt.value, url: 'http://example.com/docs' }
-    } else if (opt.value === 'SET_VARIABLE_MODE') {
-      continue // Tested separately with a variable collection fixture
+    } else if (
+      opt.value === 'SET_VARIABLE_MODE' ||
+      opt.value === 'SET_VARIABLE' ||
+      opt.value === 'CHANGE_TO' ||
+      opt.value === 'CONDITIONAL'
+    ) {
+      continue // Tested separately with variable/component fixtures (Spec 64)
     } else {
       action = { type: opt.value }
     }
@@ -674,7 +680,7 @@ test('present_get_state, present_tap, and present_screenshot MCP tools', async (
 
     await expectErrorCode(
       executePrototypeMcpCommand(editor, 'prototype_present_screenshot', { scale: 4 }),
-      'CAPTURE_FAILED',
+      'SCALE_OUT_OF_RANGE',
     )
   } finally {
     unregisterPresentController(editor, mockCtrl)
@@ -768,14 +774,14 @@ test('every remaining validation error code and READ_ONLY mobile guard work as s
     }),
     'BAD_ANIMATION',
   )
-  // PHASE2_UNSUPPORTED
+  // CHANGE_TO on non-instance -> NOT_AN_INSTANCE (Spec 64 §3 promoted CHANGE_TO out of Phase 2)
   await expectErrorCode(
     executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
       sourceNodeId: btn.id,
       trigger: { type: 'ON_CLICK' },
-      action: { type: 'CHANGE_TO', destinationId: f2.id },
+      action: { type: 'CHANGE_TO', componentId: f2.id },
     }),
-    'PHASE2_UNSUPPORTED',
+    'NOT_AN_INSTANCE',
   )
   await expectErrorCode(
     executePrototypeMcpCommand(editor, 'prototype_add_interaction', {

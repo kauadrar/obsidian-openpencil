@@ -8,9 +8,15 @@ import {
   DEFAULT_OVERLAY_OPTIONS,
   FRAME_DEST_TYPES,
   isSafeLinkUrl,
+  type PrototypeAction,
   type PrototypeInteraction,
 } from '../interactions'
-import { readNodeInteractions, readPagePrototypeData } from '../persist'
+import {
+  readNodeInteractions,
+  readOverflowDirection,
+  readPagePrototypeData,
+  readScrollBehavior,
+} from '../persist'
 import { resolvePresentation } from './defaults'
 import { findInvalidatedFrameIds } from './reload'
 import { protoError } from '../mcp/validate'
@@ -22,9 +28,18 @@ import {
   handlePresentEscape,
   navigateTo,
   openOverlay,
+  setFrameScroll,
   swapOverlay,
   type PresentNavState,
 } from './history'
+import {
+  computeScrolledPosition,
+  computeScrollToOffset,
+  createPresentSessionState,
+  detectOnScrollTriggers,
+  evaluateCondition,
+  setSessionVariableMode,
+} from './runtime'
 import { EASING_CSS, effectiveAnimationType } from './transitions'
 import {
   registerPresentController,
@@ -74,8 +89,9 @@ const confirmedLinks = new Set<string>()
 const frameImages = ref<Record<string, string>>({})
 const animating = ref(false)
 const transitionStyle = ref<Record<string, string>>({})
-// Per-player variable mode overlay (Spec 58 G); reset on restart, never mutates document variables.
-const playerVariableModes = new Map<string, string>()
+// Per-player variable & mode session state (Spec 64 §3/§7); reset on restart, never mutates document.
+let session = createPresentSessionState(props.editor.graph)
+const sessionRev = ref(0)
 
 const resolved = computed(() => {
   void graphRev.value
@@ -180,8 +196,24 @@ function collectHotspots(frameId: string): Hotspot[] {
 
 const hotspots = computed(() => {
   void graphRev.value
-  return currentFrame.value ? collectHotspots(currentFrame.value.id) : []
+  void sessionRev.value
+  if (!currentFrame.value) return []
+  const scroll = nav.value.scroll[currentFrame.value.id] ?? { x: 0, y: 0 }
+  return collectHotspots(currentFrame.value.id).map((spot) => {
+    const behavior = readScrollBehavior(props.editor.graph, spot.nodeId)
+    const pos = computeScrolledPosition(spot.x, spot.y, scroll, behavior)
+    return { ...spot, x: pos.x, y: pos.y }
+  })
 })
+
+const currentOverflowDirection = computed(() => {
+  void graphRev.value
+  return currentFrame.value ? readOverflowDirection(props.editor.graph, currentFrame.value.id) : 'NONE'
+})
+
+const currentScrollOffset = computed(() =>
+  currentFrame.value ? (nav.value.scroll[currentFrame.value.id] ?? { x: 0, y: 0 }) : { x: 0, y: 0 },
+)
 
 const topOverlayId = computed(() =>
   nav.value.overlays.length > 0 ? nav.value.overlays[nav.value.overlays.length - 1].frameId : null,
@@ -312,14 +344,18 @@ function scheduleDelays(frameId: string) {
     for (const ix of spot.interactions) {
       if (ix.trigger.type === 'AFTER_DELAY') {
         const ms = Math.max(0, ix.trigger.delayMs ?? 1000)
-        delayTimers.push(window.setTimeout(() => runInteraction(ix), ms))
+        delayTimers.push(window.setTimeout(() => runInteraction(ix, spot.nodeId), ms))
       }
     }
   }
 }
 
-function runInteraction(ix: PrototypeInteraction, options?: { suppressWindowOpen?: boolean }): boolean {
-  const act = ix.action
+function executeAction(
+  act: PrototypeAction,
+  sourceNodeId: string,
+  ix: PrototypeInteraction,
+  options?: { suppressWindowOpen?: boolean },
+): boolean {
   const animType = effectiveAnimationType(ix.animation.type, ix.animation.durationMs)
   if (animating.value && act.type !== 'CLOSE_OVERLAY') return false
 
@@ -345,11 +381,59 @@ function runInteraction(ix: PrototypeInteraction, options?: { suppressWindowOpen
   }
   if (act.type === 'SET_VARIABLE_MODE') {
     if (act.collectionId && act.modeId) {
-      playerVariableModes.set(act.collectionId, act.modeId)
+      const scopeFrameId = act.scopeFrameId ?? nav.value.currentFrameId
+      setSessionVariableMode(session, act.collectionId, act.modeId, scopeFrameId)
+      sessionRev.value++
+      if (scopeFrameId) void ensureFrameImage(scopeFrameId, true)
     }
     return true
   }
+  if (act.type === 'SET_VARIABLE') {
+    if (act.variable) {
+      session.variables[act.variable.variableId] = act.variable.value
+      sessionRev.value++
+      if (nav.value.currentFrameId) void ensureFrameImage(nav.value.currentFrameId, true)
+    }
+    return true
+  }
+  if (act.type === 'CHANGE_TO') {
+    if (act.componentId && sourceNodeId) {
+      session.instanceOverrides.set(sourceNodeId, act.componentId)
+      sessionRev.value++
+      if (nav.value.currentFrameId) void ensureFrameImage(nav.value.currentFrameId, true)
+    }
+    return true
+  }
+  if (act.type === 'CONDITIONAL') {
+    if (!act.condition) return false
+    const branch = evaluateCondition(session, act.condition)
+      ? (act.ifActions ?? [])
+      : (act.elseActions ?? [])
+    let any = false
+    for (const sub of branch) {
+      if (executeAction(sub, sourceNodeId, ix, options)) any = true
+    }
+    return any
+  }
   if (!act.destinationId || !props.editor.graph.getNode(act.destinationId)) return false
+
+  if (act.type === 'SCROLL_TO') {
+    // Spec 64 §1: SCROLL_TO updates scroll offset only; never changes currentFrameId or nav stack.
+    const frameId = nav.value.currentFrameId
+    const overflow = readOverflowDirection(props.editor.graph, frameId)
+    const nextOffset = computeScrollToOffset(
+      props.editor.graph,
+      frameId,
+      act.destinationId,
+      viewport.value.width,
+      viewport.value.height,
+      overflow,
+      nav.value.scroll[frameId] ?? { x: 0, y: 0 },
+    )
+    nav.value = setFrameScroll(nav.value, frameId, nextOffset)
+    handleScrollTriggers(frameId, nextOffset)
+    return true
+  }
 
   void ensureFrameImage(act.destinationId)
   if (act.type === 'OPEN_OVERLAY') {
@@ -362,7 +446,7 @@ function runInteraction(ix: PrototypeInteraction, options?: { suppressWindowOpen
     nav.value = swapOverlay(nav.value, { frameId: act.destinationId, ...ov })
     return true
   }
-  if (act.type === 'NAVIGATE' || act.type === 'SCROLL_TO') {
+  if (act.type === 'NAVIGATE') {
     if (animType !== 'INSTANT') {
       animating.value = true
       const easing = EASING_CSS[ix.animation.easing] ?? 'ease-out'
@@ -382,12 +466,24 @@ function runInteraction(ix: PrototypeInteraction, options?: { suppressWindowOpen
   return false
 }
 
+function handleScrollTriggers(frameId: string, offset: { x: number; y: number }) {
+  for (const spot of collectHotspots(frameId)) {
+    const toFire = detectOnScrollTriggers(spot.interactions, session, offset)
+    for (const ix of toFire) {
+      executeAction(ix.action, spot.nodeId, ix)
+    }
+  }
+}
+
+function runInteraction(ix: PrototypeInteraction, sourceNodeId = '', options?: { suppressWindowOpen?: boolean }): boolean {
+  return executeAction(ix.action, sourceNodeId, ix, options)
+}
+
 // Runs every matching interaction in array order (Spec 58 J).
-// Note: ON_DRAG, WHILE_HOVERING, WHILE_PRESSING have no Present handlers yet; SCROLL_TO navigates until P1 scroll viewports ship.
 function triggerEvent(spot: Hotspot, trigger: PrototypeInteraction['trigger']['type']) {
   for (const ix of spot.interactions) {
     if (ix.trigger.type === trigger) {
-      runInteraction(ix)
+      runInteraction(ix, spot.nodeId)
     }
   }
 }
@@ -426,13 +522,15 @@ function switchFlow(flowId: string) {
   const f = flows.value.find((x) => x.id === flowId)
   if (!f) return
   selectedFlowId.value = flowId
-  playerVariableModes.clear()
+  session = createPresentSessionState(props.editor.graph)
+  sessionRev.value++
   nav.value = createPresentNavState(f.startNodeId)
 }
 
 function restartFlow() {
   const startId = flows.value.find((f) => f.id === selectedFlowId.value)?.startNodeId ?? firstStartId.value
-  playerVariableModes.clear()
+  session = createPresentSessionState(props.editor.graph)
+  sessionRev.value++
   nav.value = createPresentNavState(startId)
 }
 
@@ -482,7 +580,7 @@ function onKeydown(event: KeyboardEvent) {
       if (ix.trigger.type === 'KEY' && ix.trigger.key && ix.trigger.key.toLowerCase() === event.key.toLowerCase()) {
         event.preventDefault()
         event.stopPropagation()
-        runInteraction(ix)
+        runInteraction(ix, spot.nodeId)
         return
       }
     }
@@ -593,6 +691,10 @@ const controller: PresentController = {
       zoomMode: zoomMode.value,
       backdropColor: resolved.value.backdropColor,
       pendingLink: pendingLink.value,
+      scroll: currentScrollOffset.value,
+      presentVariables: { ...session.variables },
+      presentModes: Object.fromEntries(session.scopedModes),
+      instanceOverrides: Object.fromEntries(session.instanceOverrides),
       hotspots: hotspots.value.map((spot) => ({
         nodeId: spot.nodeId,
         name: spot.name,
@@ -640,7 +742,7 @@ const controller: PresentController = {
     }
     const prevFrame = nav.value.currentFrameId
     const prevOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
-    const fired = runInteraction(ix, { suppressWindowOpen: true })
+    const fired = runInteraction(ix, spot.nodeId, { suppressWindowOpen: true })
     const nextOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
     return {
       fired,
@@ -719,9 +821,12 @@ const controller: PresentController = {
         data: bytesToBase64(pngBytes),
         mimeType: 'image/png',
         meta: {
+          frameId: frame.id,
           width: outW,
           height: outH,
           scale: appliedScale,
+          bytes: pngBytes.byteLength,
+          source: 'live',
           currentFrameId: frame.id,
           overlayStack: nav.value.overlays.map((o) => o.frameId),
         },
@@ -805,10 +910,30 @@ onUnmounted(() => {
           :style="{
             width: `${currentFrame.width}px`,
             height: `${currentFrame.height}px`,
+            overflowX: currentOverflowDirection === 'HORIZONTAL' || currentOverflowDirection === 'BOTH' ? 'auto' : 'hidden',
+            overflowY: currentOverflowDirection === 'VERTICAL' || currentOverflowDirection === 'BOTH' ? 'auto' : 'hidden',
             ...transitionStyle,
           }"
+          @scroll="(e) => {
+            const el = e.currentTarget as HTMLElement
+            const nextOffset = { x: el.scrollLeft, y: el.scrollTop }
+            if (currentFrame) {
+              nav = setFrameScroll(nav, currentFrame.id, nextOffset)
+              handleScrollTriggers(currentFrame.id, nextOffset)
+            }
+          }"
         >
-          <img v-if="frameImages[currentFrame.id]" :src="frameImages[currentFrame.id]" :alt="currentFrame.name" class="op-present-img" />
+          <img
+            v-if="frameImages[currentFrame.id]"
+            :src="frameImages[currentFrame.id]"
+            :alt="currentFrame.name"
+            class="op-present-img"
+            :style="{
+              transform: currentScrollOffset.x || currentScrollOffset.y
+                ? `translate(${-currentScrollOffset.x}px, ${-currentScrollOffset.y}px)`
+                : undefined,
+            }"
+          />
           <button
             v-for="spot in hotspots"
             :key="spot.nodeId"

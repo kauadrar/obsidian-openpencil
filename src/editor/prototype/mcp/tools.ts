@@ -5,10 +5,17 @@ import * as v from 'valibot'
 import {
   ACTION_OPTIONS,
   ANIMATION_OPTIONS,
+  CONDITION_OPERATOR_OPTIONS,
   DEVICE_PRESETS,
   DIRECTION_OPTIONS,
   EASING_OPTIONS,
+  normalizeEnumInput,
+  normalizeScrollBehaviorInput,
+  OVERFLOW_DIRECTION_OPTIONS,
   OVERLAY_POSITION_OPTIONS,
+  PROPAGATE_MATCH_BY_OPTIONS,
+  SCROLL_AXIS_OPTIONS,
+  SCROLL_BEHAVIOR_OPTIONS,
   TRIGGER_OPTIONS,
 } from '../interactions.ts'
 
@@ -31,11 +38,18 @@ const animationPicklist = v.picklist(ANIMATION_OPTIONS.map((o) => o.value) as [s
 const directionPicklist = v.picklist(DIRECTION_OPTIONS.map((o) => o.value) as [string, ...string[]])
 const easingPicklist = v.picklist(EASING_OPTIONS.map((o) => o.value) as [string, ...string[]])
 const overlayPositionPicklist = v.picklist([...OVERLAY_POSITION_OPTIONS] as [string, ...string[]])
+const scrollAxisPicklist = v.picklist([...SCROLL_AXIS_OPTIONS] as [string, ...string[]])
+const operatorPicklist = v.picklist([...CONDITION_OPERATOR_OPTIONS] as [string, ...string[]])
+const overflowDirectionPicklist = v.picklist([...OVERFLOW_DIRECTION_OPTIONS] as [string, ...string[]])
+const scrollBehaviorPicklist = v.picklist([...SCROLL_BEHAVIOR_OPTIONS] as [string, ...string[]])
+const propagateMatchByPicklist = v.picklist(['NAME', 'TYPE', 'name', 'type', 'nodeId'] as const)
 
 const triggerSchema = v.object({
   type: triggerPicklist,
   delayMs: v.optional(v.number()),
   key: v.optional(v.string()),
+  scrollAxis: v.optional(scrollAxisPicklist),
+  scrollThresholdPx: v.optional(v.number()),
 })
 
 const overlaySchema = v.object({
@@ -47,6 +61,33 @@ const overlaySchema = v.object({
   dimOpacity: v.optional(v.number()),
 })
 
+const primitiveValueSchema = v.union([v.string(), v.number(), v.boolean()])
+
+const setVariablePayloadSchema = v.object({
+  variableId: v.string(),
+  value: primitiveValueSchema,
+})
+
+const conditionPayloadSchema = v.object({
+  variableId: v.string(),
+  operator: operatorPicklist,
+  value: primitiveValueSchema,
+})
+
+const leafActionSchema = v.object({
+  type: actionPicklist,
+  destinationId: v.optional(v.nullable(v.string())),
+  destinationPageId: v.optional(v.string()),
+  url: v.optional(v.string()),
+  overlay: v.optional(overlaySchema),
+  collectionId: v.optional(v.string()),
+  modeId: v.optional(v.string()),
+  scopeFrameId: v.optional(v.string()),
+  variable: v.optional(setVariablePayloadSchema),
+  componentId: v.optional(v.string()),
+  condition: v.optional(conditionPayloadSchema),
+})
+
 const actionSchema = v.object({
   type: actionPicklist,
   destinationId: v.optional(v.nullable(v.string())),
@@ -55,6 +96,12 @@ const actionSchema = v.object({
   overlay: v.optional(overlaySchema),
   collectionId: v.optional(v.string()),
   modeId: v.optional(v.string()),
+  scopeFrameId: v.optional(v.string()),
+  variable: v.optional(setVariablePayloadSchema),
+  componentId: v.optional(v.string()),
+  condition: v.optional(conditionPayloadSchema),
+  ifActions: v.optional(v.array(v.any())),
+  elseActions: v.optional(v.array(v.any())),
 })
 
 const animationSchema = v.object({
@@ -62,6 +109,22 @@ const animationSchema = v.object({
   direction: v.optional(directionPicklist),
   durationMs: v.optional(v.number()),
   easing: v.optional(easingPicklist),
+})
+
+const updateActionSchema = v.object({
+  type: v.optional(actionPicklist),
+  destinationId: v.optional(v.nullable(v.string())),
+  destinationPageId: v.optional(v.string()),
+  url: v.optional(v.string()),
+  overlay: v.optional(overlaySchema),
+  collectionId: v.optional(v.string()),
+  modeId: v.optional(v.string()),
+  scopeFrameId: v.optional(v.string()),
+  variable: v.optional(setVariablePayloadSchema),
+  componentId: v.optional(v.string()),
+  condition: v.optional(conditionPayloadSchema),
+  ifActions: v.optional(v.array(leafActionSchema)),
+  elseActions: v.optional(v.array(leafActionSchema)),
 })
 
 const batchOpSchema = v.union([
@@ -77,17 +140,7 @@ const batchOpSchema = v.union([
     op: v.literal('update'),
     interactionId: v.string(),
     trigger: v.optional(triggerSchema),
-    action: v.optional(
-      v.object({
-        type: v.optional(actionPicklist),
-        destinationId: v.optional(v.nullable(v.string())),
-        destinationPageId: v.optional(v.string()),
-        url: v.optional(v.string()),
-        overlay: v.optional(overlaySchema),
-        collectionId: v.optional(v.string()),
-        modeId: v.optional(v.string()),
-      }),
-    ),
+    action: v.optional(updateActionSchema),
     animation: v.optional(animationSchema),
   }),
   v.strictObject({
@@ -181,16 +234,26 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_propagate_interactions',
     description:
-      'One-shot copy of interactions from sourceNodeId to target nodes in targetScope ({ componentId } | { pageId } | { nodeIds }). matchBy: "name" matches descendants by relative name path (ambiguous matches are skipped with AMBIGUOUS_TARGET); "nodeId" targets the scoped nodes directly. mode: "replace" (default) or "append". Supports dryRun. One undo step.',
+      'One-shot copy of interactions from sourceNodeId to strict descendant target nodes inside targetScope (array of node IDs, or legacy { componentId | pageId | nodeIds }). matchBy: "NAME" or "TYPE" (case-insensitive; exact case-sensitive name match; never attaches to root containers or source node). Returns matched, skipped, skippedReasons. Supports dryRun. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       sourceNodeId: v.string(),
-      targetScope: v.strictObject({
-        componentId: v.optional(v.string()),
-        pageId: v.optional(v.string()),
-        nodeIds: v.optional(v.array(v.string())),
-      }),
-      matchBy: v.optional(v.picklist(['name', 'nodeId'])),
+      targetScope: v.union([
+        v.array(v.string()),
+        v.strictObject({
+          componentId: v.optional(v.string()),
+          pageId: v.optional(v.string()),
+          nodeIds: v.optional(v.array(v.string())),
+        }),
+      ]),
+      matchBy: v.optional(propagateMatchByPicklist),
+      interaction: v.optional(
+        v.object({
+          trigger: triggerSchema,
+          action: actionSchema,
+          animation: v.optional(animationSchema),
+        }),
+      ),
       mode: v.optional(v.picklist(['replace', 'append'])),
       dryRun: v.optional(v.boolean()),
     }),
@@ -198,23 +261,15 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_update_interaction',
     description:
-      'Partially update an existing interaction by interactionId. Changing action.type clears fields that do not apply to the new type and reports them in clearedFields. Non-directional animations ignore direction and report it in ignoredFields. One undo step.',
+      'Partially update an existing interaction by interactionId. Enum inputs are accepted case-insensitively and normalized to uppercase. Changing action.type clears fields that do not apply to the new type and reports them in clearedFields. Non-directional animations ignore direction and report it in ignoredFields. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       interactionId: v.string(),
       trigger: v.optional(triggerSchema),
-      action: v.optional(
-        v.object({
-          type: v.optional(actionPicklist),
-          destinationId: v.optional(v.nullable(v.string())),
-          destinationPageId: v.optional(v.string()),
-          url: v.optional(v.string()),
-          overlay: v.optional(overlaySchema),
-          collectionId: v.optional(v.string()),
-          modeId: v.optional(v.string()),
-        }),
-      ),
+      action: v.optional(updateActionSchema),
       animation: v.optional(animationSchema),
+      overflowDirection: v.optional(overflowDirectionPicklist),
+      scrollBehavior: v.optional(scrollBehaviorPicklist),
     }),
   },
   {
@@ -335,10 +390,10 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_present_screenshot',
     description:
-      'Capture the open Present player viewport (backdrop, frame, optional overlay dim/card; excludes controls, toast, hotspot flash, link dialog) as an MCP PNG image content block. Read-only.',
+      'Capture the open Present player viewport (backdrop, frame, optional overlay dim/card; excludes controls, toast, hotspot flash, link dialog) as an MCP PNG image content block followed by JSON metadata ({ frameId, width, height, scale, bytes, source }). scale must be a number between 1 and 3 (decimals allowed, default 1). Read-only.',
     schema: v.strictObject({
       ...commonDocArgs,
-      scale: v.optional(v.number()),
+      scale: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(3))),
       includeOverlays: v.optional(v.boolean()),
     }),
   },
@@ -348,16 +403,94 @@ export type PrototypeToolContent =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string }
 
+/** Recursively normalizes prototype enum inputs before StandardSchema validation (Spec 64 §4). */
+export function normalizePrototypeToolArgs(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizePrototypeToolArgs)
+  if (!value || typeof value !== 'object') return value
+  const obj = value as Record<string, unknown>
+  const out: Record<string, unknown> = { ...obj }
+  if ('overflowDirection' in out) out.overflowDirection = normalizeEnumInput(out.overflowDirection)
+  if ('scrollBehavior' in out) out.scrollBehavior = normalizeScrollBehaviorInput(out.scrollBehavior)
+  if ('matchBy' in out && typeof out.matchBy === 'string') {
+    const norm = normalizeEnumInput(out.matchBy)
+    out.matchBy = norm === 'NODEID' ? 'nodeId' : norm
+  }
+  if (out.trigger && typeof out.trigger === 'object' && !Array.isArray(out.trigger)) {
+    const trig = { ...(out.trigger as Record<string, unknown>) }
+    if ('type' in trig) trig.type = normalizeEnumInput(trig.type)
+    if ('scrollAxis' in trig) trig.scrollAxis = normalizeEnumInput(trig.scrollAxis)
+    out.trigger = trig
+  } else if (typeof out.trigger === 'string') {
+    out.trigger = normalizeEnumInput(out.trigger)
+  }
+  if (out.action && typeof out.action === 'object' && !Array.isArray(out.action)) {
+    out.action = normalizeActionEnumFields(out.action as Record<string, unknown>)
+  }
+  if (out.animation && typeof out.animation === 'object' && !Array.isArray(out.animation)) {
+    const anim = { ...(out.animation as Record<string, unknown>) }
+    if ('type' in anim) anim.type = normalizeEnumInput(anim.type)
+    if ('direction' in anim) anim.direction = normalizeEnumInput(anim.direction)
+    if ('easing' in anim) anim.easing = normalizeEnumInput(anim.easing)
+    out.animation = anim
+  }
+  if (out.interaction && typeof out.interaction === 'object' && !Array.isArray(out.interaction)) {
+    out.interaction = normalizePrototypeToolArgs(out.interaction)
+  }
+  if (Array.isArray(out.ops)) {
+    out.ops = out.ops.map(normalizePrototypeToolArgs)
+  }
+  return out
+}
+
+function normalizeActionEnumFields(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...obj }
+  if ('type' in out) out.type = normalizeEnumInput(out.type)
+  if (out.overlay && typeof out.overlay === 'object' && !Array.isArray(out.overlay)) {
+    const ov = { ...(out.overlay as Record<string, unknown>) }
+    if ('position' in ov) ov.position = normalizeEnumInput(ov.position)
+    out.overlay = ov
+  }
+  if (out.condition && typeof out.condition === 'object' && !Array.isArray(out.condition)) {
+    const cond = { ...(out.condition as Record<string, unknown>) }
+    if ('operator' in cond) cond.operator = normalizeEnumInput(cond.operator)
+    out.condition = cond
+  }
+  if (Array.isArray(out.ifActions)) {
+    out.ifActions = out.ifActions.map((a) =>
+      a && typeof a === 'object' && !Array.isArray(a)
+        ? normalizeActionEnumFields(a as Record<string, unknown>)
+        : a,
+    )
+  }
+  if (Array.isArray(out.elseActions)) {
+    out.elseActions = out.elseActions.map((a) =>
+      a && typeof a === 'object' && !Array.isArray(a)
+        ? normalizeActionEnumFields(a as Record<string, unknown>)
+        : a,
+    )
+  }
+  return out
+}
+
 export function registerPrototypeMcpTools(
   mcpServer: McpServer,
   callDocTool: (command: string, args: Record<string, unknown>) => Promise<{ content: PrototypeToolContent[]; isError?: boolean }>,
 ): void {
   for (const tool of PROTOTYPE_MCP_TOOLS) {
+    const base = toolStandardJSONSchema(tool.schema)
+    const wrappedSchema = {
+      '~standard': {
+        ...base['~standard'],
+        validate(input: unknown) {
+          return base['~standard'].validate(normalizePrototypeToolArgs(input))
+        },
+      },
+    }
     mcpServer.registerTool(
       tool.name,
       {
         description: tool.description,
-        inputSchema: toolStandardJSONSchema(tool.schema),
+        inputSchema: wrappedSchema,
       },
       (args) => callDocTool(tool.name, args as Record<string, unknown>),
     )

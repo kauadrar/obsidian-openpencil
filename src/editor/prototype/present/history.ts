@@ -10,11 +10,17 @@ export interface OverlayFrame {
   offsetY?: number
 }
 
+export interface ScrollOffset {
+  x: number
+  y: number
+}
+
 export interface PresentNavState {
   currentFrameId: string
   backStack: string[]
   forwardStack: string[]
   overlays: OverlayFrame[]
+  scroll: Record<string, ScrollOffset>
 }
 
 export function createPresentNavState(startFrameId: string): PresentNavState {
@@ -23,16 +29,32 @@ export function createPresentNavState(startFrameId: string): PresentNavState {
     backStack: [],
     forwardStack: [],
     overlays: [],
+    scroll: {},
   }
 }
 
 export function navigateTo(state: PresentNavState, destinationId: string): PresentNavState {
   if (!destinationId || destinationId === state.currentFrameId) return state
+  // Spec 64 §1: Leaving and returning to a frame resets its stored scroll offset to {0, 0}.
+  const nextScroll = { ...state.scroll }
+  delete nextScroll[state.currentFrameId]
+  delete nextScroll[destinationId]
   return {
     currentFrameId: destinationId,
     backStack: [...state.backStack, state.currentFrameId],
     forwardStack: [],
     overlays: [],
+    scroll: nextScroll,
+  }
+}
+
+export function setFrameScroll(state: PresentNavState, frameId: string, offset: ScrollOffset): PresentNavState {
+  return {
+    ...state,
+    scroll: {
+      ...state.scroll,
+      [frameId]: { x: offset.x, y: offset.y },
+    },
   }
 }
 

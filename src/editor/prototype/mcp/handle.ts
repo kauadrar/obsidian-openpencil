@@ -8,15 +8,19 @@ import {
   isSafeLinkUrl,
   makeId,
   nextFlowName,
+  normalizeEnumInput,
   requiresDestination,
   requiresFrameDestination,
+  requiresNodeInFrame,
   type PrototypeAction,
   type PrototypeInteraction,
 } from '../interactions.ts'
 import {
   collectPageInteractions,
   readNodeInteractions,
+  readOverflowDirection,
   readPagePrototypeData,
+  readScrollBehavior,
   resolvePresentationSettings,
   writeNodeInteractions,
   writePagePrototypeData,
@@ -31,6 +35,7 @@ import {
 import {
   findPageIdForNode,
   isNodeInPage,
+  isRootFrame,
   MAX_BATCH_OPS,
   MAX_INTERACTIONS_PER_STATE,
   ProtoMcpError,
@@ -44,6 +49,8 @@ import {
   validateFlowName,
   validateFlowPresentationPatch,
   validatePresentationPatch,
+  validatePropagateMatchBy,
+  validateScreenshotScale,
   validateTrigger,
 } from './validate.ts'
 import { enqueueEditorOp, runProtoWrite } from './write.ts'
@@ -95,6 +102,8 @@ export interface PrototypeMcpContext {
   readOnly?: boolean
   mobile?: boolean
   documentPath?: string
+  source?: 'live' | 'disk'
+  savedAt?: string
 }
 
 function findInteractionOnPage(
@@ -192,6 +201,8 @@ function listTopLevelFrames(editor: Editor, pageId: string, includePageMeta = fa
       ...(includePageMeta ? { pageId, pageName } : {}),
       isFlowStart: flowStarts.has(n.id),
       validDestination: true as const,
+      overflowDirection: readOverflowDirection(editor.graph, n.id),
+      scrollBehavior: readScrollBehavior(editor.graph, n.id),
     }))
 }
 
@@ -239,6 +250,8 @@ function runPrototypeAudit(
   pageIds: string[],
   isWildcard: boolean,
   requestedFlowId?: string,
+  source: 'live' | 'disk' = 'live',
+  savedAt?: string,
 ) {
   const frames = new Map<string, { frameId: string; name: string; pageId: string }>()
   const topFrameIds = new Set<string>()
@@ -316,7 +329,11 @@ function runPrototypeAudit(
         if (sourceFrameId) hasBack.add(sourceFrameId)
         continue
       }
-      if (act.type === 'CLOSE_OVERLAY') {
+      if (act.type === 'CLOSE_OVERLAY' || act.type === 'SET_VARIABLE' || act.type === 'SET_VARIABLE_MODE' || act.type === 'CHANGE_TO' || act.type === 'CONDITIONAL') {
+        continue
+      }
+      if (requiresNodeInFrame(act.type)) {
+        // Spec 64 §1: SCROLL_TO edges are excluded from frame reachability, dead-end detection, and frame list.
         continue
       }
       if (act.type === 'OPEN_LINK') {
@@ -426,6 +443,8 @@ function runPrototypeAudit(
   }
 
   return {
+    source,
+    ...(savedAt !== undefined ? { savedAt } : {}),
     ...(isWildcard ? { pages: pageIds } : { pageId: pageIds[0] }),
     flows: flowResults,
     orphans,
@@ -530,7 +549,10 @@ async function dispatchPrototypeCommand(
     const pageIds = editor.graph.getPages().map((p) => p.id)
     const flowId = typeof args.flowId === 'string' && args.flowId ? args.flowId : undefined
     return {
-      output: withDocPath(runPrototypeAudit(editor, pageIds, true, flowId), ctx.documentPath),
+      output: withDocPath(
+        runPrototypeAudit(editor, pageIds, true, flowId, ctx.source ?? 'live', ctx.savedAt),
+        ctx.documentPath,
+      ),
       mutates: false,
     }
   }
@@ -579,7 +601,10 @@ async function dispatchPrototypeCommand(
     case 'prototype_audit': {
       const flowId = typeof args.flowId === 'string' && args.flowId ? args.flowId : undefined
       return {
-        output: withDocPath(runPrototypeAudit(editor, [pageId], false, flowId), ctx.documentPath),
+        output: withDocPath(
+          runPrototypeAudit(editor, [pageId], false, flowId, ctx.source ?? 'live', ctx.savedAt),
+          ctx.documentPath,
+        ),
         mutates: false,
       }
     }
@@ -670,7 +695,7 @@ async function dispatchPrototypeCommand(
     case 'prototype_add_interaction': {
       const source = requireNodeOnPage(editor.graph, pageId, args.sourceNodeId, 'sourceNodeId')
       const trigger = validateTrigger(args.trigger)
-      const action = validateAction(editor.graph, pageId, args.action)
+      const action = validateAction(editor.graph, pageId, args.action, source.id)
       const { animation, ignoredFields } = validateAnimationWithIgnored(args.animation, DEFAULT_ANIMATION)
       const interaction: PrototypeInteraction = {
         id: makeId('ix'),
@@ -772,7 +797,7 @@ async function dispatchPrototypeCommand(
               }
             }
             const trigger = validateTrigger(opObj.trigger)
-            const action = validateAction(editor.graph, pageId, opObj.action)
+            const action = validateAction(editor.graph, pageId, opObj.action, source.id)
             const { animation, ignoredFields } = validateAnimationWithIgnored(opObj.animation, DEFAULT_ANIMATION)
             if (pageTotalCount + 1 > MAX_INTERACTIONS_PER_STATE) {
               protoError('TOO_LARGE', `batch would exceed ${MAX_INTERACTIONS_PER_STATE} interactions on page "${pageId}"`)
@@ -823,10 +848,10 @@ async function dispatchPrototypeCommand(
                       protoError('BAD_ACTION', 'action must be an object')
                     }
                     const patch = opObj.action as Record<string, unknown>
-                    const patchType = typeof patch.type === 'string' ? patch.type.trim().toUpperCase() : undefined
+                    const patchType = typeof patch.type === 'string' ? String(normalizeEnumInput(patch.type)) : undefined
                     const typeChanged = patchType !== undefined && patchType !== current.action.type
                     const merged = typeChanged ? patch : { ...current.action, ...patch }
-                    return validateAction(editor.graph, pageId, merged)
+                    return validateAction(editor.graph, pageId, merged, nodeId)
                   })()
             let nextAnimation = current.animation
             let ignoredFields: string[] = []
@@ -946,12 +971,123 @@ async function dispatchPrototypeCommand(
         protoError('NODE_NOT_FOUND', `no sourceNodeId with id "${sourceId}"`)
       }
       const sourceInteractions = readNodeInteractions(editor.graph, sourceNode.id)
-      const scope = (args.targetScope && typeof args.targetScope === 'object'
+      const mode = normalizeEnumInput(args.mode) === 'APPEND' ? 'append' : 'replace'
+      const dryRun = args.dryRun === true
+
+      // Spec 64 §2: targetScope as string[] (strict descendants matching matchBy: "name" | "type").
+      if (args.targetScope === undefined || args.targetScope === null) {
+        protoError('INVALID_INPUT', 'targetScope is required')
+      }
+      if (Array.isArray(args.targetScope)) {
+        if (args.targetScope.length === 0) {
+          protoError('INVALID_INPUT', 'targetScope is required')
+        }
+        const matchBy = args.matchBy === undefined ? 'NAME' : validatePropagateMatchBy(args.matchBy)
+        const skippedReasons: Array<{ nodeId: string; reason: string }> = []
+        const seen = new Set<string>()
+        const matchedIds: string[] = []
+        const writes: Array<{ nodeId: string; next: PrototypeInteraction[] }> = []
+
+        const optionalIx =
+          args.interaction && typeof args.interaction === 'object' && !Array.isArray(args.interaction)
+            ? (args.interaction as {
+                trigger: unknown
+                action: unknown
+                animation?: unknown
+              })
+            : null
+
+        for (const scopeId of args.targetScope) {
+          if (typeof scopeId !== 'string' || !editor.graph.getNode(scopeId)) {
+            if (typeof scopeId === 'string') {
+              skippedReasons.push({ nodeId: scopeId, reason: 'NOT_IN_SCOPE' })
+            }
+            continue
+          }
+          // Scope root itself is NEVER a candidate; walk strict descendants only.
+          const stack = [...editor.graph.getChildren(scopeId)]
+          while (stack.length > 0) {
+            const candidate = stack.pop()!
+            for (const child of editor.graph.getChildren(candidate.id)) {
+              stack.push(child)
+            }
+            if (seen.has(candidate.id)) continue
+            seen.add(candidate.id)
+            if (candidate.id === sourceNode.id) {
+              skippedReasons.push({ nodeId: candidate.id, reason: 'SOURCE' })
+              continue
+            }
+            if (isRootFrame(editor.graph, candidate.id)) {
+              skippedReasons.push({ nodeId: candidate.id, reason: 'ROOT_CONTAINER' })
+              continue
+            }
+            const matches =
+              matchBy === 'NAME'
+                ? candidate.name === sourceNode.name
+                : candidate.type === sourceNode.type
+            if (!matches) {
+              skippedReasons.push({ nodeId: candidate.id, reason: 'NAME_MISMATCH' })
+              continue
+            }
+            matchedIds.push(candidate.id)
+          }
+        }
+
+        let created = 0
+        let replaced = 0
+        for (const targetNodeId of matchedIds) {
+          const existing = readNodeInteractions(editor.graph, targetNodeId)
+          let clones: PrototypeInteraction[]
+          if (optionalIx) {
+            const trigger = validateTrigger(optionalIx.trigger)
+            const targetPageId = findPageIdForNode(editor.graph, targetNodeId) ?? pageId
+            const action = validateAction(editor.graph, targetPageId, optionalIx.action, targetNodeId)
+            const { animation } = validateAnimationWithIgnored(optionalIx.animation, DEFAULT_ANIMATION)
+            clones = [{ id: makeId('ix'), trigger, action, animation }]
+          } else {
+            clones = sourceInteractions.map(cloneInteractionWithNewId)
+          }
+          const next = mode === 'append' ? [...existing, ...clones] : clones
+          writes.push({ nodeId: targetNodeId, next })
+          created += clones.length
+          if (mode === 'replace') replaced += existing.length
+        }
+
+        if (!dryRun && writes.length > 0) {
+          runProtoWrite(
+            editor,
+            { label: 'MCP: Propagate prototype interactions', nodeIds: writes.map((w) => w.nodeId) },
+            () => {
+              for (const w of writes) {
+                writeNodeInteractions(editor.graph, w.nodeId, w.next)
+              }
+            },
+          )
+        }
+
+        return {
+          output: withDocPath(
+            {
+              matched: matchedIds.length,
+              candidateIds: matchedIds,
+              propagatedTo: matchedIds.length,
+              skipped: skippedReasons.length,
+              skippedReasons,
+              created,
+              replaced,
+              dryRun,
+            },
+            ctx.documentPath,
+          ),
+          mutates: !dryRun && writes.length > 0,
+        }
+      }
+
+      // Legacy object targetScope ({ componentId } | { pageId } | { nodeIds })
+      const scope = (typeof args.targetScope === 'object'
         ? args.targetScope
         : {}) as { componentId?: string; pageId?: string; nodeIds?: string[] }
-      const matchBy = args.matchBy === 'nodeId' ? 'nodeId' : 'name'
-      const mode = args.mode === 'append' ? 'append' : 'replace'
-      const dryRun = args.dryRun === true
+      const matchBy = normalizeEnumInput(args.matchBy) === 'NODEID' ? 'nodeId' : 'name'
 
       const targetRoots: string[] = []
       if (Array.isArray(scope.nodeIds)) {
@@ -984,7 +1120,7 @@ async function dispatchPrototypeCommand(
           if (child.id !== sourceNode.id) targetRoots.push(child.id)
         }
       } else {
-        protoError('BAD_ARGUMENT', 'targetScope must specify componentId, pageId, or nodeIds')
+        protoError('INVALID_INPUT', 'targetScope is required')
       }
 
       const sourceComponentId = findEnclosingComponentId(editor, sourceNode.id)
@@ -1001,6 +1137,10 @@ async function dispatchPrototypeCommand(
 
       for (const rootId of targetRoots) {
         if (matchBy === 'nodeId') {
+          if (isRootFrame(editor.graph, rootId)) {
+            skipped.push({ instanceId: rootId, reason: 'ROOT_CONTAINER' })
+            continue
+          }
           const existing = readNodeInteractions(editor.graph, rootId)
           const clones = sourceInteractions.map(cloneInteractionWithNewId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
@@ -1043,7 +1183,15 @@ async function dispatchPrototypeCommand(
 
       return {
         output: withDocPath(
-          { propagatedTo, skipped, created, replaced, dryRun },
+          {
+            matched: propagatedTo,
+            propagatedTo,
+            skipped,
+            skippedReasons: skipped.map((s) => ({ nodeId: s.instanceId, reason: s.reason })),
+            created,
+            replaced,
+            dryRun,
+          },
           ctx.documentPath,
         ),
         mutates: !dryRun && writes.length > 0,
@@ -1316,9 +1464,9 @@ async function dispatchPrototypeCommand(
       if (typeof args.nodeId !== 'string' || !args.nodeId) {
         protoError('NOT_IN_VIEW', 'nodeId is required')
       }
-      const trigger = args.trigger === undefined ? 'ON_CLICK' : args.trigger
+      const trigger = args.trigger === undefined ? 'ON_CLICK' : normalizeEnumInput(args.trigger)
       if (typeof trigger !== 'string' || !TAP_TRIGGERS.has(trigger)) {
-        protoError('BAD_TRIGGER', `trigger "${String(trigger)}" is not tappable`)
+        protoError('BAD_TRIGGER', `trigger "${String(args.trigger)}" is not tappable`)
       }
       return { output: withDocPath(ctrl.tap(args.nodeId, trigger), ctx.documentPath), mutates: false }
     }
@@ -1326,12 +1474,9 @@ async function dispatchPrototypeCommand(
     case 'prototype_present_screenshot': {
       const ctrl = getPresentController(editor)
       if (!ctrl || !ctrl.screenshot) protoError('PRESENT_NOT_OPEN', 'Present player is not open')
-      const rawScale = args.scale === undefined ? 1 : args.scale
-      if (typeof rawScale !== 'number' || !Number.isInteger(rawScale) || rawScale < 1 || rawScale > 3) {
-        protoError('CAPTURE_FAILED', 'scale must be an integer between 1 and 3')
-      }
+      const scale = validateScreenshotScale(args.scale)
       const includeOverlays = args.includeOverlays === undefined ? true : Boolean(args.includeOverlays)
-      const shot = await ctrl.screenshot({ scale: rawScale, includeOverlays })
+      const shot = await ctrl.screenshot({ scale, includeOverlays })
       return { output: shot, mutates: false }
     }
 

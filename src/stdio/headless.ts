@@ -1,6 +1,7 @@
 // The disk executor for the stdio bridge (spec 34): runs one core tool on a .fig or .pen buffer and returns any
 // updated bytes. The same logic as the plugin's executeHeadlessTool, but it imports only the core, so the stdio
 // bundle carries no editor UI. Node-only.
+import { createEditor } from '@open-pencil/core'
 import { ALL_TOOLS, type ToolDef } from '@open-pencil/core/tools'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
@@ -11,6 +12,8 @@ import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, 
 import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
+import { executePrototypeMcpCommand } from '../editor/prototype/mcp/handle.ts'
+import { protoError } from '../editor/prototype/mcp/validate.ts'
 import {
   executeTokensTool,
   isTokensDryRun,
@@ -68,8 +71,28 @@ export async function executeHeadlessTool(
   extension: 'fig' | 'pen',
   command: string,
   args: Record<string, unknown>,
-  options?: { vaultRoot?: string; documentPath?: string; readLibraryFile?: LibraryFileReader },
+  options?: { vaultRoot?: string; documentPath?: string; readLibraryFile?: LibraryFileReader; savedAt?: string },
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
+  if (command === 'prototype_audit') {
+    let loaded: Awaited<ReturnType<typeof loadHeadlessDocument>>
+    try {
+      loaded = await loadHeadlessDocument(data, extension)
+    } catch (err) {
+      protoError('DOC_NOT_OPEN', `failed to parse "${options?.documentPath ?? 'document'}" from disk`, {
+        document_id: options?.documentPath ?? null,
+        reason: 'PARSE_FAILED',
+        hint: 'Open the document in Obsidian, or call open_document first. Check that the saved file is valid.',
+        cause: err instanceof Error ? err.message : String(err),
+      })
+    }
+    const editor = createEditor({ graph: loaded.graph })
+    const res = await executePrototypeMcpCommand(editor, 'prototype_audit', args, {
+      documentPath: options?.documentPath,
+      source: 'disk',
+      savedAt: options?.savedAt,
+    })
+    return { output: res.output }
+  }
   const isTokenTool = isTokensMcpCommand(command)
   const isComponentTool = isComponentMcpCommand(command)
   const isSpec62 = isSpec62McpCommand(command)

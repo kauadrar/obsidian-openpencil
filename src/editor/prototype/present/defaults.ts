@@ -107,32 +107,60 @@ function inferDevice(candidates: readonly SceneNode[]): { name: string; width: n
   return { name: FIT_FRAME_PRESET, width: null, height: null }
 }
 
-function firstSolidFillColor(node: SceneNode): { r: number; g: number; b: number } | null {
+function toHexByte(channel: number): string {
+  const clamped = Math.max(0, Math.min(255, Math.round(channel * 255)))
+  return clamped.toString(16).padStart(2, '0').toUpperCase()
+}
+
+function colorToHex(color: { r: number; g: number; b: number }): string {
+  return `#${toHexByte(color.r)}${toHexByte(color.g)}${toHexByte(color.b)}`
+}
+
+function firstOpaqueSolidFillColor(node: SceneNode): { r: number; g: number; b: number } | null {
   const fills = node.fills
   if (!Array.isArray(fills)) return null
   for (const fill of fills) {
     if (!fill || fill.visible === false || fill.type !== 'SOLID') continue
-    if (typeof fill.opacity === 'number' && fill.opacity <= 0) continue
+    const fillOpacity = typeof fill.opacity === 'number' ? fill.opacity : 1
+    if (fillOpacity < 1) continue
     if (!fill.color) continue
-    if (typeof fill.color.a === 'number' && fill.color.a <= 0) continue
+    const colorAlpha = typeof fill.color.a === 'number' ? fill.color.a : 1
+    if (colorAlpha < 1) continue
     return fill.color
   }
   return null
 }
 
-function inferBackdropColor(candidates: readonly SceneNode[]): string | null {
-  let weightedLum = 0
-  let totalArea = 0
-  for (const frame of candidates) {
-    const color = firstSolidFillColor(frame)
-    if (!color) continue
-    const area = frame.width * frame.height
-    weightedLum += relativeLuminance(color.r, color.g, color.b) * area
-    totalArea += area
+/**
+ * Spec 64 §8 backdrop inference:
+ * 1. Solid, fully opaque fill (alpha 1) of the start frame (first flow start, else first top-level frame).
+ * 2. Solid, fully opaque fill of the first frame in flow order that has one.
+ * 3. Returns null when no frame has a solid opaque fill (caller uses DARK_BACKDROP #1E1E1E).
+ */
+function inferBackdropColor(
+  graph: SceneGraph,
+  pageId: string,
+  candidates: readonly SceneNode[],
+  flow?: PrototypeFlow,
+): string | null {
+  const ordered: SceneNode[] = []
+  const seen = new Set<string>()
+  const push = (node: SceneNode | undefined) => {
+    if (node && !seen.has(node.id) && node.visible !== false) {
+      seen.add(node.id)
+      ordered.push(node)
+    }
   }
-  if (totalArea <= 0) return null
-  const meanLum = weightedLum / totalArea
-  return meanLum < 0.5 ? DARK_BACKDROP : LIGHT_BACKDROP
+  if (flow) push(graph.getNode(flow.startNodeId))
+  for (const c of candidates) push(c)
+  for (const child of graph.getChildren(pageId)) {
+    if (FRAME_DEST_TYPES.has(child.type)) push(child)
+  }
+  for (const frame of ordered) {
+    const color = firstOpaqueSolidFillColor(frame)
+    if (color) return colorToHex(color)
+  }
+  return null
 }
 
 function resolveStoredDevice(
@@ -214,8 +242,8 @@ export function resolvePresentation(
     backdropColor = pageData.settings.backgroundColor
     backdropSource = 'stored'
   } else {
-    const inferred = inferBackdropColor(candidates)
-    backdropColor = inferred
+    const inferred = inferBackdropColor(graph, pageId, candidates, flow)
+    backdropColor = inferred ?? DARK_BACKDROP
     backdropSource = inferred === null ? 'theme' : 'inferred'
   }
 

@@ -33,12 +33,17 @@ test('document commands are not live-only: they work on the vault files with Obs
   }
 })
 
-test('all 26 Spec 55/58/59 prototype_* tools are registered as live-only', () => {
+test('Spec 55/58/59 prototype_* tools are live-only except prototype_audit (Spec 64 §6 offline fallback)', () => {
   assert.equal(PROTOTYPE_MCP_TOOLS.length, 26)
   for (const tool of PROTOTYPE_MCP_TOOLS) {
-    assert.equal(LIVE_ONLY_TOOLS.has(tool.name), true, tool.name)
     assert.deepEqual(routeTool(tool.name, true), { kind: 'live' }, tool.name)
-    assert.equal(routeTool(tool.name, false).kind, 'unavailable', tool.name)
+    if (tool.name === 'prototype_audit') {
+      assert.equal(LIVE_ONLY_TOOLS.has(tool.name), false, tool.name)
+      assert.deepEqual(routeTool(tool.name, false), { kind: 'disk' }, tool.name)
+    } else {
+      assert.equal(LIVE_ONLY_TOOLS.has(tool.name), true, tool.name)
+      assert.equal(routeTool(tool.name, false).kind, 'unavailable', tool.name)
+    }
   }
 })
 

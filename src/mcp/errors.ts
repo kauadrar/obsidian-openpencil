@@ -18,12 +18,18 @@ export type McpErrorCode =
 export interface McpErrorOptions {
   retryable?: boolean
   mayHaveApplied?: boolean
+  document_id?: string | null
+  hint?: string
+  reason?: string
 }
 
 export interface McpStructuredError extends Error {
   code: McpErrorCode
   retryable: boolean
   mayHaveApplied: boolean
+  document_id?: string | null
+  hint?: string
+  reason?: string
 }
 
 const DEFAULT_RETRYABLE: Readonly<Record<McpErrorCode, boolean>> = {
@@ -48,6 +54,9 @@ export function mcpError(code: McpErrorCode, message: string, opts: McpErrorOpti
   err.code = code
   err.retryable = retryable
   err.mayHaveApplied = mayHaveApplied
+  if (opts.document_id !== undefined) err.document_id = opts.document_id
+  if (opts.hint !== undefined) err.hint = opts.hint
+  if (opts.reason !== undefined) err.reason = opts.reason
   return err
 }
 

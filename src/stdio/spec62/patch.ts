@@ -6,6 +6,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
+import { buildUpdateNodeStandardSchema, installSpec64NodeScrollPatches } from '../../editor/prototype/mcp/node-scroll.ts'
 import { normalizeSpacingResult, type RawSpacingResult } from './args.ts'
 import { enhanceQueryError, enhanceQueryResult } from './query.ts'
 
@@ -57,6 +58,7 @@ function patchQueryNodes(): void {
 export function installSpec62ToolPatches(): void {
   patchAnalyzeSpacing()
   patchQueryNodes()
+  installSpec64NodeScrollPatches()
 }
 
 const FIND_NODES_ENHANCED_SCHEMA = v.strictObject({
@@ -138,6 +140,16 @@ export function wrapSpec62ToolRegistration(
           return cb(args, extra)
         },
       )
+    }
+    if (name === 'update_node') {
+      const updateTool = ALL_TOOLS.find((entry) => entry.name === 'update_node')
+      if (updateTool) {
+        return (originalRegisterTool as Function)(
+          name,
+          { ...config, inputSchema: buildUpdateNodeStandardSchema(updateTool.input) },
+          cb,
+        )
+      }
     }
     if (name === 'batch_update') {
       const desc = typeof config.description === 'string' ? config.description : ''

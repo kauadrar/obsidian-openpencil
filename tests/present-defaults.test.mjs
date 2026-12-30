@@ -37,7 +37,7 @@ test('matchDevicePreset matches within ±2px without rotation', () => {
   assert.equal(matchDevicePreset(844, 390), null)
 })
 
-test('A1: dark 1440×900 frame infers Desktop 1440 and #1E1E1E', () => {
+test('A1: dark 1440×900 frame infers Desktop 1440 and frame fill #100E0C (Spec 64 §8)', () => {
   const g = createDocumentGraph('design', 'light')
   const page = g.getPages()[0]
   g.createNode('FRAME', page.id, {
@@ -51,12 +51,12 @@ test('A1: dark 1440×900 frame infers Desktop 1440 and #1E1E1E', () => {
   const resolved = resolvePresentationSettings(g, page.id)
   assert.deepEqual(resolved, {
     device: { name: 'Desktop 1440', width: 1440, height: 900 },
-    backdropColor: DARK_BACKDROP,
+    backdropColor: '#100E0C',
     source: { device: 'inferred', backdrop: 'inferred' },
   })
 })
 
-test('A2: white 390×844 frame infers iPhone 14 and #F5F5F5', () => {
+test('A2: white 390×844 frame infers iPhone 14 and frame fill #FFFFFF (Spec 64 §8)', () => {
   const g = createDocumentGraph('design', 'light')
   const page = g.getPages()[0]
   g.createNode('FRAME', page.id, {
@@ -70,7 +70,7 @@ test('A2: white 390×844 frame infers iPhone 14 and #F5F5F5', () => {
   const resolved = resolvePresentationSettings(g, page.id)
   assert.deepEqual(resolved, {
     device: { name: 'iPhone 14', width: 390, height: 844 },
-    backdropColor: LIGHT_BACKDROP,
+    backdropColor: '#FFFFFF',
     source: { device: 'inferred', backdrop: 'inferred' },
   })
 })
@@ -104,7 +104,7 @@ test('A4 & A5: explicit #FFFFFF is honoured, "auto" restores inference and clear
   const stored = readPagePrototypeData(g, page.id)
   assert.deepEqual(stored.settings, {})
   const r2 = resolvePresentationSettings(g, page.id)
-  assert.equal(r2.backdropColor, DARK_BACKDROP)
+  assert.equal(r2.backdropColor, '#0D0D0D')
   assert.deepEqual(r2.source, { device: 'inferred', backdrop: 'inferred' })
 
   // Edge 10: "auto" when already unset is a no-op
@@ -132,10 +132,10 @@ test('edge cases: empty page, gradient-only fills, hidden frames, Custom without
   const g = createDocumentGraph('design', 'light')
   const page = g.getPages()[0]
 
-  // Empty page -> None (fit frame), theme fallback
+  // Empty page -> None (fit frame), theme fallback #1E1E1E (Spec 64 §8)
   assert.deepEqual(resolvePresentationSettings(g, page.id), {
     device: { name: FIT_FRAME_PRESET, width: null, height: null },
-    backdropColor: null,
+    backdropColor: DARK_BACKDROP,
     source: { device: 'inferred', backdrop: 'theme' },
   })
 
@@ -185,7 +185,7 @@ test('per-flow resolution precedence: flow -> page stored -> inferred', () => {
   const r1 = resolvePresentationSettings(g, page.id, 'fl-1')
   assert.equal(r1.device.name, 'iPad Pro 11')
   assert.equal(r1.source.device, 'stored')
-  assert.equal(r1.backdropColor, DARK_BACKDROP)
+  assert.equal(r1.backdropColor, '#000000')
   assert.equal(r1.source.backdrop, 'inferred')
 
   // Flow 2 uses its own overrides

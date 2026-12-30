@@ -1,6 +1,7 @@
 // The stdio MCP entry point (spec 34 / spec 57 / spec 63). Clients launch it with command and args. It lists the
 // OpenPencil tools, routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and
 // never sends an auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
@@ -68,8 +69,17 @@ function routerDeps(vaultRoot: string): RouterDeps {
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
       writeDocumentFile,
     },
-    executeTool: (data, ext, tool, args, documentPath) =>
-      executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),
+    executeTool: (data, ext, tool, args, documentPath) => {
+      let savedAt: string | undefined
+      if (tool === 'prototype_audit' && documentPath) {
+        try {
+          savedAt = statSync(join(vaultRoot, documentPath)).mtime.toISOString()
+        } catch {
+          savedAt = undefined
+        }
+      }
+      return executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath, savedAt })
+    },
     blankDocument: blankFigBytes,
   }
 }

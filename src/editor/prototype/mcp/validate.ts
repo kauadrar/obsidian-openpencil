@@ -4,6 +4,7 @@ import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   ACTION_OPTIONS,
   ANIMATION_OPTIONS,
+  CONDITION_OPERATOR_OPTIONS,
   DEFAULT_ANIMATION,
   DEFAULT_OVERLAY_OPTIONS,
   DEVICE_PRESETS,
@@ -11,26 +12,39 @@ import {
   EASING_OPTIONS,
   FRAME_DEST_TYPES,
   isSafeLinkUrl,
+  normalizeEnumInput,
+  normalizeScrollBehaviorInput,
+  OVERFLOW_DIRECTION_OPTIONS,
   OVERLAY_POSITION_OPTIONS,
+  PROPAGATE_MATCH_BY_OPTIONS,
   requiresDestination,
   requiresFrameDestination,
+  requiresNodeInFrame,
+  SCROLL_AXIS_OPTIONS,
+  SCROLL_BEHAVIOR_OPTIONS,
   TRIGGER_OPTIONS,
   usesDirection,
   type ActionType,
   type AnimationType,
+  type ConditionOperator,
   type Direction,
   type EasingType,
+  type OverflowDirection,
   type OverlayOptions,
   type OverlayPosition,
   type PagePrototypeData,
   type PresentationSettings,
+  type PropagateMatchBy,
   type PrototypeAction,
   type PrototypeAnimation,
   type PrototypeFlow,
   type PrototypeInteraction,
   type PrototypeTrigger,
+  type ScrollAxis,
+  type ScrollBehavior,
   type TriggerType,
 } from '../interactions.ts'
+import { readOverflowDirection } from '../persist.ts'
 
 export type ProtoErrorCode =
   | 'NODE_NOT_FOUND'
@@ -62,8 +76,19 @@ export type ProtoErrorCode =
   | 'BAD_ARGUMENT'
   | 'BAD_SCROLL'
   | 'VARIABLE_NOT_FOUND'
+  | 'MODE_NOT_FOUND'
   | 'AMBIGUOUS_TARGET'
   | 'PAGE_MISMATCH'
+  | 'INVALID_INPUT'
+  | 'INVALID_ACTION'
+  | 'INVALID_DESTINATION'
+  | 'SCROLL_TARGET_NOT_IN_FRAME'
+  | 'SCROLL_TARGET_IS_FRAME'
+  | 'SCROLL_REQUIRES_SCROLLING_FRAME'
+  | 'TYPE_MISMATCH'
+  | 'NOT_AN_INSTANCE'
+  | 'CONDITIONAL_TOO_DEEP'
+  | 'SCALE_OUT_OF_RANGE'
 
 export class ProtoMcpError extends Error {
   readonly code: ProtoErrorCode
@@ -99,19 +124,99 @@ const ANIMATION_TYPES = new Set<string>(ANIMATION_LIST)
 const DIRECTION_TYPES = new Set<string>(DIRECTION_LIST)
 const EASING_TYPES = new Set<string>(EASING_LIST)
 const OVERLAY_POSITIONS = new Set<string>(OVERLAY_POSITION_OPTIONS)
+const SCROLL_AXES = new Set<string>(SCROLL_AXIS_OPTIONS)
+const CONDITION_OPERATORS = new Set<string>(CONDITION_OPERATOR_OPTIONS)
+const OVERFLOW_DIRECTIONS = new Set<string>(OVERFLOW_DIRECTION_OPTIONS)
+const SCROLL_BEHAVIORS = new Set<string>(SCROLL_BEHAVIOR_OPTIONS)
+const PROPAGATE_MATCH_BYS = new Set<string>(PROPAGATE_MATCH_BY_OPTIONS)
 
 const PHASE2_TRIGGERS = new Set<string>(['GAMEPAD', 'ON_GAMEPAD'])
-const PHASE2_ACTIONS = new Set<string>([
-  'CHANGE_TO',
-  'SET_VARIABLE',
-  'CONDITIONAL',
-  'UPDATE_MEDIA_RUNTIME',
-])
+const PHASE2_ACTIONS = new Set<string>(['UPDATE_MEDIA_RUNTIME'])
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 
+export const MAX_CONDITIONAL_DEPTH = 2
+
 function normalizeEnum(raw: string): string {
-  return raw.trim().toUpperCase()
+  return normalizeEnumInput(raw) as string
+}
+
+export function isStrictDescendant(graph: SceneGraph, ancestorId: string, nodeId: string): boolean {
+  if (ancestorId === nodeId) return false
+  let current: SceneNode | undefined = graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 10_000) {
+    if (!current.parentId) return false
+    if (current.parentId === ancestorId) return true
+    current = graph.getNode(current.parentId)
+    guard++
+  }
+  return false
+}
+
+export function findOwningTopLevelFrameId(graph: SceneGraph, pageId: string, nodeId: string): string | null {
+  let current: SceneNode | undefined = graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 10_000) {
+    if (current.parentId === pageId && FRAME_DEST_TYPES.has(current.type)) {
+      return current.id
+    }
+    if (current.id === pageId || !current.parentId) return null
+    current = graph.getNode(current.parentId)
+    guard++
+  }
+  return null
+}
+
+export function isRootFrame(graph: SceneGraph, nodeId: string): boolean {
+  const node = graph.getNode(nodeId)
+  if (!node || !node.parentId) return false
+  const pageIds = new Set(graph.getPages().map((p) => p.id))
+  return pageIds.has(node.parentId) && FRAME_DEST_TYPES.has(node.type)
+}
+
+export function validateOverflowDirection(raw: unknown): OverflowDirection {
+  const norm = normalizeEnumInput(raw)
+  if (typeof norm !== 'string' || !OVERFLOW_DIRECTIONS.has(norm)) {
+    protoError(
+      'INVALID_INPUT',
+      `Invalid overflowDirection: expected one of ${OVERFLOW_DIRECTION_OPTIONS.join(', ')}`,
+    )
+  }
+  return norm as OverflowDirection
+}
+
+export function validateScrollBehavior(raw: unknown): ScrollBehavior {
+  const norm = normalizeScrollBehaviorInput(raw)
+  if (typeof norm !== 'string' || !SCROLL_BEHAVIORS.has(norm)) {
+    protoError(
+      'INVALID_INPUT',
+      `Invalid scrollBehavior: expected one of ${SCROLL_BEHAVIOR_OPTIONS.join(', ')}`,
+    )
+  }
+  return norm as ScrollBehavior
+}
+
+export function validatePropagateMatchBy(raw: unknown): PropagateMatchBy {
+  const norm = normalizeEnumInput(raw)
+  if (typeof norm !== 'string' || !PROPAGATE_MATCH_BYS.has(norm)) {
+    protoError(
+      'INVALID_INPUT',
+      `Invalid matchBy: expected one of ${PROPAGATE_MATCH_BY_OPTIONS.join(', ')}`,
+    )
+  }
+  return norm as PropagateMatchBy
+}
+
+export function validateScreenshotScale(raw: unknown): number {
+  if (raw === undefined) return 1
+  if (typeof raw !== 'number' || Number.isNaN(raw)) {
+    protoError('INVALID_INPUT', 'scale must be a number')
+  }
+  if (!Number.isFinite(raw) || raw < 1 || raw > 3) {
+    protoError('SCALE_OUT_OF_RANGE', 'scale must be between 1 and 3')
+  }
+  return raw
 }
 
 export function findPageIdForNode(graph: SceneGraph, nodeId: string): string | null {
@@ -257,6 +362,22 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
     }
     trigger.key = obj.key
   }
+  if (type === 'ON_SCROLL') {
+    const rawAxis = obj.scrollAxis === undefined ? 'VERTICAL' : obj.scrollAxis
+    const axis = normalizeEnumInput(rawAxis)
+    if (typeof axis !== 'string' || !SCROLL_AXES.has(axis)) {
+      protoError(
+        'INVALID_INPUT',
+        `Invalid scrollAxis: expected one of ${SCROLL_AXIS_OPTIONS.join(', ')}`,
+      )
+    }
+    const threshold = obj.scrollThresholdPx === undefined ? 0 : obj.scrollThresholdPx
+    if (typeof threshold !== 'number' || !Number.isFinite(threshold) || threshold < 0) {
+      protoError('INVALID_INPUT', 'trigger.scrollThresholdPx must be a finite number >= 0')
+    }
+    trigger.scrollAxis = axis as ScrollAxis
+    trigger.scrollThresholdPx = threshold
+  }
   return trigger
 }
 
@@ -306,7 +427,21 @@ function validateOverlay(raw: unknown): OverlayOptions {
   return out
 }
 
-export function validateAction(graph: SceneGraph, _pageId: string, raw: unknown): PrototypeAction {
+function checkVariableValueType(variableType: string, value: unknown): boolean {
+  if (variableType === 'BOOLEAN') return typeof value === 'boolean'
+  if (variableType === 'FLOAT') return typeof value === 'number' && Number.isFinite(value)
+  if (variableType === 'STRING') return typeof value === 'string'
+  if (variableType === 'COLOR') return typeof value === 'string' && HEX_COLOR_RE.test(value.trim())
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+}
+
+export function validateAction(
+  graph: SceneGraph,
+  pageId: string,
+  raw: unknown,
+  sourceNodeId?: string,
+  conditionalDepth = 0,
+): PrototypeAction {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_ACTION', 'action must be an object with a type field')
   }
@@ -342,10 +477,135 @@ export function validateAction(graph: SceneGraph, _pageId: string, raw: unknown)
     }
     const mode = collection.modes.find((m) => m.modeId === obj.modeId)
     if (!mode) {
-      protoError('VARIABLE_NOT_FOUND', `no mode with id "${obj.modeId}" in collection "${obj.collectionId}"`)
+      protoError('MODE_NOT_FOUND', `no mode with id "${obj.modeId}" in collection "${obj.collectionId}"`)
     }
     action.collectionId = collection.id
     action.modeId = mode.modeId
+    if (obj.scopeFrameId !== undefined && obj.scopeFrameId !== null) {
+      if (typeof obj.scopeFrameId !== 'string' || !graph.getNode(obj.scopeFrameId)) {
+        protoError('NODE_NOT_FOUND', `no scopeFrameId with id "${String(obj.scopeFrameId)}"`)
+      }
+      action.scopeFrameId = obj.scopeFrameId
+    }
+    return action
+  }
+
+  if (actionType === 'SET_VARIABLE') {
+    const vObj = obj.variable
+    if (!vObj || typeof vObj !== 'object' || Array.isArray(vObj)) {
+      protoError('INVALID_ACTION', 'SET_VARIABLE requires variable: { variableId, value }')
+    }
+    const { variableId, value } = vObj as Record<string, unknown>
+    if (typeof variableId !== 'string' || !variableId) {
+      protoError('INVALID_ACTION', 'SET_VARIABLE requires variable.variableId')
+    }
+    const variable = graph.variables.get(variableId)
+    if (!variable) {
+      protoError('VARIABLE_NOT_FOUND', `no variable with id "${variableId}"`)
+    }
+    if (!checkVariableValueType(variable.type, value)) {
+      protoError(
+        'TYPE_MISMATCH',
+        `value ${JSON.stringify(value)} does not match variable "${variableId}" type ${variable.type}`,
+      )
+    }
+    action.variable = { variableId, value: value as string | number | boolean }
+    return action
+  }
+
+  if (actionType === 'CHANGE_TO') {
+    if (sourceNodeId) {
+      const sourceNode = graph.getNode(sourceNodeId)
+      if (!sourceNode || sourceNode.type !== 'INSTANCE') {
+        protoError('NOT_AN_INSTANCE', `CHANGE_TO requires an INSTANCE source node (got ${sourceNode?.type ?? 'missing'})`)
+      }
+    }
+    if (typeof obj.componentId !== 'string' || !obj.componentId) {
+      protoError('INVALID_DESTINATION', 'CHANGE_TO requires componentId')
+    }
+    const targetComp = graph.getNode(obj.componentId)
+    if (!targetComp || (targetComp.type !== 'COMPONENT' && targetComp.type !== 'COMPONENT_SET')) {
+      protoError(
+        'INVALID_DESTINATION',
+        `componentId "${obj.componentId}" must be a COMPONENT or COMPONENT_SET`,
+      )
+    }
+    action.componentId = targetComp.id
+    return action
+  }
+
+  if (actionType === 'CONDITIONAL') {
+    if (conditionalDepth >= MAX_CONDITIONAL_DEPTH) {
+      protoError(
+        'CONDITIONAL_TOO_DEEP',
+        `CONDITIONAL nesting exceeds maximum depth of ${MAX_CONDITIONAL_DEPTH}`,
+      )
+    }
+    const condObj = obj.condition
+    if (!condObj || typeof condObj !== 'object' || Array.isArray(condObj)) {
+      protoError('INVALID_ACTION', 'CONDITIONAL requires condition: { variableId, operator, value }')
+    }
+    const { variableId, operator, value } = condObj as Record<string, unknown>
+    if (typeof variableId !== 'string' || !variableId) {
+      protoError('INVALID_ACTION', 'CONDITIONAL requires condition.variableId')
+    }
+    const normOp = normalizeEnumInput(operator)
+    if (typeof normOp !== 'string' || !CONDITION_OPERATORS.has(normOp)) {
+      protoError(
+        'INVALID_INPUT',
+        `Invalid operator: expected one of ${CONDITION_OPERATOR_OPTIONS.join(', ')}`,
+      )
+    }
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      protoError('INVALID_INPUT', 'condition.value must be a string, number, or boolean')
+    }
+    const rawIf = obj.ifActions
+    if (!Array.isArray(rawIf)) {
+      protoError('INVALID_ACTION', 'CONDITIONAL requires ifActions array')
+    }
+    const rawElse = obj.elseActions === undefined ? [] : obj.elseActions
+    if (!Array.isArray(rawElse)) {
+      protoError('INVALID_ACTION', 'CONDITIONAL elseActions must be an array')
+    }
+    action.condition = {
+      variableId,
+      operator: normOp as ConditionOperator,
+      value,
+    }
+    action.ifActions = rawIf.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1))
+    action.elseActions = rawElse.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1))
+    return action
+  }
+
+  if (requiresNodeInFrame(actionType)) {
+    if (typeof obj.destinationId !== 'string' || !obj.destinationId) {
+      protoError('INVALID_ACTION', 'SCROLL_TO requires destinationId')
+    }
+    const dest = graph.getNode(obj.destinationId)
+    if (!dest) {
+      protoError('NODE_NOT_FOUND', `no destination with id "${obj.destinationId}" in this document`)
+    }
+    if (isRootFrame(graph, dest.id)) {
+      protoError('SCROLL_TARGET_IS_FRAME', `SCROLL_TO destination "${dest.id}" cannot be a top-level frame`)
+    }
+    if (sourceNodeId) {
+      const owningFrameId = findOwningTopLevelFrameId(graph, pageId, sourceNodeId)
+      if (!owningFrameId || !isStrictDescendant(graph, owningFrameId, dest.id)) {
+        protoError(
+          'SCROLL_TARGET_NOT_IN_FRAME',
+          `destination "${dest.id}" is not a strict descendant of owning frame "${owningFrameId ?? 'none'}"`,
+          { nodeId: dest.id, frameId: owningFrameId },
+        )
+      }
+      if (readOverflowDirection(graph, owningFrameId) === 'NONE') {
+        protoError(
+          'SCROLL_REQUIRES_SCROLLING_FRAME',
+          `owning frame "${owningFrameId}" has overflowDirection NONE`,
+          { frameId: owningFrameId },
+        )
+      }
+    }
+    action.destinationId = dest.id
     return action
   }
 
