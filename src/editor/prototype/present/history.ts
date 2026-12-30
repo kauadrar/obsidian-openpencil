@@ -58,6 +58,18 @@ export function setFrameScroll(state: PresentNavState, frameId: string, offset: 
   }
 }
 
+/** Whether the view changed: another frame, other overlays, or a new scroll offset on the frame shown before. */
+export function navMoved(prev: PresentNavState, next: PresentNavState): boolean {
+  const frameId = prev.currentFrameId
+  const overlays = (state: PresentNavState) => state.overlays.map((o) => o.frameId).join(',')
+  return (
+    next.currentFrameId !== frameId ||
+    overlays(next) !== overlays(prev) ||
+    (next.scroll[frameId]?.x ?? 0) !== (prev.scroll[frameId]?.x ?? 0) ||
+    (next.scroll[frameId]?.y ?? 0) !== (prev.scroll[frameId]?.y ?? 0)
+  )
+}
+
 /** Back pops screens only; it does not pop overlays (spec 54 edge rule). */
 export function goBack(state: PresentNavState): PresentNavState {
   if (state.backStack.length === 0) return state

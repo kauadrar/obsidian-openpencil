@@ -56,7 +56,7 @@ import {
   missingGlyphsToExportWarnings,
 } from '../stdio/spec62/index.ts'
 import { LIST_RECENT_DOCUMENTS_SCHEMA, SAVE_DOCUMENT_SCHEMA, wrapSpec62ToolRegistration } from '../stdio/spec62/patch.ts'
-import { applyTargetPage, normalizeGetPageTreeArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
+import { applyTargetPage, coreToolArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 import {
   checkPdfInlineLimit,
   computeSpec69Scale,
@@ -601,7 +601,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
             {
               type: 'text' as const,
               text: JSON.stringify({
-                error: `Writing "${name}" to path is not available on the live HTTP endpoint. Use the stdio MCP server or omit path.`,
+                error: `Writing "${name}" to path is not available while Obsidian is running. Omit path, or use the stdio MCP server with Obsidian closed.`,
                 code: 'PATH_WRITE_UNAVAILABLE',
                 path: args.path,
               }),
@@ -988,6 +988,10 @@ export async function executeEditorTool(
       if (changed) {
         await editor.switchPage(target.id)
       }
+      // The editor drops a switch that another one superseded: success only means the page is really on screen.
+      if (editor.state.currentPageId !== target.id) {
+        throw mcpError('EDITOR_BUSY', `page "${target.name}" did not become active`)
+      }
       editor.clearSelection()
       editor.requestRender()
       return { output: { page: target.name, id: target.id, changed }, mutates: false }
@@ -1105,7 +1109,7 @@ export async function executeEditorTool(
     if (command === 'export_pdf') {
       return { output: await runLiveExportPdf(figma, tool, args, ctx?.writeExportFile), mutates: false }
     }
-    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    const toolArgs = coreToolArgs(tool, args)
     await tool.loadFonts(figma, toolArgs)
 
     const replacedCheck = (res: unknown): unknown => {
@@ -1270,14 +1274,11 @@ export async function executeHeadlessTool(
       : rawOut
     mutates = isSpec62MutatingCommand(command) && !hit
   } else if (command === 'switch_page') {
-    const target = resolveSwitchPageTarget(graph, args, ctx?.documentName)
-    const changed = figma.currentPage.id !== target.id
-    if (changed) {
-      const proxy = figma.getNodeById(target.id)
-      if (proxy) await figma.setCurrentPageAsync(proxy)
-    }
-    output = { page: target.name, id: target.id, changed }
-    mutates = false
+    // A file read from disk has no page on screen to switch (Spec 65 decision 9).
+    throw mcpError('DOC_NOT_OPEN', `"${ctx?.documentPath}" must be open in an OpenPencil tab to run "switch_page"`, {
+      document_id: ctx?.documentPath ?? null,
+      hint: 'Open the document in Obsidian, or call open_document first.',
+    })
   } else if (command === 'export_image') {
     output = await runLiveExportImage(graph, figma, args, ctx?.writeExportFile)
     mutates = false
@@ -1288,7 +1289,7 @@ export async function executeHeadlessTool(
     const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
     applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
-    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    const toolArgs = coreToolArgs(resolvedTool, args)
     await resolvedTool.loadFonts(figma, toolArgs)
     const rawOut = await resolvedTool.execute(figma, toolArgs)
     const docKey = ctx?.docKey ?? graph

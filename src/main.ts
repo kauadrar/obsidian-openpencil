@@ -29,6 +29,7 @@ import { loadEditorBlobs, type LoadedEditor } from './android/blob-loader'
 import { readEditorFiles } from './android/editor-files'
 import { withTimeout } from './timeout'
 import { buildClientConfig } from './mcp/client-config'
+import { loadTab } from './mcp/deferred-tab'
 import { toVaultPath } from './mcp/vault-path'
 import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile, type UndoRedoResult } from './mcp/adapter'
 import { mcpError } from './mcp/errors'
@@ -574,9 +575,15 @@ export default class OpenPencilPlugin extends Plugin {
       },
       writeExportFile: (relPath, bytes, options) => this.writeExportFile(relPath, bytes, options),
       executeCoreTool: async (command, args, documentPath) => {
-        const targetView = documentPath
+        let targetView = documentPath
           ? findOpenView(documentPath)
           : this.app.workspace.getActiveViewOfType(DesignView)
+        // A background tab not loaded yet has no view to switch.
+        if (!targetView && documentPath && command === 'switch_page') {
+          const path = normalizePath(toVaultPath(vaultBase(this), documentPath))
+          const leaf = await loadTab(this.app.workspace.getLeavesOfType(VIEW_TYPE), path)
+          if (leaf?.view instanceof DesignView) targetView = leaf.view
+        }
         if (targetView) {
           return await targetView.executeMcpTool(command, args)
         }

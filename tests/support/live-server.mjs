@@ -5,8 +5,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { createEditor } from '@open-pencil/core'
 import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { createMcpRpcSender } from '../../src/mcp/adapter.ts'
+import { loadTab } from '../../src/mcp/deferred-tab.ts'
 import { McpServerController } from '../../src/mcp/server.ts'
 import { writeVaultExportFileAtomic } from '../../src/export/vault-write.ts'
 import { createNodeBatchIo } from '../../src/stdio/export-paths.ts'
@@ -71,14 +73,27 @@ function httpClient(url) {
 
 /**
  * Starts the server over `vault`. `activePath` is the document in the active tab. With `openTab` it is served from an
- * editor, as an open view is; otherwise every document is read headless from disk.
+ * editor, as an open view is; otherwise every document is read headless from disk. `deferredTab` is a document held by
+ * a background tab whose view Obsidian has not loaded yet.
  */
-export async function startLiveServer({ vault, activePath, openTab = false, name }) {
+export async function startLiveServer({ vault, activePath, openTab = false, deferredTab, name }) {
   const mod = await loadEditorModule(name)
   const root = fs.realpathSync(vault)
   const read = (file) => new Uint8Array(fs.readFileSync(path.join(root, file)))
-  const tabGraph = openTab ? await parseFigFile(read(activePath).buffer) : null
-  const editor = tabGraph && { graph: tabGraph, state: { currentPageId: tabGraph.getPages()[0].id } }
+  const openEditor = async (file) => createEditor({ graph: await parseFigFile(read(file).buffer) })
+  const views = new Map()
+  const editor = openTab ? await openEditor(activePath) : null
+  if (editor) views.set(activePath, editor)
+  const leaves = deferredTab
+    ? [
+        {
+          getViewState: () => ({ state: { file: deferredTab } }),
+          loadIfDeferred: async () => {
+            if (!views.has(deferredTab)) views.set(deferredTab, await openEditor(deferredTab))
+          },
+        },
+      ]
+    : []
   const ctx = {
     writeExportFile: (rel, bytes, options) => writeVaultExportFileAtomic(root, rel, bytes, options),
     batchIo: async () => createNodeBatchIo([root]),
@@ -87,9 +102,9 @@ export async function startLiveServer({ vault, activePath, openTab = false, name
     getSettings: () => ({ capabilities: ['export_write'] }),
     executeCoreTool: async (command, args, documentPath = activePath) => {
       const context = { ...ctx, documentPath, documentName: path.basename(documentPath, '.fig') }
-      if (editor && documentPath === activePath) {
-        return (await mod.executeEditorTool(editor, command, args, context)).output
-      }
+      if (!views.has(documentPath) && command === 'switch_page') await loadTab(leaves, documentPath)
+      const view = views.get(documentPath)
+      if (view) return (await mod.executeEditorTool(view, command, args, context)).output
       if (!fs.existsSync(path.join(root, documentPath))) throw new Error(`Design file not found: ${documentPath}`)
       return (await mod.executeHeadlessTool(read(documentPath), 'fig', command, args, context)).output
     },

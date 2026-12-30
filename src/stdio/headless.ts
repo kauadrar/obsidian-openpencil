@@ -30,7 +30,7 @@ import { executeComponentMcpCommand, isComponentMcpCommand } from '../editor/com
 import { findReplacedIdInArgs } from '../editor/components/mcp/errors.ts'
 import type { LibraryFileReader } from '../editor/components/mcp/catalog.ts'
 import { readDocumentFile } from './vault-files.ts'
-import { applyTargetPage, normalizeGetPageTreeArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
+import { applyTargetPage, coreToolArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 
 export { wireExportImage }
 
@@ -201,7 +201,7 @@ export async function executeHeadlessTool(
     const resolvedTool = tool ?? TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
     applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
-    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    const toolArgs = coreToolArgs(resolvedTool, args)
     await resolvedTool.loadFonts(figma, toolArgs)
     const rawOut = await resolvedTool.execute(figma, toolArgs)
     const docKey =

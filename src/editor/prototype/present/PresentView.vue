@@ -28,6 +28,7 @@ import {
   handlePresentEscape,
   navigateTo,
   openOverlay,
+  navMoved,
   setFrameScroll,
   swapOverlay,
   type PresentNavState,
@@ -785,16 +786,14 @@ const controller: PresentController = {
         pendingLink: null,
       }
     }
-    const prevFrame = nav.value.currentFrameId
-    const prevOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
+    const prev = nav.value
     const fired = runInteraction(ix, spot.nodeId, { suppressWindowOpen: true })
-    const nextOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
     return {
       fired,
       interactionId: ix.id,
       actionType: ix.action.type,
       currentFrameId: nav.value.currentFrameId,
-      moved: nav.value.currentFrameId !== prevFrame || prevOverlays !== nextOverlays,
+      moved: navMoved(prev, nav.value),
       pendingLink: pendingLink.value,
     }
   },

@@ -174,6 +174,21 @@ export function normalizeGetPageTreeArgs(args: Record<string, unknown>): Record<
   return next
 }
 
+/**
+ * The arguments a core tool accepts. `page_id` has already picked the page (`applyTargetPage`), and a tool whose
+ * strict input does not declare it would reject it ("Invalid key: Expected never").
+ */
+export function coreToolArgs(
+  tool: { name: string; input: unknown },
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = tool.name === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+  const entries = (tool.input as { entries?: object }).entries
+  if (next.page_id === undefined || (entries && 'page_id' in entries)) return next
+  const { page_id: _pageId, ...rest } = next
+  return rest
+}
+
 /** Filters `list_recent_documents` entries by optional `document_id` / `path` (Spec 65 decision 7). */
 export function filterRecentDocuments<T extends { path: string; name: string }>(
   files: readonly T[],

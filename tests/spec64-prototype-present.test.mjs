@@ -709,3 +709,10 @@ test('Spec 64 addendum: oversized frame anchors top-left (0,0) with scroll bound
   assert.equal(wideTall.y, 0)
   assert.equal(resolveEffectiveOverflow('NONE', 800, 1200, vpW, vpH), 'BOTH')
 })
+
+test('a tap that only scrolls the frame counts as moved (SCROLL_TO)', async () => {
+  const { navMoved, setFrameScroll, createPresentNavState } = await import('../src/editor/prototype/present/history.ts')
+  const start = createPresentNavState('0:1')
+  assert.equal(navMoved(start, setFrameScroll(start, '0:1', { x: 0, y: 776 })), true)
+  assert.equal(navMoved(start, setFrameScroll(start, '0:1', { x: 0, y: 0 })), false)
+})
