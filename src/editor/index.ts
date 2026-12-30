@@ -447,6 +447,13 @@ export function getCodegenPrompt(): string {
 
 const LIVE_FILE_OUTPUT_TOOLS = new Set(['export_svg', 'get_jsx', 'export_image', 'export_pdf'])
 
+const SAVE_DOCUMENT_SCHEMA = v.strictObject({
+  document_id: v.optional(v.string()),
+  path: v.optional(v.string()),
+  page_id: v.optional(v.string()),
+  agent_name: v.optional(v.string()),
+})
+
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
   installFontTool()
@@ -454,6 +461,22 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   const originalRegisterTool = mcpServer.registerTool.bind(mcpServer)
   const patchedServer = Object.create(mcpServer) as McpServer
   patchedServer.registerTool = ((name: string, config: unknown, cb: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>) => {
+    if (name === 'save_document') {
+      return (originalRegisterTool as Function)(
+        name,
+        {
+          ...(config && typeof config === 'object' ? (config as Record<string, unknown>) : {}),
+          inputSchema: toolStandardJSONSchema(SAVE_DOCUMENT_SCHEMA),
+        },
+        async (args: Record<string, unknown>) => {
+          const res = (await sendRPC({ command: 'save_document', args })) as { ok?: boolean; result?: unknown; error?: string }
+          if (res.ok === false) {
+            return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+          }
+          return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+        },
+      )
+    }
     if (!LIVE_FILE_OUTPUT_TOOLS.has(name)) {
       return (originalRegisterTool as Function)(name, config, cb)
     }

@@ -6,7 +6,8 @@ import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
-import { ALL_TOOLS } from '@open-pencil/core/tools'
+import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
+import * as v from 'valibot'
 import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { penFormat } from '@open-pencil/core/io'
 import { McpServer } from '@modelcontextprotocol/server'
@@ -118,7 +119,35 @@ async function main(): Promise<void> {
   // with Spec 63 scale disclosure, safe path writes, and inline PDF guard.
   const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
   const wrappedServer = wrapSpec62ToolRegistration(wrapExportToolRegistration(server, spec63Ctx), sendRPC)
-  registerTools(wrappedServer, {
+  const origWrapRegister = wrappedServer.registerTool.bind(wrappedServer)
+  const stdioServerForCore = Object.create(wrappedServer) as McpServer
+  stdioServerForCore.registerTool = ((
+    name: string,
+    config: Record<string, unknown>,
+    cb: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>,
+  ) => {
+    if (name === 'save_document') {
+      const saveSchema = v.strictObject({
+        document_id: v.optional(v.string()),
+        path: v.optional(v.string()),
+        page_id: v.optional(v.string()),
+        agent_name: v.optional(v.string()),
+      })
+      return (origWrapRegister as Function)(
+        name,
+        { ...config, inputSchema: toolStandardJSONSchema(saveSchema) },
+        async (args: Record<string, unknown>) => {
+          const res = (await sendRPC({ command: 'save_document', args })) as { ok?: boolean; result?: unknown; error?: string }
+          if (res.ok === false) {
+            return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+          }
+          return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+        },
+      )
+    }
+    return (origWrapRegister as Function)(name, config, cb)
+  }) as McpServer['registerTool']
+  registerTools(stdioServerForCore, {
     policy: stdioPolicy(),
     mcpRoot: allowedRoots,
     sendRPC,

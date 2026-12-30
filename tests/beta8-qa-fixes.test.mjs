@@ -153,6 +153,10 @@ test('Spec 63: stdio export_image strips Spec 63-only keys before forwarding liv
     assert.ok(getTool.inputSchema.properties.compact, 'get_node schema must expose compact')
     assert.ok(getTool.inputSchema.properties.fields, 'get_node schema must expose fields')
 
+    const saveTool = listed.find((t) => t.name === 'save_document')
+    assert.ok(saveTool.inputSchema.properties.path, 'save_document schema must expose path')
+    assert.ok(saveTool.inputSchema.properties.document_id, 'save_document schema must expose document_id')
+
     const res = await s.tool('export_image', { ids: ['1:1'], scale: 2 })
     assert.equal(res.isError, false, res.text)
     const call = seen.find((c) => c.name === 'export_image')
@@ -161,6 +165,12 @@ test('Spec 63: stdio export_image strips Spec 63-only keys before forwarding liv
     assert.equal('overwrite' in call.args, false, 'overwrite must be stripped before live forward')
     assert.equal('maxEdge' in call.args, false, 'maxEdge must be stripped before live forward')
     assert.equal(call.args.scale, 2)
+
+    const saveRes = await s.tool('save_document', { path: 'Design/qa-r2-scratch.fig' })
+    assert.equal(saveRes.isError, false, saveRes.text)
+    const saveCall = seen.find((c) => c.name === 'save_document')
+    assert.ok(saveCall, 'save_document with { path } must reach live plugin')
+    assert.equal(saveCall.args.path, 'Design/qa-r2-scratch.fig')
   } finally {
     s.stop()
     srv.close()
