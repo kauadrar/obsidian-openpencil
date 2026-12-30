@@ -447,12 +447,21 @@ function checkVariableValueType(variableType: string, value: unknown): boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
 }
 
+/** The variable and collection ids a stored action already names, which an edit may keep after they are deleted. */
+export function referencedTokenIds(action: PrototypeAction, ids = new Set<string>()): Set<string> {
+  if (action.variable) ids.add(action.variable.variableId)
+  if (action.collectionId) ids.add(action.collectionId)
+  for (const sub of [...(action.ifActions ?? []), ...(action.elseActions ?? [])]) referencedTokenIds(sub, ids)
+  return ids
+}
+
 export function validateAction(
   graph: SceneGraph,
   pageId: string,
   raw: unknown,
   sourceNodeId?: string,
   conditionalDepth = 0,
+  keptIds: ReadonlySet<string> = new Set(),
 ): PrototypeAction {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_ACTION', 'action must be an object with a type field')
@@ -484,15 +493,18 @@ export function validateAction(
       protoError('BAD_ACTION', 'action "SET_VARIABLE_MODE" requires modeId')
     }
     const collection = graph.variableCollections.get(obj.collectionId)
-    if (!collection) {
+    const kept = keptIds.has(obj.collectionId)
+    if (collection?.deleted && !kept) {
+      protoError('VARIABLE_NOT_FOUND', `variable collection "${obj.collectionId}" was deleted; use a collection that is still in the document`)
+    }
+    if (!collection && !kept) {
       protoError('VARIABLE_NOT_FOUND', `no variable collection with id "${obj.collectionId}"`)
     }
-    const mode = collection.modes.find((m) => m.modeId === obj.modeId)
-    if (!mode) {
+    if (collection && !collection.modes.some((m) => m.modeId === obj.modeId)) {
       protoError('MODE_NOT_FOUND', `no mode with id "${obj.modeId}" in collection "${obj.collectionId}"`)
     }
-    action.collectionId = collection.id
-    action.modeId = mode.modeId
+    action.collectionId = obj.collectionId
+    action.modeId = obj.modeId
     if (obj.scopeFrameId !== undefined && obj.scopeFrameId !== null) {
       if (typeof obj.scopeFrameId !== 'string' || !graph.getNode(obj.scopeFrameId)) {
         protoError('NODE_NOT_FOUND', `no scopeFrameId with id "${String(obj.scopeFrameId)}"`)
@@ -512,10 +524,15 @@ export function validateAction(
       protoError('INVALID_ACTION', 'SET_VARIABLE requires variable.variableId')
     }
     const variable = graph.variables.get(variableId)
-    if (!variable) {
+    const kept = keptIds.has(variableId)
+    const deleted = variable && (variable.deleted || graph.variableCollections.get(variable.collectionId)?.deleted)
+    if (deleted && !kept) {
+      protoError('VARIABLE_NOT_FOUND', `variable "${variableId}" was deleted; use a variable that is still in the document`)
+    }
+    if (!variable && !kept) {
       protoError('VARIABLE_NOT_FOUND', `no variable with id "${variableId}"`)
     }
-    if (!checkVariableValueType(variable.type, value)) {
+    if (variable && !checkVariableValueType(variable.type, value)) {
       protoError(
         'TYPE_MISMATCH',
         `value ${JSON.stringify(value)} does not match variable "${variableId}" type ${variable.type}`,
@@ -584,8 +601,8 @@ export function validateAction(
       operator: normOp as ConditionOperator,
       value,
     }
-    action.ifActions = rawIf.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1))
-    action.elseActions = rawElse.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1))
+    action.ifActions = rawIf.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1, keptIds))
+    action.elseActions = rawElse.map((sub) => validateAction(graph, pageId, sub, sourceNodeId, conditionalDepth + 1, keptIds))
     return action
   }
 

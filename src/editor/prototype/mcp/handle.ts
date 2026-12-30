@@ -44,6 +44,7 @@ import {
   requireTopLevelFrame,
   resolvePageId,
   TAP_TRIGGERS,
+  referencedTokenIds,
   validateAction,
   validateAnimationWithIgnored,
   validateFlowName,
@@ -851,7 +852,7 @@ async function dispatchPrototypeCommand(
                     const patchType = typeof patch.type === 'string' ? String(normalizeEnumInput(patch.type)) : undefined
                     const typeChanged = patchType !== undefined && patchType !== current.action.type
                     const merged = typeChanged ? patch : { ...current.action, ...patch }
-                    return validateAction(editor.graph, pageId, merged, nodeId)
+                    return validateAction(editor.graph, pageId, merged, nodeId, 0, referencedTokenIds(current.action))
                   })()
             let nextAnimation = current.animation
             let ignoredFields: string[] = []
@@ -1216,7 +1217,7 @@ async function dispatchPrototypeCommand(
               const patchType = typeof patch.type === 'string' ? patch.type.trim().toUpperCase() : undefined
               const typeChanged = patchType !== undefined && patchType !== current.action.type
               const merged = typeChanged ? patch : { ...current.action, ...patch }
-              return validateAction(editor.graph, pageId, merged)
+              return validateAction(editor.graph, pageId, merged, undefined, 0, referencedTokenIds(current.action))
             })()
       let nextAnimation = current.animation
       let ignoredFields: string[] = []

@@ -1244,3 +1244,42 @@ test('Spec 58 G/H: SET_VARIABLE_MODE validation and prototype_propagate_interact
   assert.equal(readNodeInteractions(graph, inst1Btn.id).length, 0)
   assert.equal(readNodeInteractions(graph, inst2Btn.id).length, 0)
 })
+
+test('wiring refuses a deleted variable or collection, and a stored one stays readable and editable', async () => {
+  const { editor, graph, btn } = makeRichEditor()
+  const run = (cmd, args) => executePrototypeMcpCommand(editor, cmd, args)
+  const theme = graph.createCollection('Theme')
+  theme.modes.push({ modeId: 'dark', name: 'Dark' })
+  const flag = graph.createVariable('flag', 'BOOLEAN', theme.id, false)
+  const set = { type: 'SET_VARIABLE', variable: { variableId: flag.id, value: true } }
+  const setMode = { type: 'SET_VARIABLE_MODE', collectionId: theme.id, modeId: 'dark' }
+  const add = (action) => run('prototype_add_interaction', { sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action })
+  const onVariable = (await add(set)).output.id
+  const onCollection = (await add(setMode)).output.id
+  const plain = (await add({ type: 'BACK' })).output.id
+
+  graph.deleteVariable(flag.id)
+  await assert.rejects(add(set), { code: 'VARIABLE_NOT_FOUND', message: /was deleted/ })
+  await assert.rejects(run('prototype_update_interaction', { interactionId: plain, action: set }), { message: /was deleted/ })
+  graph.deleteCollection(theme.id)
+  await assert.rejects(add(setMode), { code: 'VARIABLE_NOT_FOUND', message: /collection .* was deleted/ })
+  await assert.rejects(add({
+    type: 'CONDITIONAL', condition: { variableId: flag.id, operator: 'EQ', value: true }, ifActions: [setMode],
+  }), { message: /was deleted/ })
+  await assert.rejects(
+    run('prototype_batch_interactions', { ops: [{ op: 'update', interactionId: plain, action: setMode }] }),
+    /was deleted/,
+  )
+
+  // Stored links still read back, and edits that keep the same id go through.
+  assert.equal(readNodeInteractions(graph, btn.id).length, 3)
+  await run('prototype_update_interaction', { interactionId: onVariable, action: { variable: { variableId: flag.id, value: false } } })
+  await run('prototype_update_interaction', { interactionId: onCollection, action: { modeId: 'dark' }, trigger: { type: 'MOUSE_ENTER' } })
+  await run('prototype_batch_interactions', {
+    ops: [{ op: 'update', interactionId: onVariable, action: { variable: { variableId: flag.id, value: true } } }],
+  })
+  // Also after a hard delete, which leaves no record of the id.
+  graph.removeVariable(flag.id)
+  await run('prototype_update_interaction', { interactionId: onVariable, action: { variable: { variableId: flag.id, value: false } } })
+  assert.equal(readNodeInteractions(graph, btn.id)[0].action.variable.value, false)
+})
