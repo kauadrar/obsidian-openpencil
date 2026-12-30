@@ -17,6 +17,7 @@ import { formatShortcut, useEditorCommands, type EditorCommandId } from '@open-p
 import { useTypography } from '@open-pencil/vue/controls/typography'
 import { useInlineRename } from '@open-pencil/vue/editor/inline-rename'
 import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
+import { cancelLayouts } from './elk-engine'
 import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model'
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
@@ -93,6 +94,8 @@ useEditorKeyboard({
       id: 'close-palette',
       keys: 'Escape',
       run: () => {
+        // Escape during an Arrange stops it, and nothing moves (spec 72).
+        if (!paletteOpen.value && cancelLayouts()) return
         if (!paletteOpen.value) return false
         paletteOpen.value = false
       },

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
 import { openPencil } from '@open-pencil/core/node/vite'
-import { applyCorePatch, corePath, EDITOR_PATCHES } from './scripts/core-patches.mjs'
+import { applyCorePatch, corePath, EDITOR_PATCHES, FIG_WORKER_PATCHES } from './scripts/core-patches.mjs'
 
 /**
  * Swaps one SDK module for the plugin's own copy. The SDK's canvas input imports the marquee rule by a relative
@@ -19,6 +19,26 @@ function replaceSdkModule(fileName: string, replacement: string): Plugin {
       const resolved = await this.resolve(source, importer, { skipSelf: true })
       if (!resolved || !resolved.id.replace(/\\/g, '/').endsWith(target)) return null
       return replacement
+    },
+  }
+}
+
+/** Swaps one core module for the plugin's own, as `replaceSdkModule` does for the Vue SDK (specs 71 and 72). */
+function replaceCoreModule(fileName: string, replacement: string): Plugin {
+  const target = `/@open-pencil/core/dist/${fileName}`
+  let replaced = false
+  return {
+    name: `openpencil-replace-core-${fileName.replace(/\W+/g, '-')}`,
+    enforce: 'pre',
+    async resolveId(source, importer) {
+      if (!importer || !importer.replace(/\\/g, '/').includes('/@open-pencil/core/dist/')) return null
+      const resolved = await this.resolve(source, importer, { skipSelf: true })
+      if (!resolved || !resolved.id.replace(/\\/g, '/').endsWith(target)) return null
+      replaced = true
+      return replacement
+    },
+    buildEnd(error) {
+      if (!error && !replaced) this.error(`${target} was not imported; check its replacement`)
     },
   }
 }
@@ -82,7 +102,9 @@ export default defineConfig({
   base: './',
   plugins: [
     replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
-    ...EDITOR_PATCHES.map(patchCore),
+    replaceCoreModule('kiwi/fig/session/client.js', fileURLToPath(new URL('./src/editor/fig-worker.ts', import.meta.url))),
+    replaceCoreModule('layout/arrange/elk.js', fileURLToPath(new URL('./src/editor/elk-layout.ts', import.meta.url))),
+    ...[...EDITOR_PATCHES, ...FIG_WORKER_PATCHES].map(patchCore),
     vue(),
     openPencil({ inject: false }),
     inlineComponentStyles(),

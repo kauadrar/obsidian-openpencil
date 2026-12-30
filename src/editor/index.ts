@@ -43,6 +43,8 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { provideEditor } from '@open-pencil/vue'
 import type { OpenPencilSettings } from '../settings'
 import { installHostFonts } from '../host-font-install.ts'
+import { prepareFigWorker } from './fig-worker.ts'
+import { cancellableArrange } from './elk-engine.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
 import {
@@ -152,6 +154,8 @@ export interface MountOptions {
   pickImage?: PickImage
   /** Initial plugin preferences (snapping and zoom speed). */
   initialSettings?: OpenPencilSettings
+  /** Aborted when the view closes while the document is still opening; a parse in a worker then stops. */
+  signal?: AbortSignal
   /** Read-only full-bleed preview mode (mobile). */
   previewOnly?: boolean
   /** The fonts installed on this computer, read by `main.ts` (spec 49). Given as a promise when the plugin reads
@@ -188,14 +192,15 @@ export interface MountedEditor {
 async function readGraph(opts: MountOptions): Promise<SceneGraph> {
   if (opts.data.byteLength === 0) return new SceneGraph()
   if (opts.extension === 'fig') {
-    // parseFigFile tries a Web Worker first and falls back to the main thread on its own,
-    // which is what happens inside Obsidian. populate: 'all' reads every page up front, so the
+    // parseFigFile parses in a worker (fig-worker.ts), so a large file does not freeze Obsidian (spec 71), and
+    // falls back to the main thread when it cannot. On mobile it stays on the main thread. populate: 'all' reads every page up front, so the
     // document does not depend on that worker later.
     const buffer = opts.data.buffer.slice(
       opts.data.byteOffset,
       opts.data.byteOffset + opts.data.byteLength,
     ) as ArrayBuffer
-    return parseFigFile(buffer, { populate: 'all' })
+    if (!opts.previewOnly) await prepareFigWorker()
+    return parseFigFile(buffer, { populate: 'all', signal: opts.signal })
   }
   const result = await penFormat.readDocument!({
     name: opts.fileName,
@@ -253,6 +258,7 @@ const DESIGN_TOOLS: Tool[] = [
 
 export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<MountedEditor> {
   const graph = await readGraph(opts)
+  opts.signal?.throwIfAborted()
   // The fonts installed on this computer (spec 49): the picker offers them and the renderer draws them. The plugin
   // reads them in the background, so a design opens at once and the list fills in when they arrive; without them only
   // the bundled Inter family is offered, and the picker says so.
@@ -283,6 +289,8 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       return { width: canvas.clientWidth || 800, height: canvas.clientHeight || 600 }
     },
   })
+
+  cancellableArrange(editor)
 
   // A design file offers no board tools (sticky, shape, connector) and no Comment (out of scope):
   // restricting the tool state also drops their keys, not just their toolbar buttons.

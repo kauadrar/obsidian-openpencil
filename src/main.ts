@@ -758,6 +758,7 @@ class DesignView extends FileView {
   private dirty = false
   private saving: Promise<void> | null = null
   private saveTimer: number | null = null
+  private opening: AbortController | null = null
   /** The last bytes we wrote, so our own modify event does not reload the editor. */
   private lastWritten: number | null = null
 
@@ -1002,6 +1003,8 @@ class DesignView extends FileView {
     this.teardown()
     const host = this.contentEl.createDiv({ cls: 'openpencil-host' })
     this.host = host
+    const opening = new AbortController()
+    this.opening = opening
     const loading = host.createDiv({ cls: 'openpencil-loading', text: `Opening ${file.name}…` })
 
     let loadTask: Promise<void> | null = null
@@ -1018,6 +1021,7 @@ class DesignView extends FileView {
         const hostFonts = Platform.isMobile ? { faces: [] } : this.plugin.systemFontsCached()
         const mounting = mod.mountEditor(host, {
           data: new Uint8Array(data),
+          signal: opening.signal,
           fileName: file.name,
           extension: file.extension as EditorModule.DesignExtension,
           readAsset: (rel) => this.readSibling(file, rel),
@@ -1047,6 +1051,7 @@ class DesignView extends FileView {
         console.info(`[openpencil] mounted ${file.name}`)
         this.mounted.setActive(this.app.workspace.getActiveViewOfType(DesignView) === this)
       } catch (e) {
+        if (opening.signal.aborted) return // the view closed or opened another file while this one was opening
         loading.setText('')
         const detail = e instanceof EditorLoadError
           ? editorFailureText(e.original, this.plugin.manifest.version, Platform.isAndroidApp)
@@ -1293,6 +1298,8 @@ class DesignView extends FileView {
   }
 
   private teardown() {
+    this.opening?.abort()
+    this.opening = null
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
     this.saveTimer = null
     this.dirty = false
