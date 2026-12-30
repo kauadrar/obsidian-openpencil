@@ -1,0 +1,79 @@
+// Standardized target resolution for all document MCP tools (Spec 57 R4).
+// Pure module: no Vue, Obsidian, or Node imports.
+import { mcpError } from './errors.ts'
+import { toVaultPath } from './vault-path.ts'
+
+export type TargetSource = 'named' | 'active_tab'
+
+export interface ResolvedTarget {
+  /** Normalized vault-relative (or caller-relative) path, if specified. */
+  documentPath?: string
+  /** Optional page ID requested by the caller. */
+  pageId?: string
+  /** Whether the caller explicitly named a document or relied on the active tab. */
+  source: TargetSource
+}
+
+export interface TargetMetadata {
+  document_id: string | null
+  page_id: string | null
+  source: TargetSource
+}
+
+function optionalTrimmed(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/** Normalizes slashes, collapses duplicate slashes, removes leading `./`, and strips optional vault root. */
+export function normalizeTargetPath(raw: string, vaultRoot?: string): string {
+  const withVault = vaultRoot ? toVaultPath(vaultRoot, raw) : raw.replace(/\\/g, '/')
+  return withVault
+    .replace(/\\/g, '/')
+    .replace(/\/+/g, '/')
+    .replace(/^\.\//, '')
+    .trim()
+}
+
+/**
+ * Resolves `document_id`, `path`, and `page_id` from one or more argument bags.
+ * If both `document_id` and `path` are provided and refer to different files after normalization,
+ * throws `TARGET_MISMATCH` before any work runs (Spec 57 R4.2).
+ */
+export function resolveTarget(
+  args: { document_id?: unknown; path?: unknown; file?: unknown; page_id?: unknown },
+  opts?: { vaultRoot?: string; extraDocumentId?: unknown; extraPath?: unknown },
+): ResolvedTarget {
+  const docIdRaw = optionalTrimmed(args.document_id) ?? optionalTrimmed(opts?.extraDocumentId)
+  const pathRaw = optionalTrimmed(args.path) ?? optionalTrimmed(opts?.extraPath)
+  const fileRaw = optionalTrimmed(args.file)
+  const pageId = optionalTrimmed(args.page_id)
+
+  const docIdNorm = docIdRaw ? normalizeTargetPath(docIdRaw, opts?.vaultRoot) : undefined
+  const pathNorm = pathRaw ? normalizeTargetPath(pathRaw, opts?.vaultRoot) : undefined
+
+  if (docIdNorm && pathNorm && docIdNorm !== pathNorm) {
+    throw mcpError(
+      'TARGET_MISMATCH',
+      `document_id ("${docIdNorm}") and path ("${pathNorm}") refer to different files`,
+    )
+  }
+
+  const documentPath = docIdNorm ?? pathNorm ?? (fileRaw ? normalizeTargetPath(fileRaw, opts?.vaultRoot) : undefined)
+  return {
+    documentPath,
+    pageId,
+    source: documentPath ? 'named' : 'active_tab',
+  }
+}
+
+export function buildTargetMetadata(
+  documentId: string | null | undefined,
+  pageId: string | null | undefined,
+  source: TargetSource,
+): TargetMetadata {
+  return {
+    document_id: documentId ?? null,
+    page_id: pageId ?? null,
+    source,
+  }
+}

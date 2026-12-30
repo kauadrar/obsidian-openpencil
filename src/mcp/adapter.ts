@@ -1,3 +1,7 @@
+import { mcpError } from './errors.ts'
+import type { SaveProof } from './save-proof.ts'
+import { buildTargetMetadata, resolveTarget, type TargetMetadata } from './target.ts'
+
 export type RPCSender = (body: Record<string, unknown>) => Promise<unknown>
 
 export interface McpDocumentSummary {
@@ -6,6 +10,9 @@ export interface McpDocumentSummary {
   open: boolean
   active: boolean
   dirty: boolean
+  mounted?: boolean
+  source?: 'live' | 'disk'
+  window_focused?: boolean
 }
 
 /** One recently used design file, in the shape list_recent_documents declares (`files`, newest first). */
@@ -15,31 +22,48 @@ export interface McpRecentFile {
   updated_at: string
 }
 
+export interface UndoRedoResult {
+  ok: boolean
+  reason?: 'NOTHING_TO_UNDO' | 'NOT_MOUNTED'
+  documentId?: string | null
+  source?: 'named' | 'active_tab'
+}
+
 export interface McpHost {
   listDocuments(): McpDocumentSummary[]
   openDocument(path: string): Promise<McpDocumentSummary>
   closeDocument(path: string, unsaved?: string): Promise<void>
   activateDocument(path: string): Promise<void>
   createDocument(path: string): Promise<McpDocumentSummary>
-  saveDocument(path: string): Promise<void>
+  saveDocument(path: string): Promise<SaveProof | void>
   listRecentDocuments(): McpRecentFile[]
-  undo(path?: string): Promise<boolean>
-  redo(path?: string): Promise<boolean>
+  undo(path?: string): Promise<boolean | UndoRedoResult>
+  redo(path?: string): Promise<boolean | UndoRedoResult>
   getSettings(): Record<string, unknown>
   updateSettings(patch: Record<string, unknown>): Promise<Record<string, unknown>>
   getCodegenPrompt(): Promise<string>
   executeCoreTool(command: string, args: Record<string, unknown>, documentPath?: string): Promise<unknown>
+  beginTransaction?(path: string | undefined, name?: unknown, pageId?: string): Promise<{ transaction_id: string; name: string; started_at: string }>
+  commitTransaction?(transactionId: unknown): Promise<{ committed: true; transaction_id: string; steps: number }>
+  rollbackTransaction?(transactionId: unknown): Promise<{ rolled_back: true; transaction_id: string; steps: number }>
 }
 
 function asString(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim()) {
-    throw new Error(`Missing or invalid "${field}"`)
+    throw mcpError('INVALID_ARGUMENT', `Missing or invalid "${field}"`)
   }
   return value.trim()
 }
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function attachTarget(result: unknown, target: TargetMetadata): unknown {
+  if (result && typeof result === 'object' && !Array.isArray(result) && !('target' in result)) {
+    return { ...(result as Record<string, unknown>), target }
+  }
+  return result
 }
 
 export function createMcpRpcSender(host: McpHost): RPCSender {
@@ -57,23 +81,26 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         break
 
       case 'open_document': {
-        const path = asString(args.path ?? args.document_id ?? args.file, 'path')
+        const resolved = resolveTarget(args)
+        const path = asString(resolved.documentPath, 'path')
         result = await host.openDocument(path)
         break
       }
 
       case 'close_document': {
-        const path = asString(args.path ?? args.document_id ?? args.file, 'path')
+        const resolved = resolveTarget(args)
+        const path = asString(resolved.documentPath, 'path')
         const unsaved = optionalString(args.unsaved)
         await host.closeDocument(path, unsaved)
-        result = { closed: true, path }
+        result = { closed: true, path, target: buildTargetMetadata(path, resolved.pageId, 'named') }
         break
       }
 
       case 'activate_document': {
-        const path = asString(args.path ?? args.document_id ?? args.file, 'path')
+        const resolved = resolveTarget(args)
+        const path = asString(resolved.documentPath, 'path')
         await host.activateDocument(path)
-        result = { activated: true, path }
+        result = { activated: true, path, target: buildTargetMetadata(path, resolved.pageId, 'named') }
         break
       }
 
@@ -84,9 +111,15 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
       }
 
       case 'save_document': {
-        const path = asString(args.path ?? args.document_id ?? args.file, 'path')
-        await host.saveDocument(path)
-        result = { saved: true, path }
+        const resolved = resolveTarget(args)
+        const path = asString(resolved.documentPath, 'path')
+        const proof = await host.saveDocument(path)
+        const target = buildTargetMetadata(path, resolved.pageId, 'named')
+        if (proof && typeof proof === 'object') {
+          result = { ...proof, target }
+        } else {
+          result = { saved: true, path, document_id: path, target }
+        }
         break
       }
 
@@ -95,14 +128,67 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         break
 
       case 'undo': {
-        const path = optionalString(args.path ?? args.document_id)
-        result = { undone: await host.undo(path) }
+        const resolved = resolveTarget(args)
+        const out = await host.undo(resolved.documentPath)
+        const target = buildTargetMetadata(
+          typeof out === 'object' ? (out.documentId ?? resolved.documentPath) : resolved.documentPath,
+          resolved.pageId,
+          resolved.source,
+        )
+        if (typeof out === 'boolean') {
+          result = out
+            ? { undone: true, target }
+            : { undone: false, reason: 'NOTHING_TO_UNDO', target }
+        } else {
+          result = out.ok
+            ? { undone: true, target }
+            : { undone: false, reason: out.reason ?? 'NOTHING_TO_UNDO', target }
+        }
         break
       }
 
       case 'redo': {
-        const path = optionalString(args.path ?? args.document_id)
-        result = { redone: await host.redo(path) }
+        const resolved = resolveTarget(args)
+        const out = await host.redo(resolved.documentPath)
+        const target = buildTargetMetadata(
+          typeof out === 'object' ? (out.documentId ?? resolved.documentPath) : resolved.documentPath,
+          resolved.pageId,
+          resolved.source,
+        )
+        if (typeof out === 'boolean') {
+          result = out
+            ? { redone: true, target }
+            : { redone: false, reason: 'NOTHING_TO_UNDO', target }
+        } else {
+          result = out.ok
+            ? { redone: true, target }
+            : { redone: false, reason: out.reason ?? 'NOTHING_TO_UNDO', target }
+        }
+        break
+      }
+
+      case 'begin_transaction': {
+        if (!host.beginTransaction) {
+          throw mcpError('INVALID_ARGUMENT', 'transactions are not supported by this host')
+        }
+        const resolved = resolveTarget(args)
+        result = await host.beginTransaction(resolved.documentPath, args.name, resolved.pageId)
+        break
+      }
+
+      case 'commit_transaction': {
+        if (!host.commitTransaction) {
+          throw mcpError('INVALID_ARGUMENT', 'transactions are not supported by this host')
+        }
+        result = await host.commitTransaction(args.transaction_id)
+        break
+      }
+
+      case 'rollback_transaction': {
+        if (!host.rollbackTransaction) {
+          throw mcpError('INVALID_ARGUMENT', 'transactions are not supported by this host')
+        }
+        result = await host.rollbackTransaction(args.transaction_id)
         break
       }
 
@@ -124,17 +210,28 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
           args.args && typeof args.args === 'object' && !Array.isArray(args.args)
             ? (args.args as Record<string, unknown>)
             : {}
-        const documentPath = optionalString(args.document_id ?? args.path ?? toolArgs.document_id ?? toolArgs.path)
-        result = await host.executeCoreTool(toolName, toolArgs, documentPath)
+        const resolved = resolveTarget(toolArgs, {
+          extraDocumentId: args.document_id,
+          extraPath: args.path,
+        })
+        const rawResult = await host.executeCoreTool(toolName, toolArgs, resolved.documentPath)
+        result = attachTarget(
+          rawResult,
+          buildTargetMetadata(resolved.documentPath, resolved.pageId, resolved.source),
+        )
         break
       }
 
       default: {
         if (!command) {
-          throw new Error('Missing MCP command')
+          throw mcpError('INVALID_ARGUMENT', 'Missing MCP command')
         }
-        const documentPath = optionalString(args.document_id ?? args.path)
-        result = await host.executeCoreTool(command, args, documentPath)
+        const resolved = resolveTarget(args)
+        const rawResult = await host.executeCoreTool(command, args, resolved.documentPath)
+        result = attachTarget(
+          rawResult,
+          buildTargetMetadata(resolved.documentPath, resolved.pageId, resolved.source),
+        )
         break
       }
     }

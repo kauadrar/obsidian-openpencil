@@ -10,8 +10,18 @@ export interface BridgeOptions {
   root: string
 }
 
-/** Whether the plugin's endpoint on `port` answers. A short probe; no auth header is sent. */
-export async function liveReachable(port: number, timeoutMs = 800): Promise<boolean> {
+/** Default liveness probe timeout (Spec 57 R9.2). Overridable via OPENPENCIL_MCP_PROBE_MS. */
+export const DEFAULT_PROBE_TIMEOUT_MS = 2000
+
+export function configuredProbeTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.OPENPENCIL_MCP_PROBE_MS
+  if (!raw) return DEFAULT_PROBE_TIMEOUT_MS
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_PROBE_TIMEOUT_MS
+}
+
+/** Whether the plugin's endpoint on `port` answers. No auth header is sent. */
+export async function liveReachable(port: number, timeoutMs = configuredProbeTimeoutMs()): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',

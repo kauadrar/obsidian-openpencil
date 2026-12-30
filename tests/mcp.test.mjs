@@ -97,8 +97,14 @@ test('createMcpRpcSender dispatches document, app, and core tools', async () => 
     ok: true,
     result: { files: [{ path: 'a.fig', name: 'a.fig', updated_at: '2026-12-19T00:00:00.000Z' }] },
   })
-  assert.deepEqual(await rpc({ command: 'undo', args: {} }), { ok: true, result: { undone: true } })
-  assert.deepEqual(await rpc({ command: 'redo', args: {} }), { ok: true, result: { redone: false } })
+  assert.deepEqual(await rpc({ command: 'undo', args: {} }), {
+    ok: true,
+    result: { undone: true, target: { document_id: null, page_id: null, source: 'active_tab' } },
+  })
+  assert.deepEqual(await rpc({ command: 'redo', args: {} }), {
+    ok: true,
+    result: { redone: false, reason: 'NOTHING_TO_UNDO', target: { document_id: null, page_id: null, source: 'active_tab' } },
+  })
   assert.deepEqual(await rpc({ command: 'get_codegen_prompt', args: {} }), {
     ok: true,
     result: { prompt: 'codegen-prompt' },
@@ -110,7 +116,12 @@ test('createMcpRpcSender dispatches document, app, and core tools', async () => 
     }),
     {
       ok: true,
-      result: { command: 'get_selection', args: { foo: 'bar' }, documentPath: 'a.fig' },
+      result: {
+        command: 'get_selection',
+        args: { foo: 'bar' },
+        documentPath: 'a.fig',
+        target: { document_id: 'a.fig', page_id: null, source: 'named' },
+      },
     },
   )
 })

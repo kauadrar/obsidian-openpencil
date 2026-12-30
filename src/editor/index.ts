@@ -48,7 +48,10 @@ import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
 import BatchRenameDialog from './BatchRenameDialog.vue'
 import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpContext } from './prototype/mcp/handle.ts'
+import { enqueueEditorOp } from './prototype/mcp/write.ts'
 import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
+import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
+import { mcpError } from '../mcp/errors.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
 import {
@@ -478,6 +481,32 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   )
 
   registerPrototypeMcpTools(mcpServer, callDocTool)
+  registerTransactionMcpTools(mcpServer, callDocTool)
+}
+
+export async function parseDesignCounts(
+  data: Uint8Array,
+  extension: DesignExtension,
+): Promise<{ nodeCount: number; pageCount: number }> {
+  let graph
+  if (extension === 'fig') {
+    graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+  } else {
+    if (!penFormat.readDocument) throw new Error('OpenPencil cannot read .pen files.')
+    graph = (await penFormat.readDocument({ data })).graph
+  }
+  const pages = graph.getPages()
+  let nodeCount = 0
+  for (const page of pages) {
+    const stack = [...graph.getChildren(page.id).map((n) => n.id)]
+    while (stack.length > 0) {
+      const id = stack.pop()!
+      nodeCount += 1
+      const node = graph.getNode(id)
+      if (node) stack.push(...node.childIds)
+    }
+  }
+  return { nodeCount, pageCount: pages.length }
 }
 
 export async function executeEditorTool(
@@ -496,58 +525,71 @@ export async function executeEditorTool(
     }
     return res
   }
-  const tool = CORE_TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
-  const figma = new FigmaAPI(editor.graph)
-  wireExportImage(figma, editor.graph)
-  await tool.loadFonts(figma, args)
+  // Reuse the same per-editor FIFO queue as prototype_* tools (Spec 57 R2.3) so concurrent calls on one document never interleave.
+  return await enqueueEditorOp(editor, async () => {
+    const tool = CORE_TOOLS_BY_NAME.get(command)
+    if (!tool) throw mcpError('INVALID_ARGUMENT', `Unknown MCP tool: ${command}`)
 
-  if (!tool.mutates) {
-    return { output: await tool.execute(figma, args), mutates: false }
-  }
-
-  const pageIds = editor.graph.getPages().map((p) => p.id)
-  const beforeIds = new Set<string>()
-  for (const pageId of pageIds) {
-    const stack = [...editor.graph.getChildren(pageId).map((n) => n.id)]
-    while (stack.length > 0) {
-      const id = stack.pop()!
-      beforeIds.add(id)
-      const node = editor.graph.getNode(id)
-      if (node) stack.push(...node.childIds)
-    }
-  }
-  const versionBefore = editor.state.sceneVersion
-  try {
-    const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
-      const res = await tool.execute(figma, args)
-      const deletedIds = new Set<string>()
-      for (const id of beforeIds) {
-        if (!editor.graph.getNode(id)) deletedIds.add(id)
+    // Spec 57 R4.3: an unknown page_id is INVALID_ARGUMENT, never a silent fallback to the current page.
+    if (typeof args.page_id === 'string' && args.page_id.trim()) {
+      const requestedPageId = args.page_id.trim()
+      const pages = editor.graph.getPages()
+      if (!pages.some((p) => p.id === requestedPageId)) {
+        throw mcpError('INVALID_ARGUMENT', `Unknown page_id "${requestedPageId}"`)
       }
-      if (deletedIds.size > 0) {
-        for (const pageId of pageIds) {
-          if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
+    }
+
+    const figma = new FigmaAPI(editor.graph)
+    wireExportImage(figma, editor.graph)
+    await tool.loadFonts(figma, args)
+
+    if (!tool.mutates) {
+      return { output: await tool.execute(figma, args), mutates: false }
+    }
+
+    const pageIds = editor.graph.getPages().map((p) => p.id)
+    const beforeIds = new Set<string>()
+    for (const pageId of pageIds) {
+      const stack = [...editor.graph.getChildren(pageId).map((n) => n.id)]
+      while (stack.length > 0) {
+        const id = stack.pop()!
+        beforeIds.add(id)
+        const node = editor.graph.getNode(id)
+        if (node) stack.push(...node.childIds)
+      }
+    }
+    const versionBefore = editor.state.sceneVersion
+    try {
+      const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
+        const res = await tool.execute(figma, args)
+        const deletedIds = new Set<string>()
+        for (const id of beforeIds) {
+          if (!editor.graph.getNode(id)) deletedIds.add(id)
         }
-      }
-      return res
-    })
-    editor.requestRender()
-    const nodeIds = collectMcpNodeIds(args, output)
-    if (nodeIds.length > 0) {
-      notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
-    }
-    return { output, mutates: true }
-  } catch (err) {
-    // If a write mutated the document before throwing, still pulse the touched node IDs (spec 56).
-    if (editor.state.sceneVersion !== versionBefore) {
-      const nodeIds = collectMcpNodeIds(args, null)
+        if (deletedIds.size > 0) {
+          for (const pageId of pageIds) {
+            if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
+          }
+        }
+        return res
+      })
+      editor.requestRender()
+      const nodeIds = collectMcpNodeIds(args, output)
       if (nodeIds.length > 0) {
         notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
       }
+      return { output, mutates: true }
+    } catch (err) {
+      // If a write mutated the document before throwing, still pulse the touched node IDs (spec 56).
+      if (editor.state.sceneVersion !== versionBefore) {
+        const nodeIds = collectMcpNodeIds(args, null)
+        if (nodeIds.length > 0) {
+          notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+        }
+      }
+      throw err
     }
-    throw err
-  }
+  })
 }
 
 export async function executeHeadlessTool(
