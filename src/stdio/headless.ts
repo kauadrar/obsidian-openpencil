@@ -21,7 +21,7 @@ let hostFonts: Promise<void> | null = null
  * Windows: the stdio bridge runs in Node, which has no `window.queryLocalFonts`, so the SDK listed Inter alone.
  * Reading the system font folders works in both Node and the Obsidian renderer, and the listing is cached.
  */
-function prepareHostFonts(): Promise<void> {
+export function prepareHostFonts(): Promise<void> {
   hostFonts ??= (async () => {
     const catalog = await loadSystemFonts()
     publishHostFonts({ faces: catalog.faces, note: catalog.note })
@@ -33,14 +33,11 @@ function prepareHostFonts(): Promise<void> {
 
 const TOOLS_BY_NAME = new Map<string, ToolDef>(ALL_TOOLS.map((tool) => [tool.name, tool]))
 
-export async function executeHeadlessTool(
+/** Parses a .fig or .pen buffer into a scene graph + wired FigmaAPI (single parse for reuse across checks). */
+export async function loadHeadlessDocument(
   data: Uint8Array,
   extension: 'fig' | 'pen',
-  command: string,
-  args: Record<string, unknown>,
-): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+): Promise<{ graph: Awaited<ReturnType<typeof parseFigFile>>; figma: FigmaAPI }> {
   await prepareHostFonts()
   let graph
   if (extension === 'fig') {
@@ -51,6 +48,18 @@ export async function executeHeadlessTool(
   }
   const figma = new FigmaAPI(graph)
   wireExportImage(figma, graph)
+  return { graph, figma }
+}
+
+export async function executeHeadlessTool(
+  data: Uint8Array,
+  extension: 'fig' | 'pen',
+  command: string,
+  args: Record<string, unknown>,
+): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
+  const tool = TOOLS_BY_NAME.get(command)
+  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const { graph, figma } = await loadHeadlessDocument(data, extension)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   await tool.loadFonts(figma, args)

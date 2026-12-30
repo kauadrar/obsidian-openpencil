@@ -89,14 +89,24 @@ export function coreOutput(mcp: unknown): unknown {
 }
 
 /**
- * The core's failure convention: a tool that cannot do its job returns `{ error }` as its result (for example
- * export_image on an empty document), with no `isError` flag. That is a failure, so it throws like an `isError` reply.
+ * The core's failure convention: a tool that cannot do its job returns `{ error }` (or `{ error, code, ...details }`)
+ * as its result (for example export_image on an empty document), with no `isError` flag. That is a failure, so it
+ * throws like an `isError` reply, preserving `code` and the original payload on the thrown error.
  */
-function failedOutput(output: unknown): unknown {
+export function failedOutput(output: unknown): unknown {
   if (output && typeof output === 'object' && !Array.isArray(output)) {
-    const keys = Object.keys(output)
-    const error = (output as { error?: unknown }).error
-    if (keys.length === 1 && keys[0] === 'error' && typeof error === 'string' && error) throw new Error(error)
+    const record = output as Record<string, unknown>
+    const keys = Object.keys(record)
+    const error = record.error
+    const code = record.code
+    const isSingleError = keys.length === 1 && keys[0] === 'error'
+    const isCodedError = typeof code === 'string' && code.length > 0
+    if ((isSingleError || isCodedError) && typeof error === 'string' && error) {
+      const err = new Error(error) as Error & { code?: string; payload?: Record<string, unknown> }
+      if (isCodedError) err.code = code
+      err.payload = record
+      throw err
+    }
   }
   return output
 }

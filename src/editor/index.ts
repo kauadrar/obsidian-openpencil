@@ -430,10 +430,38 @@ export function getCodegenPrompt(): string {
   return CODEGEN_PROMPT
 }
 
+const LIVE_FILE_OUTPUT_TOOLS = new Set(['export_svg', 'get_jsx', 'export_image', 'export_pdf'])
+
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
   installFontTool()
-  registerTools(mcpServer, {
+  const originalRegisterTool = mcpServer.registerTool.bind(mcpServer)
+  const patchedServer = Object.create(mcpServer) as McpServer
+  patchedServer.registerTool = ((name: string, config: unknown, cb: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>) => {
+    if (!LIVE_FILE_OUTPUT_TOOLS.has(name)) {
+      return (originalRegisterTool as Function)(name, config, cb)
+    }
+    return (originalRegisterTool as Function)(name, config, async (args: Record<string, unknown>, extra: unknown) => {
+      if (typeof args?.path === 'string' && args.path.trim().length > 0) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({
+                error: `Writing "${name}" to path is not available on the live HTTP endpoint. Use the stdio MCP server or omit path.`,
+                code: 'PATH_WRITE_UNAVAILABLE',
+                path: args.path,
+              }),
+            },
+          ],
+          isError: true,
+        }
+      }
+      return await cb(args, extra)
+    })
+  }) as McpServer['registerTool']
+
+  registerTools(patchedServer, {
     policy: {
       disabledTools: [],
       allowEval: false,

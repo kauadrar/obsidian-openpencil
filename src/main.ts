@@ -417,8 +417,12 @@ export default class OpenPencilPlugin extends Plugin {
         snapToPixelGrid: this.settings.snapToPixelGrid,
         zoomSpeed: this.settings.zoomSpeed,
         mcpPort: this.settings.mcpPort,
+        exportRoots: [...this.settings.exportRoots],
       }),
       updateSettings: async (patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        if ('exportRoots' in patch) {
+          throw new Error('exportRoots cannot be changed via update_settings; edit it in plugin settings UI.')
+        }
         await this.updateSettings(patch as Partial<OpenPencilSettings>)
         return {
           snapToGeometry: this.settings.snapToGeometry,
@@ -426,6 +430,7 @@ export default class OpenPencilPlugin extends Plugin {
           snapToPixelGrid: this.settings.snapToPixelGrid,
           zoomSpeed: this.settings.zoomSpeed,
           mcpPort: this.settings.mcpPort,
+          exportRoots: [...this.settings.exportRoots],
         }
       },
       getCodegenPrompt: async (): Promise<string> => {
@@ -1185,6 +1190,24 @@ class OpenPencilSettingTab extends PluginSettingTab {
             }
           }),
       )
+
+    new Setting(containerEl)
+      .setName('Export roots')
+      .setDesc('Extra absolute folders MCP export tools may write to (one path per line). The vault folder and system temp openpencil-exports folder are always allowed. Restart MCP clients after changing.')
+      .addTextArea((area) => {
+        area
+          .setPlaceholder('/absolute/path/to/exports')
+          .setValue(this.plugin.settings.exportRoots.join('\n'))
+          .onChange((value) => {
+            const roots = value
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean)
+            void this.plugin.updateSettings({ exportRoots: roots })
+          })
+        area.inputEl.rows = 3
+        area.inputEl.style.width = '100%'
+      })
 
     const snippetSetting = new Setting(containerEl)
       .setName('Client config snippet')

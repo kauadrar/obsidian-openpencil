@@ -29,3 +29,22 @@ export function configuredPort(argPort: string | undefined, pluginDir: string): 
   }
   return 3978
 }
+
+/**
+ * Extra allowed export roots from the plugin's saved data.json (`exportRoots: string[]`),
+ * or an empty array when missing/invalid.
+ */
+export function configuredExportRoots(pluginDir: string): string[] {
+  try {
+    const data = JSON.parse(readFileSync(join(pluginDir, 'data.json'), 'utf8'))
+    if (Array.isArray(data.exportRoots)) {
+      return data.exportRoots
+        .filter((item: unknown): item is string => typeof item === 'string')
+        .map((item: string) => item.trim())
+        .filter(Boolean)
+    }
+  } catch {
+    // No saved settings yet.
+  }
+  return []
+}

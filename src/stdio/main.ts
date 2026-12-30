@@ -2,7 +2,7 @@
 // routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends an
 // auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
 import { join } from 'node:path'
-import { configuredPort, pluginDirFromBin } from './paths'
+import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
@@ -12,6 +12,8 @@ import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
+import { resolveExportRoots } from './export-paths'
+import { registerExportAndVerifyTools, wrapExportToolRegistration } from './export-tools'
 
 /** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
 function routerDeps(vaultRoot: string): RouterDeps {
@@ -60,14 +62,30 @@ async function main(): Promise<void> {
   // `tools/list` reads the descriptions once, at registration time.
   installFontTool()
 
+  // Allowed write roots: [vaultRoot, ...exportRoots (from data.json & OPENPENCIL_MCP_ROOT), <tmp>/openpencil-exports].
+  const allowedRoots = resolveExportRoots(vaultRoot, {
+    configuredRoots: configuredExportRoots(pluginDir),
+    envRoot: process.env.OPENPENCIL_MCP_ROOT,
+  })
+  const spec63Ctx = {
+    vaultRoot,
+    allowedRoots,
+    isLive: () => liveReachable(port),
+  }
+
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
-  // sendRPC, which routes it to the live plugin or to the file on disk.
+  // sendRPC, which routes it to the live plugin or to the file on disk. export_image & export_pdf are wrapped
+  // with Spec 63 scale disclosure, safe path writes, and inline PDF guard.
   const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
-  registerTools(server, {
+  const wrappedServer = wrapExportToolRegistration(server, spec63Ctx)
+  registerTools(wrappedServer, {
     policy: stdioPolicy(),
-    mcpRoot: vaultRoot,
+    mcpRoot: allowedRoots,
     sendRPC,
   })
+
+  // Spec 63 batch export & screen verification gate tools.
+  registerExportAndVerifyTools(server, spec63Ctx)
 
   // Spec 55 prototype_* tools share the same definitions as the HTTP endpoint and route to the live plugin.
   const callDocTool = async (command: string, args: Record<string, unknown>) => {
