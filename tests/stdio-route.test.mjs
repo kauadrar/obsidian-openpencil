@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LIVE_ONLY_TOOLS, routeTool } from '../src/stdio/route.ts'
 import { PROTOTYPE_MCP_TOOLS } from '../src/editor/prototype/mcp/tools.ts'
+import { TOKENS_MCP_TOOLS } from '../src/editor/tokens/mcp/tools.ts'
 
 test('when the plugin answers, every call goes live', () => {
   assert.deepEqual(routeTool('get_node', true), { kind: 'live' })
@@ -38,5 +39,15 @@ test('all 18 Spec 55 prototype_* tools are registered as live-only', () => {
     assert.equal(LIVE_ONLY_TOOLS.has(tool.name), true, tool.name)
     assert.deepEqual(routeTool(tool.name, true), { kind: 'live' }, tool.name)
     assert.equal(routeTool(tool.name, false).kind, 'unavailable', tool.name)
+  }
+})
+
+test('only tokenize_selection among Spec 60 tools is live-only', () => {
+  assert.equal(LIVE_ONLY_TOOLS.has('tokenize_selection'), true)
+  assert.equal(routeTool('tokenize_selection', false).kind, 'unavailable')
+  for (const tool of TOKENS_MCP_TOOLS) {
+    if (tool.name === 'tokenize_selection') continue
+    assert.equal(LIVE_ONLY_TOOLS.has(tool.name), false, tool.name)
+    assert.deepEqual(routeTool(tool.name, false), { kind: 'disk' }, tool.name)
   }
 })

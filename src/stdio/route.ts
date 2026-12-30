@@ -36,6 +36,7 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'prototype_present_restart',
   'prototype_present_switch_flow',
   'prototype_present_set_controls',
+  'tokenize_selection',
 ])
 
 export type Route = { kind: 'live' } | { kind: 'disk' } | { kind: 'unavailable'; message: string }

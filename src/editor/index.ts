@@ -49,6 +49,13 @@ import VariablesDialog from './VariablesDialog.vue'
 import BatchRenameDialog from './BatchRenameDialog.vue'
 import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpContext } from './prototype/mcp/handle.ts'
 import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
+import {
+  executeTokensTool,
+  isTokensDryRun,
+  isTokensMcpCommand,
+  isTokensMutatingCommand,
+} from './tokens/mcp/handle.ts'
+import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
 import {
@@ -435,7 +442,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   installFontTool()
   registerTools(mcpServer, {
     policy: {
-      disabledTools: [],
+      disabledTools: [...ENHANCED_CORE_TOKEN_TOOLS],
       allowEval: false,
       scope: 'document',
     },
@@ -478,6 +485,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   )
 
   registerPrototypeMcpTools(mcpServer, callDocTool)
+  registerTokensMcpTools(mcpServer, callDocTool)
 }
 
 export async function executeEditorTool(
@@ -495,6 +503,37 @@ export async function executeEditorTool(
       }
     }
     return res
+  }
+  if (isTokensMcpCommand(command)) {
+    const figma = new FigmaAPI(editor.graph)
+    const tokenCtx = {
+      readOnly: ctx?.readOnly,
+      mobile: ctx?.mobile,
+      selectedIds: [...editor.state.selectedIds],
+      pageId: editor.state.currentPageId,
+      headless: false,
+    }
+    const mutates = isTokensMutatingCommand(command) && !isTokensDryRun(command, args)
+    if (!mutates) {
+      const output = await executeTokensTool(editor.graph, figma, command, args, tokenCtx)
+      return { output, mutates: false }
+    }
+    const output = await editor.recordEditAsync({ label: `MCP: ${command}` }, async () =>
+      executeTokensTool(editor.graph, figma, command, args, tokenCtx),
+    )
+    const failed =
+      output !== null &&
+      typeof output === 'object' &&
+      'error' in output &&
+      typeof (output as { error: unknown }).error === 'string'
+    if (!failed) {
+      editor.requestRender()
+      const nodeIds = collectMcpNodeIds(args, output)
+      if (nodeIds.length > 0) {
+        notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+      }
+    }
+    return { output, mutates: !failed }
   }
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
@@ -556,8 +595,9 @@ export async function executeHeadlessTool(
   command: string,
   args: Record<string, unknown>,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = CORE_TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isTokenTool = isTokensMcpCommand(command)
+  const tool = isTokenTool ? undefined : CORE_TOOLS_BY_NAME.get(command)
+  if (!isTokenTool && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   installFontTool()
   let graph
   if (extension === 'fig') {
@@ -570,6 +610,29 @@ export async function executeHeadlessTool(
   wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
+  if (isTokenTool) {
+    const output = await executeTokensTool(graph, figma, command, args, {
+      pageId: currentPage?.id,
+      headless: true,
+    })
+    const failed =
+      output !== null &&
+      typeof output === 'object' &&
+      'error' in output &&
+      typeof (output as { error: unknown }).error === 'string'
+    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
+      return { output }
+    }
+    if (extension === 'fig') {
+      return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
+    }
+    if (!penFormat.writeDocument) throw new Error('OpenPencil cannot write .pen files.')
+    const written = await penFormat.writeDocument(graph, { documentName: 'design' })
+    const updatedBytes =
+      typeof written.data === 'string' ? new TextEncoder().encode(written.data) : new Uint8Array(written.data)
+    return { output, updatedBytes }
+  }
+  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   await tool.loadFonts(figma, args)
   const output = await tool.execute(figma, args)
   if (!tool.mutates) {

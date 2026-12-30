@@ -10,6 +10,12 @@ import { installFontTool } from '../font-tool.ts'
 import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
+import {
+  executeTokensTool,
+  isTokensDryRun,
+  isTokensMcpCommand,
+  isTokensMutatingCommand,
+} from '../editor/tokens/mcp/handle.ts'
 
 export { wireExportImage }
 
@@ -39,8 +45,9 @@ export async function executeHeadlessTool(
   command: string,
   args: Record<string, unknown>,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isTokenTool = isTokensMcpCommand(command)
+  const tool = isTokenTool ? undefined : TOOLS_BY_NAME.get(command)
+  if (!isTokenTool && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   await prepareHostFonts()
   let graph
   if (extension === 'fig') {
@@ -53,6 +60,26 @@ export async function executeHeadlessTool(
   wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
+  if (isTokenTool) {
+    const output = await executeTokensTool(graph, figma, command, args, {
+      pageId: currentPage?.id,
+      headless: true,
+    })
+    const failed =
+      output !== null &&
+      typeof output === 'object' &&
+      'error' in output &&
+      typeof (output as { error: unknown }).error === 'string'
+    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
+      return { output }
+    }
+    if (extension === 'fig') return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
+    if (!penFormat.writeDocument) throw new Error('OpenPencil cannot write .pen files.')
+    const written = await penFormat.writeDocument(graph, { documentName: 'design' })
+    const updatedBytes = typeof written.data === 'string' ? new TextEncoder().encode(written.data) : new Uint8Array(written.data)
+    return { output, updatedBytes }
+  }
+  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   await tool.loadFonts(figma, args)
   const output = await tool.execute(figma, args)
   if (!tool.mutates) return { output }
