@@ -82,6 +82,8 @@ export interface PrototypeFlow {
 export interface PresentationSettings {
   devicePreset: string
   backgroundColor: string
+  width?: number
+  height?: number
 }
 
 export interface PagePrototypeData {

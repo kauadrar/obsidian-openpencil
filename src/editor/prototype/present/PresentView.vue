@@ -24,6 +24,11 @@ import {
   type PresentNavState,
 } from './history'
 import { EASING_CSS, effectiveAnimationType } from './transitions'
+import {
+  registerPresentController,
+  unregisterPresentController,
+  type PresentController,
+} from './controller'
 
 const props = defineProps<{
   editor: Editor
@@ -299,13 +304,69 @@ watch(() => nav.value.currentFrameId, (id) => {
   scheduleDelays(id)
 }, { immediate: true })
 
+const controller: PresentController = {
+  open(flowId?: string) {
+    if (flowId) {
+      const f = flows.find((x) => x.id === flowId)
+      if (f) {
+        selectedFlowId.value = flowId
+        nav.value = createPresentNavState(f.startNodeId)
+      }
+    } else {
+      restartFlow()
+    }
+    return {
+      running: true,
+      flowId: selectedFlowId.value || null,
+      currentFrameId: nav.value.currentFrameId,
+    }
+  },
+  close() {
+    emit('close')
+  },
+  back() {
+    const prev = nav.value.currentFrameId
+    nav.value = goBack(nav.value)
+    return { moved: nav.value.currentFrameId !== prev, currentFrameId: nav.value.currentFrameId }
+  },
+  forward() {
+    const prev = nav.value.currentFrameId
+    nav.value = goForward(nav.value)
+    return { moved: nav.value.currentFrameId !== prev, currentFrameId: nav.value.currentFrameId }
+  },
+  restart() {
+    restartFlow()
+    return { currentFrameId: nav.value.currentFrameId }
+  },
+  switchFlow(flowId: string) {
+    switchFlow(flowId)
+    return { flowId: selectedFlowId.value, currentFrameId: nav.value.currentFrameId }
+  },
+  setControlsVisible(visible: boolean) {
+    chromeVisible.value = visible
+    return { visible: chromeVisible.value }
+  },
+  state() {
+    return {
+      running: true,
+      flowId: selectedFlowId.value || undefined,
+      currentFrameId: nav.value.currentFrameId || undefined,
+      overlayStack: nav.value.overlays.map((o) => o.frameId),
+      canGoBack: nav.value.backStack.length > 0,
+      canGoForward: nav.value.forwardStack.length > 0,
+    }
+  },
+}
+
 onMounted(() => {
   window.addEventListener('keydown', onKeydown, { capture: true })
+  registerPresentController(props.editor, controller)
   wakeControls()
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown, { capture: true })
+  unregisterPresentController(props.editor, controller)
   clearDelayTimers()
   if (fadeTimer !== null) window.clearTimeout(fadeTimer)
   if (hotspotTimer !== null) window.clearTimeout(hotspotTimer)

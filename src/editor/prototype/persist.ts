@@ -79,6 +79,8 @@ export function readPagePrototypeData(graph: SceneGraph, pageId: string): PagePr
     settings: {
       devicePreset: entry.settings?.devicePreset ?? DEFAULT_PRESENTATION_SETTINGS.devicePreset,
       backgroundColor: entry.settings?.backgroundColor ?? DEFAULT_PRESENTATION_SETTINGS.backgroundColor,
+      ...(typeof entry.settings?.width === 'number' ? { width: entry.settings.width } : {}),
+      ...(typeof entry.settings?.height === 'number' ? { height: entry.settings.height } : {}),
     },
   }
 }
