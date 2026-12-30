@@ -28,6 +28,12 @@ export function bootstrap(answerType?: string): string {
 }
 
 /**
+ * Obsidian's workers have Node's `module` but no `exports`. ELK's worker takes `module` to mean CommonJS and writes
+ * to `exports`, so it needs one to start.
+ */
+export const COMMONJS_EXPORTS = 'var exports = {};\n'
+
+/**
  * Stops a worker that does not start within `startMs`, or does not answer within `answerMs` of starting, and fires
  * its `error` event, as a worker that failed to load would.
  */

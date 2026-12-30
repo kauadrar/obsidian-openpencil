@@ -2,7 +2,7 @@
 // origin (spec 72). The behaviour is in elk-engine.ts.
 import ELK, { type ELK as Engine, type ElkNode } from 'elkjs/lib/elk-api.js'
 import workerUrl from 'elkjs/lib/elk-worker.min.js?url'
-import { bootstrap, guardWorker, workerBlobUrl } from './blob-worker.ts'
+import { bootstrap, COMMONJS_EXPORTS, guardWorker, workerBlobUrl } from './blob-worker.ts'
 import { createElkRunner } from './elk-engine.ts'
 
 /** A worker starts in well under this; the answer limit is far above what thousands of layers take. */
@@ -15,7 +15,7 @@ export const layoutWithElk = createElkRunner<ElkNode>({
   async startWorker() {
     // On Android the editor's files are blobs and its workers are refused; see android/blob-loader.ts.
     if ('__opMap' in globalThis) throw new Error('ELK workers are unavailable')
-    source ??= workerBlobUrl(workerUrl, bootstrap()).catch((error) => {
+    source ??= workerBlobUrl(workerUrl, bootstrap() + COMMONJS_EXPORTS).catch((error) => {
       source = null
       throw error
     })
