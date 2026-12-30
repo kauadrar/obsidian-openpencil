@@ -1,0 +1,47 @@
+// A tool error worded 'CODE: message' also states its code as a field, on the live and stdio servers: a JSON reply
+// gains `code`, and a bare text reply becomes {error: text, code}. Pure module, shared by both.
+import type { McpServer } from '@modelcontextprotocol/server'
+
+type Reply = { content?: Array<{ type: string; text?: string }>; isError?: boolean }
+type Callback = (...args: unknown[]) => Promise<Reply>
+
+const CODED_MESSAGE = /^([A-Z][A-Z0-9_]+):/
+
+function codeOf(message: unknown): string | undefined {
+  return typeof message === 'string' ? CODED_MESSAGE.exec(message)?.[1] : undefined
+}
+
+function parseObject(text: string): { error?: unknown; code?: unknown } | null {
+  if (!text.startsWith('{')) return null
+  try {
+    return JSON.parse(text) as { error?: unknown; code?: unknown }
+  } catch {
+    return null
+  }
+}
+
+function withErrorCode(reply: Reply): Reply {
+  const [first, ...rest] = reply.content ?? []
+  if (first?.type !== 'text' || !first.text) return reply
+  const parsed = parseObject(first.text)
+  // Bare text is an error only when the reply says so; a successful result may be any text.
+  const body = parsed ?? (reply.isError ? { error: first.text } : null)
+  const code = codeOf(body?.error)
+  if (!code || body?.code !== undefined) return reply
+  return { ...reply, content: [{ ...first, text: JSON.stringify({ ...body, code }) }, ...rest] }
+}
+
+/** Wraps `server.registerTool`, so every tool registered from here on replies with the `code` of its error. */
+export function addErrorCodes(server: McpServer): void {
+  const register = (server.registerTool as Function).bind(server)
+  server.registerTool = ((name: string, config: unknown, cb: Callback) =>
+    register(name, config, async (...args: unknown[]) => {
+      try {
+        return withErrorCode(await cb(...args))
+      } catch (err) {
+        // The SDK would reply with this message as bare text.
+        if (!(err instanceof Error) || !codeOf(err.message)) throw err
+        return withErrorCode({ content: [{ type: 'text', text: err.message }], isError: true })
+      }
+    })) as McpServer['registerTool']
+}

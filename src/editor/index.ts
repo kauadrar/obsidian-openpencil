@@ -56,6 +56,7 @@ import {
   missingGlyphsToExportWarnings,
 } from '../stdio/spec62/index.ts'
 import { LIST_RECENT_DOCUMENTS_SCHEMA, SAVE_DOCUMENT_SCHEMA, wrapSpec62ToolRegistration } from '../stdio/spec62/patch.ts'
+import { addErrorCodes } from '../mcp/error-code'
 import { applyTargetPage, coreToolArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 import {
   checkPdfInlineLimit,
@@ -503,6 +504,8 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
   installFontTool()
   installSpec62ToolPatches()
+  // Must run before any tool is registered.
+  addErrorCodes(mcpServer)
   const spec62Server = wrapSpec62ToolRegistration(mcpServer, sendRPC)
   const originalRegisterTool = spec62Server.registerTool.bind(spec62Server)
   const patchedServer = Object.create(spec62Server) as McpServer
@@ -1280,9 +1283,11 @@ export async function executeHeadlessTool(
       hint: 'Open the document in Obsidian, or call open_document first.',
     })
   } else if (command === 'export_image') {
+    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
     output = await runLiveExportImage(graph, figma, args, ctx?.writeExportFile)
     mutates = false
   } else if (command === 'export_pdf' && tool) {
+    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
     output = await runLiveExportPdf(figma, tool, args, ctx?.writeExportFile)
     mutates = false
   } else {
