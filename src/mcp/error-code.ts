@@ -26,6 +26,14 @@ function parseObject(text: string): { error?: unknown; code?: unknown } | null {
   }
 }
 
+const DETAIL_KEYS = ['document_id', 'hint', 'reason'] as const
+
+/** What a thrown error says beside its message: on the error itself, or in a prototype error's `details`. */
+export function detailsOf(err: Error): Record<string, unknown> {
+  const source = { ...(err as { details?: Record<string, unknown> }).details, ...err } as Record<string, unknown>
+  return Object.fromEntries(DETAIL_KEYS.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]))
+}
+
 function withErrorCode(reply: Reply): Reply {
   const [first, ...rest] = reply.content ?? []
   if (first?.type !== 'text' || !first.text) return reply
@@ -47,7 +55,8 @@ export function addErrorCodes(server: McpServer): void {
       } catch (err) {
         // The SDK would reply with this message as bare text.
         if (!(err instanceof Error) || !codeOf(err.message)) throw err
-        return withErrorCode({ content: [{ type: 'text', text: err.message }], isError: true })
+        const text = JSON.stringify({ error: err.message, ...detailsOf(err) })
+        return withErrorCode({ content: [{ type: 'text', text }], isError: true })
       }
     })) as McpServer['registerTool']
 }

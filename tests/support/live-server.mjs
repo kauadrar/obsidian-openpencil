@@ -9,6 +9,7 @@ import { createEditor } from '@open-pencil/core'
 import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { createMcpRpcSender } from '../../src/mcp/adapter.ts'
 import { loadTab } from '../../src/mcp/deferred-tab.ts'
+import { mcpError } from '../../src/mcp/errors.ts'
 import { McpServerController } from '../../src/mcp/server.ts'
 import { DocumentVersions } from '../../src/mcp/versions.ts'
 import { writeVaultExportFileAtomic } from '../../src/export/vault-write.ts'
@@ -136,6 +137,12 @@ export async function startLiveServer({ vault, activePath, openTab = false, defe
         const { output, mutates } = await mod.executeEditorTool(view, command, args, context)
         if (mutates) onMutated?.()
         return output
+      }
+      if (command.startsWith('prototype_')) {
+        throw mcpError('DOC_NOT_OPEN', `"${documentPath}" must be open in an OpenPencil tab to run "${command}"`, {
+          document_id: documentPath,
+          hint: 'Open the document in Obsidian, or call open_document first.',
+        })
       }
       if (!fs.existsSync(path.join(root, documentPath))) throw new Error(`Design file not found: ${documentPath}`)
       const { output, updatedBytes } = await mod.executeHeadlessTool(read(documentPath), 'fig', command, args, context)

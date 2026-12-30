@@ -30,6 +30,19 @@ async function checkFails(tool, { live }) {
   await json('update_node', { id: ids.label, text: '' })
   assert.equal((await json('get_node', { id: ids.label })).width, 0)
 
+  // Spec 68: emptying through set_text takes the bounds of '', the same ones update_node gives.
+  const size = async (id) => {
+    const { width, height } = await json('get_node', { id })
+    return { width, height }
+  }
+  const empty = await size(ids.label)
+  await json('set_text_properties', { id: ids.label, auto_resize: 'WIDTH_AND_HEIGHT' })
+  await json('set_text', { id: ids.label, text: 'B' })
+  assert.ok((await size(ids.label)).width > 0)
+  const reply = await json('set_text', { id: ids.label, text: '' })
+  assert.deepEqual(await size(ids.label), empty)
+  assert.deepEqual({ width: reply.width, height: reply.height }, empty)
+
   // Spec 68 R2: a native array gets the tool's JSON error.
   const batch = await json('batch_update', { operations: [] })
   assert.equal(batch.ok, false)
@@ -74,4 +87,54 @@ test('beta.9 live fails, stdio bin', async (t) => {
   t.after(() => stdio.stop())
   await stdio.initialize()
   await checkFails(stdio.tool, { live: false })
+})
+
+test('AC-64-06: prototype_audit is DOC_NOT_OPEN with a hint when closed; live and disk share one shape', async (t) => {
+  const { vault, bin } = await fixture()
+  fs.copyFileSync(path.join(vault, 'a.fig'), path.join(vault, 'closed.fig'))
+  const port = await freePort()
+  const offline = startBin(bin, port, ['--vault', vault])
+  t.after(() => offline.stop())
+  await offline.initialize()
+  const audit = async (client, document_id) => {
+    const reply = await client.tool('prototype_audit', { document_id })
+    return { isError: reply.isError, body: JSON.parse(reply.text) }
+  }
+
+  // 06b: plugin stopped. A missing file names both ways in.
+  const disk = await audit(offline, 'a.fig')
+  assert.equal(disk.body.source, 'disk')
+  assert.equal(disk.body.savedAt, fs.statSync(path.join(vault, 'a.fig')).mtime.toISOString())
+  const missing = await audit(offline, 'missing.fig')
+  assert.deepEqual([missing.isError, missing.body.code, missing.body.document_id], [true, 'DOC_NOT_OPEN', 'missing.fig'])
+  assert.match(missing.body.hint, /open_document.*saved design file/)
+  fs.writeFileSync(path.join(vault, 'corrupt.fig'), 'nope')
+  const corrupt = await audit(offline, 'corrupt.fig')
+  assert.deepEqual(
+    [corrupt.body.code, corrupt.body.document_id, corrupt.body.reason],
+    ['DOC_NOT_OPEN', 'corrupt.fig', 'PARSE_FAILED'],
+  )
+  assert.ok(corrupt.body.hint)
+
+  const server = await startLiveServer({ vault, activePath: 'a.fig', openTab: true, name: 'beta9-audit' })
+  t.after(() => server.stop())
+  const bridged = startBin(bin, server.port, ['--vault', vault])
+  t.after(() => bridged.stop())
+  await bridged.initialize()
+  for (const client of [server, bridged]) {
+    // 06a: closed document, plugin running.
+    const closed = await audit(client, 'closed.fig')
+    assert.deepEqual([closed.isError, closed.body.code, closed.body.document_id], [true, 'DOC_NOT_OPEN', 'closed.fig'])
+    assert.equal(closed.body.hint, 'Open the document in Obsidian, or call open_document first.')
+    // 06c: open document. savedAt belongs to the disk source only.
+    const live = await audit(client, 'a.fig')
+    assert.equal(live.body.source, 'live')
+    const { savedAt: _savedAt, ...shape } = disk.body
+    assert.deepEqual(live.body, { ...shape, source: 'live' })
+    // Spec 64 AC-09c over both routes to the plugin.
+    for (const scale of [0, 3.01]) {
+      const shot = await client.tool('prototype_present_screenshot', { document_id: 'a.fig', scale })
+      assert.equal(JSON.parse(shot.text).code, 'SCALE_OUT_OF_RANGE', shot.text)
+    }
+  }
 })

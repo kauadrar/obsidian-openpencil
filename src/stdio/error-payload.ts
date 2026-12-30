@@ -2,13 +2,19 @@
 // message of a thrown error only, which would drop `code` and the details of a plugin's or a core tool's error.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { McpServer } from '@modelcontextprotocol/server'
+import { detailsOf } from '../mcp/error-code.ts'
 
 type Reply = { content?: Array<{ type: string; text?: string }>; isError?: boolean }
 type PayloadError = Error & { payload: Record<string, unknown> }
 type Callback = (args: unknown, extra: unknown) => Promise<Reply>
 
-function hasPayload(err: unknown): err is PayloadError {
-  return err instanceof Error && typeof (err as Partial<PayloadError>).payload === 'object'
+/** The error with its payload: the reply it came from, else the details it was thrown with. */
+function withPayload(err: unknown): PayloadError | undefined {
+  if (!(err instanceof Error)) return undefined
+  if (typeof (err as Partial<PayloadError>).payload === 'object') return err as PayloadError
+  const details = detailsOf(err)
+  if (Object.keys(details).length === 0) return undefined
+  return Object.assign(err, { payload: { error: err.message, ...details } })
 }
 
 const payloadReply = (err: PayloadError): Reply => ({
@@ -37,7 +43,8 @@ export function keepErrorPayloads<Body>(
           const isBare = reply.isError && message !== undefined && (text === message || text === JSON.stringify({ error: message }))
           return isBare ? payloadReply(call.error!) : reply
         } catch (err) {
-          if (hasPayload(err)) return payloadReply(err)
+          const kept = withPayload(err)
+          if (kept) return payloadReply(kept)
           throw err
         }
       })
@@ -48,7 +55,8 @@ export function keepErrorPayloads<Body>(
       return await send(body)
     } catch (err) {
       const call = calls.getStore()
-      if (call && hasPayload(err)) call.error = err
+      const kept = withPayload(err)
+      if (call && kept) call.error = kept
       throw err
     }
   }

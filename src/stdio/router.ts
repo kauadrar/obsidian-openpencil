@@ -54,6 +54,19 @@ export interface RouterDeps {
   sleep?: (ms: number) => Promise<void>
 }
 
+/** prototype_audit answers a document it cannot read from disk as not open, naming both ways in (Spec 64 §6). */
+function readForTool(deps: RouterDeps, tool: string, document: unknown): { file: string; data: Uint8Array } {
+  try {
+    return deps.vault.readDocumentFile(document)
+  } catch (err) {
+    if (tool !== 'prototype_audit' || !(err instanceof Error) || !err.message.startsWith('Design file not found')) throw err
+    throw mcpError('DOC_NOT_OPEN', err.message, {
+      document_id: typeof document === 'string' ? document : null,
+      hint: 'Open the document in Obsidian, or call open_document first. With Obsidian closed, name a saved design file in the vault.',
+    })
+  }
+}
+
 export interface LiveStateTracker {
   lastLiveAt: number | null
   recordLive: (nowMs?: number) => void
@@ -400,13 +413,14 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
   // Serialize per-document read-modify-write operations by normalized path so parallel calls never lose updates.
   return await withDocumentLock(deps.vault, document, async () => {
-    const { file, data } = deps.vault.readDocumentFile(document)
+    const { file, data } = readForTool(deps, tool, document)
     const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
     const { base_version, ...toolArgs } = args
     const key = `${deps.vault.lockScope}/${file}`
     const version = diskVersions.current(key, sha256(data))
     checkBaseVersion(base_version, version, file)
-    const result = await deps.executeTool(data, ext, tool, toolArgs, file)
+    // prototype_audit echoes its document, which reads as the plugin's does: as named, not the path on this disk.
+    const result = await deps.executeTool(data, ext, tool, toolArgs, tool === 'prototype_audit' ? String(document) : file)
     let output = failedOutput(result.output)
     if (result.updatedBytes) {
       deps.vault.writeDocumentFile(file, result.updatedBytes)

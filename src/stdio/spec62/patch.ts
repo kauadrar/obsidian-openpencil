@@ -25,6 +25,7 @@ import {
 } from './tools.ts'
 
 const PATCHED = Symbol.for('openpencil.spec62ToolPatches')
+const TEXT_WRITE_TOOLS = new Set(['set_text', 'set_text_properties', 'set_font', 'set_text_range'])
 
 function patchAnalyzeSpacing(): void {
   const tool = ALL_TOOLS.find((entry) => entry.name === 'analyze_spacing')
@@ -139,6 +140,21 @@ function patchUpdateNode(): void {
   ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
 }
 
+/** Core writes text and font without applying measured bounds, notably a zero width for '' (Spec 68 R1). */
+function patchTextWrites(): void {
+  for (const tool of ALL_TOOLS) {
+    if (!TEXT_WRITE_TOOLS.has(tool.name) || (tool as unknown as Record<symbol, unknown>)[PATCHED]) continue
+    const execute = tool.execute.bind(tool)
+    tool.execute = async (figma, args) => {
+      const output = await execute(figma, args)
+      if (!output || typeof output !== 'object' || 'error' in output || typeof args.id !== 'string') return output
+      const bounds = safeRecomputeTextBounds(figma, args.id)
+      return bounds ? { ...(output as Record<string, unknown>), ...bounds } : output
+    }
+    ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
+  }
+}
+
 /** export_svg and get_jsx replace an existing file only when asked, as export_image does (Spec 69 R2). */
 function patchTextOutputOverwrite(): void {
   for (const tool of ALL_TOOLS) {
@@ -158,6 +174,7 @@ export function installSpec62ToolPatches(): void {
   patchQueryNodes()
   patchLint()
   patchUpdateNode()
+  patchTextWrites()
   patchTextOutputOverwrite()
   installSpec64NodeScrollPatches()
 }

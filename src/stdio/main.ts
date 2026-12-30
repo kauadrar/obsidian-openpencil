@@ -2,7 +2,7 @@
 // OpenPencil tools, routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and
 // never sends an auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
 import { statSync } from 'node:fs'
-import { join } from 'node:path'
+import { resolve } from 'node:path'
 import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, linkedOutsideVault, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
@@ -82,7 +82,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
       let savedAt: string | undefined
       if (tool === 'prototype_audit' && documentPath) {
         try {
-          savedAt = statSync(join(vaultRoot, documentPath)).mtime.toISOString()
+          savedAt = statSync(resolve(vaultRoot, documentPath)).mtime.toISOString()
         } catch {
           savedAt = undefined
         }
