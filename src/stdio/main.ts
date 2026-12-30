@@ -12,6 +12,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
+import { installSpec62ToolPatches, registerSpec62McpTools } from './spec62/index.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   // The font tool's description and its installed-font listing (spec 49). Installed before registration, since
   // `tools/list` reads the descriptions once, at registration time.
   installFontTool()
+  installSpec62ToolPatches()
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk.
@@ -133,6 +135,7 @@ async function main(): Promise<void> {
   registerTransactionMcpTools(server, callDocTool)
   registerTokensMcpTools(server, callDocTool)
   registerComponentMcpTools(server, callDocTool)
+  registerSpec62McpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

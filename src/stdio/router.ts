@@ -132,8 +132,23 @@ export function coreOutput(mcp: unknown): unknown {
   const blocks = Array.isArray(reply.content) ? reply.content : []
   if (blocks.length === 0) throw new Error('The plugin returned no result for this tool')
   if (reply.isError) throw new Error(pluginErrorText(blocks[0].text))
+  // registerTools sends one image block per result; forward any companion warnings JSON block if present (spec 62).
   const image = blocks.find((b) => b.type === 'image' && typeof b.data === 'string')
-  if (image) return { mimeType: image.mimeType, base64: image.data, byteLength: Buffer.byteLength(image.data as string, 'base64') }
+  if (image) {
+    const base = { mimeType: image.mimeType, base64: image.data, byteLength: Buffer.byteLength(image.data as string, 'base64') }
+    const textBlock = blocks.find((b) => b.type === 'text' && typeof b.text === 'string')
+    if (textBlock?.text) {
+      try {
+        const parsed = JSON.parse(textBlock.text) as { warnings?: unknown }
+        if (Array.isArray(parsed.warnings) && parsed.warnings.length > 0) {
+          return { ...base, warnings: parsed.warnings }
+        }
+      } catch {
+        // Ignore non-JSON companion text blocks.
+      }
+    }
+    return base
+  }
   const text = blocks[0].text ?? ''
   try {
     return JSON.parse(text)
@@ -212,8 +227,21 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
           source: 'disk',
         })),
       }
-    case 'list_recent_documents':
-      return { files: vault.listRecentFiles() }
+    case 'list_recent_documents': {
+      const files = vault.listRecentFiles()
+      const filter = args.document_id ?? args.path
+      if (typeof filter === 'string' && filter.trim()) {
+        const target = filter.trim()
+        const match = files.find((f) => f.path === target || f.name === target)
+        if (!match) {
+          throw new Error(
+            `NOT_FOUND: Recent document '${target}' not found. Call list_recent_documents with no arguments to see recent files.`,
+          )
+        }
+        return { files: [match] }
+      }
+      return { files }
+    }
     case 'create_document': {
       const requested = String(args.path ?? args.name ?? args.file ?? '')
       if (requested.toLowerCase().endsWith('.pen')) throw new Error(PEN_CREATE_REFUSAL)
