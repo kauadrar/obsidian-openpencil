@@ -84,6 +84,31 @@ export const OPEN_CLOSED_MESSAGE =
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** Per-VaultOps, per-document promise chains so concurrent disk read-modify-write calls never lose updates. */
+const diskLocksByVault = new WeakMap<VaultOps, Map<string, Promise<void>>>()
+
+async function withDocumentLock<T>(vault: VaultOps, key: string, fn: () => Promise<T>): Promise<T> {
+  let queues = diskLocksByVault.get(vault)
+  if (!queues) {
+    queues = new Map()
+    diskLocksByVault.set(vault, queues)
+  }
+  const prev = queues.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => gate)
+  queues.set(key, tail)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (queues.get(key) === tail) queues.delete(key)
+  }
+}
+
 /** Splits an RPC body into the tool, its arguments and the resolved target (R4). */
 function unwrap(body: Record<string, unknown>): {
   command: string
@@ -326,6 +351,13 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
       const reply = await callLiveWithRetry(deps, port, command, args, isWrite, tracker, now)
       return { ok: true, result: appResult(reply) }
     }
+    if (command === 'save_document') {
+      const lockKey = typeof document === 'string' && document.trim() ? document.trim() : '__default__'
+      return await withDocumentLock(deps.vault, lockKey, async () => ({
+        ok: true,
+        result: await documentCommand(deps, command, args, document),
+      }))
+    }
     return { ok: true, result: await documentCommand(deps, command, args, document) }
   }
 
@@ -339,10 +371,14 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   if (route.kind === 'unavailable') throw new Error(route.message)
 
   // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
-  const { file, data } = deps.vault.readDocumentFile(document)
-  const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const result = await deps.executeTool(data, ext, tool, args, file)
-  const output = failedOutput(result.output)
-  if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
-  return { ok: true, result: output }
+  // Serialize per-document read-modify-write operations so parallel calls sharing this vault never lose updates.
+  const lockKey = typeof document === 'string' && document.trim() ? document.trim() : '__default__'
+  return await withDocumentLock(deps.vault, lockKey, async () => {
+    const { file, data } = deps.vault.readDocumentFile(document)
+    const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
+    const result = await deps.executeTool(data, ext, tool, args, file)
+    const output = failedOutput(result.output)
+    if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
+    return { ok: true, result: output }
+  })
 }

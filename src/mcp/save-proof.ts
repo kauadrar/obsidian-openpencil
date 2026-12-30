@@ -3,6 +3,7 @@
 import { unzipSync } from 'fflate'
 
 export interface SaveProof {
+  ok: true
   saved: true
   path: string
   document_id: string
@@ -14,6 +15,7 @@ export interface SaveProof {
   nodeCount: number | null
   pageCount: number | null
   savedAt: string
+  saved_at: string
   noOp?: boolean
   note?: string
 }
@@ -71,7 +73,9 @@ export async function buildSaveProof(opts: {
     nodeCount = counts.nodeCount
     pageCount = counts.pageCount
   }
+  const savedAt = opts.savedAt ?? new Date().toISOString()
   return {
+    ok: true,
     saved: true,
     path: opts.path,
     document_id: opts.path,
@@ -82,7 +86,8 @@ export async function buildSaveProof(opts: {
     zipValid,
     nodeCount,
     pageCount,
-    savedAt: opts.savedAt ?? new Date().toISOString(),
+    savedAt,
+    saved_at: savedAt,
     ...(opts.noOp !== undefined ? { noOp: opts.noOp } : {}),
     ...(opts.note !== undefined ? { note: opts.note } : {}),
   }

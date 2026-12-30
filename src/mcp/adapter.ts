@@ -116,7 +116,12 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         const proof = await host.saveDocument(path)
         const target = buildTargetMetadata(path, resolved.pageId, 'named')
         if (proof && typeof proof === 'object') {
-          result = { ...proof, target }
+          result = {
+            ...proof,
+            ok: true,
+            saved_at: proof.saved_at ?? proof.savedAt,
+            target,
+          }
         } else {
           result = { saved: true, path, document_id: path, target }
         }
