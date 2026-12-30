@@ -398,7 +398,7 @@ export function resolveExportPath(
 }
 
 /**
- * The path guard for a writer outside the export tools (documents, tool outputs): `resolveExportPath`, with a refusal
+ * The export guard for a tool output outside the export tools: `resolveExportPath`, with a refusal
  * that carries its reply payload, so stdio keeps `code` on the error.
  */
 export function resolveWriteTarget(inputPath: string, allowedRoots: readonly string[]): string {
@@ -408,11 +408,6 @@ export function resolveWriteTarget(inputPath: string, allowedRoots: readonly str
     if (err instanceof ExportError) throw Object.assign(err, { payload: err.toPayload() })
     throw err
   }
-}
-
-/** The same guard for a file inside the vault, whatever links lead to the vault itself. */
-export function resolveVaultWriteTarget(vaultRoot: string, inputPath: string): string {
-  return resolveWriteTarget(inputPath, [realpathSync(vaultRoot)])
 }
 
 /**

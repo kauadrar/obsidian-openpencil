@@ -395,8 +395,8 @@ export default class OpenPencilPlugin extends Plugin {
         }
         const root = Platform.isDesktopApp ? vaultBase(this) : null
         if (root) {
-          const { resolveVaultWriteTarget } = await import('./stdio/export-paths')
-          resolveVaultWriteTarget(root, normalized)
+          const { documentWriteTarget } = await import('./stdio/vault-files')
+          documentWriteTarget(root, normalized)
         }
         const mod = await this.loadEditor()
         const bytes = await mod.createEmptyDesignBytes('fig')

@@ -1,4 +1,5 @@
-// Spec 69 R2: every stdio writer that takes a path refuses `.obsidian/`, `.git/`, links and paths outside the roots.
+// Spec 69 R2: every stdio writer that takes a path refuses `.obsidian/` and `.git/`. Exports also refuse links and
+// paths outside the roots; design documents follow links.
 // Through the spawned bin, with Obsidian closed (the disk route). Needs `npm run build:stdio` first.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -73,30 +74,62 @@ for (const [name, ext, extra] of textTools) {
   })
 }
 
-test('create_document refuses .obsidian/, .git/ and links', async () => {
-  for (const target of ['.obsidian/new.fig', '.GIT/new.fig']) {
-    refused(await bin.tool('create_document', { path: target }), 'PATH_OUTSIDE_EXPORT_ROOTS', at(target))
-  }
-  fs.symlinkSync(at('.git'), at('docs-link'))
-  const reply = await bin.tool('create_document', { path: 'docs-link/new.fig' })
-  assert.equal(reply.isError, true, reply.text)
-  assert.equal(fs.existsSync(at('.git', 'new.fig')), false)
+/** A link at `vault/name` to `target`; returns a check that it is still the same link. */
+function link(target, name) {
+  fs.symlinkSync(target, at(name))
+  return () => assert.equal(fs.readlinkSync(at(name)), target, name)
+}
+
+const edit = (document_id) => bin.tool('update_node', { document_id, id: frame, name: 'Changed' })
+
+test('create_document and disk edits work through a linked folder inside the vault', async () => {
+  fs.mkdirSync(at('shared'))
+  const stillLinked = link(at('shared'), 'designs')
+  const created = await bin.tool('create_document', { path: 'designs/new.fig' })
+  assert.equal(created.isError, false, created.text)
+  fs.copyFileSync(at('screen.fig'), at('shared', 'copy.fig'))
+  const reply = await edit('designs/copy.fig')
+  assert.equal(reply.isError, false, reply.text)
+  assert.notDeepEqual(fs.readFileSync(at('shared', 'copy.fig')), fs.readFileSync(at('screen.fig')))
+  stillLinked()
 })
 
-test('an edit on disk does not write a design in .obsidian/ or behind a link', async () => {
+test('disk edits follow a linked folder or file that leads outside the vault', async () => {
+  const folder = path.join(outside, 'team')
+  fs.mkdirSync(folder)
+  const inFolder = path.join(folder, 'a.fig')
+  const leaf = path.join(outside, 'leaf.fig')
+  fs.copyFileSync(at('screen.fig'), inFolder)
+  fs.copyFileSync(at('screen.fig'), leaf)
+  const folderLinked = link(folder, 'team')
+  const leafLinked = link(leaf, 'leaf.fig')
+  for (const [document, real] of [['team/a.fig', inFolder], ['leaf.fig', leaf]]) {
+    const reply = await edit(document)
+    assert.equal(reply.isError, false, reply.text)
+    assert.notDeepEqual(fs.readFileSync(real), fs.readFileSync(at('screen.fig')), document)
+  }
+  folderLinked()
+  leafLinked()
+  assert.deepEqual(fs.readdirSync(folder), ['a.fig'])
+})
+
+test('create_document and disk edits refuse .obsidian/ and .git/, named or reached through a link', async () => {
   const hidden = at('.obsidian', 'hidden.fig')
-  const real = path.join(outside, 'real.fig')
+  const inGit = at('.git', 'hidden.fig')
   fs.copyFileSync(at('screen.fig'), hidden)
-  fs.copyFileSync(at('screen.fig'), real)
-  fs.symlinkSync(real, at('linked.fig'))
+  fs.copyFileSync(at('screen.fig'), inGit)
+  link(at('.obsidian'), 'config')
+  link(inGit, 'sneaky.fig')
+  link(at('.git', 'dangling.fig'), 'later.fig')
   const bytes = fs.readFileSync(at('screen.fig'))
-  const edit = (document_id) => bin.tool('update_node', { document_id, id: frame, name: 'Changed' })
-  refused(await edit('.obsidian/hidden.fig'), 'PATH_OUTSIDE_EXPORT_ROOTS')
-  refused(await edit('linked.fig'), 'PATH_SYMLINK_REFUSED')
+  for (const document of ['.obsidian/hidden.fig', '.GIT/hidden.fig', 'config/hidden.fig', 'sneaky.fig']) {
+    refused(await edit(document), 'PATH_OUTSIDE_EXPORT_ROOTS')
+  }
+  for (const target of ['.obsidian/new.fig', '.GIT/new.fig', 'config/new.fig', 'later.fig']) {
+    refused(await bin.tool('create_document', { path: target }), 'PATH_OUTSIDE_EXPORT_ROOTS', at(target), at('.git', 'dangling.fig'))
+  }
   assert.deepEqual(fs.readFileSync(hidden), bytes)
-  assert.deepEqual(fs.readFileSync(real), bytes)
-  const ok = await edit('screen.fig')
-  assert.equal(ok.isError, false, ok.text)
+  assert.deepEqual(fs.readFileSync(inGit), bytes)
 })
 
 test('verify_screens does not write its report through a link', async () => {
