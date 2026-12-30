@@ -10,7 +10,7 @@ import { mkdir, open, readFile, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { systemFontFiles } from './host-font-files.ts'
-import { facesInFile, readFontHeader, type HostFace } from './host-fonts.ts'
+import { collectionOffsets, extractFace, facesInFile, readFontHeader, type HostFace } from './host-fonts.ts'
 
 export interface SystemFontScan {
   faces: HostFace[]
@@ -20,17 +20,29 @@ export interface SystemFontScan {
   files: Array<{ path: string; size: number }>
 }
 
-/** Reads one font file's metadata by path. */
-async function headerOf(path: string, size: number) {
+type Read = (target: Uint8Array, offset: number) => Promise<number>
+
+/** Runs `use` with positional reads of the file at `path`. */
+async function withFile<T>(path: string, use: (read: Read) => Promise<T>): Promise<T> {
   const handle = await open(path, 'r')
   try {
-    return await readFontHeader(async (target, offset) => {
-      const { bytesRead } = await handle.read(target, 0, target.length, offset)
-      return bytesRead
-    }, size)
+    return await use(async (target, offset) => (await handle.read(target, 0, target.length, offset)).bytesRead)
   } finally {
     await handle.close()
   }
+}
+
+/** The faces one font file holds, from their metadata tables: each face of a collection, else the file's own. */
+async function facesOf(path: string, size: number): Promise<HostFace[]> {
+  return withFile(path, async (read) => {
+    const offsets = await collectionOffsets(read, size)
+    const faces: HostFace[] = []
+    for (const [index, offset] of (offsets ?? [0]).entries()) {
+      const font = await readFontHeader(read, size, offset)
+      if (font) faces.push(...facesInFile(font, offsets ? `${path}#${index}` : path))
+    }
+    return faces
+  })
 }
 
 /** Every face the installed font files name, reading only their metadata tables. */
@@ -51,10 +63,10 @@ export async function readSystemFonts(): Promise<SystemFontScan> {
       continue // a file that vanished is skipped, not fatal
     }
     try {
-      const font = await headerOf(path, size)
-      if (!font) continue
+      const found = await facesOf(path, size)
+      // Every listed file counts, faces or not: the cache is checked against all the font files on disk.
       seen.push({ path, size })
-      faces.push(...facesInFile(font, path))
+      faces.push(...found)
     } catch {
       continue // one unreadable file does not stop the listing
     }
@@ -64,12 +76,12 @@ export async function readSystemFonts(): Promise<SystemFontScan> {
 
 /** The cache's shape: the faces, and the files they came from, so a changed font folder invalidates it. */
 interface FontCache {
-  version: 1
+  version: 2
   files: Array<{ path: string; size: number }>
   faces: HostFace[]
 }
 
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 
 /** The cache file for this user's listing. Written beside the plugin's other data, not in the vault. */
 export function fontCachePath(): string {
@@ -150,9 +162,15 @@ export function filesKey(files: Array<{ path: string; size: number }>): string {
   return createHash('sha1').update(files.map((f) => `${f.path}:${f.size}`).join('\n')).digest('hex').slice(0, 12)
 }
 
-/** Reads one font file for the renderer, by path. */
+/** Reads one font for the renderer: a file by its path, or one face of a collection by `path#index`. */
 export async function readFontFile(path: string): Promise<ArrayBuffer | null> {
   try {
+    const face = /^(.*\.ttc)#(\d+)$/i.exec(path)
+    if (face) {
+      const [, file, index] = face
+      const { size } = await stat(file)
+      return await withFile(file, (read) => extractFace(read, size, Number(index)))
+    }
     const bytes = await readFile(path)
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
   } catch {

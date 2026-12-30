@@ -42,6 +42,7 @@ import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { provideEditor } from '@open-pencil/vue'
 import type { OpenPencilSettings } from '../settings'
+import { prepareGraphFonts } from '@open-pencil/core/text'
 import { installHostFonts } from '../host-font-install.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
@@ -287,6 +288,12 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
   // A design file offers no board tools (sticky, shape, connector) and no Comment (out of scope):
   // restricting the tool state also drops their keys, not just their toolbar buttons.
   editor.setHostRestrictions({ tools: new Set(DESIGN_TOOLS) })
+  // The page on screen may have been prepared before the installed fonts arrived, with no font for its CJK text.
+  void Promise.resolve(fonts).then(async () => {
+    const shown = editor.graph.getNode(editor.state.currentPageId)
+    if (shown && (await prepareGraphFonts(editor.graph, shown.childIds)).changed) editor.requestRender()
+  }).catch((e: unknown) => console.warn('[openpencil] could not load the fonts of the page', e))
+
   // On mobile the document is read-only: the core refuses every edit, from menus, shortcuts and API calls alike.
   if (opts.previewOnly) {
     editor.setHostRestrictions(MOBILE_RESTRICTIONS)
