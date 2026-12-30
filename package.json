@@ -17,6 +17,7 @@
     "check:icons": "node scripts/check-icon-section.mjs",
     "check:paste": "node scripts/check-paste-extras.mjs",
     "check:present": "node --experimental-strip-types scripts/check-present.mjs",
+    "check:arrange": "node scripts/check-arrange.mjs",
     "check:marquee": "node scripts/check-marquee-fonts.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:stdio": "node scripts/build-stdio.mjs"

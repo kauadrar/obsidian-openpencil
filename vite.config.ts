@@ -23,6 +23,30 @@ function replaceSdkModule(fileName: string, replacement: string): Plugin {
 }
 
 /**
+ * Runs auto arrange on the main thread. OpenPencil starts ELK in a Web Worker loaded from this bundle's folder,
+ * which Obsidian serves from another origin than the page, and unlike the SDK's other workers it has no fallback,
+ * so every Arrange command failed. Without a worker factory the SDK uses ELK's bundled build instead.
+ * The build stops if the SDK no longer reads this way.
+ */
+function elkOnMainThread(): Plugin {
+  const factory = /createElkLayout\(typeof Worker === "undefined" \? null : \(\) => new Worker\([^;]*\);/
+  let replaced = false
+  return {
+    name: 'openpencil-elk-on-main-thread',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').endsWith('/@open-pencil/core/dist/layout/arrange/elk.js')) return null
+      if (!factory.test(code)) this.error('ELK worker factory not found in @open-pencil/core; check elkOnMainThread')
+      replaced = true
+      return { code: code.replace(factory, 'createElkLayout(null);'), map: null }
+    },
+    buildEnd(error) {
+      if (!error && !replaced) this.error('@open-pencil/core layout/arrange/elk.js was not built; check elkOnMainThread')
+    },
+  }
+}
+
+/**
  * Vite writes the components' scoped styles into a separate `assets/style-*.css` file, and nothing loads that
  * file in Obsidian: the plugin imports only `editor.js`, and the plugin's own styles.css holds the shell's look.
  * So every scoped block (the Variables dialog, the batch rename dialog, the layout guides) went unstyled at
@@ -64,6 +88,7 @@ export default defineConfig({
   base: './',
   plugins: [
     replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
+    elkOnMainThread(),
     vue(),
     openPencil({ inject: false }),
     inlineComponentStyles(),
