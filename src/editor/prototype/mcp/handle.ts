@@ -44,6 +44,7 @@ import {
   requireTopLevelFrame,
   resolvePageId,
   TAP_TRIGGERS,
+  deletedReferenceReason,
   referencedTokenIds,
   validateAction,
   validateAnimationWithIgnored,
@@ -975,6 +976,17 @@ async function dispatchPrototypeCommand(
       const mode = normalizeEnumInput(args.mode) === 'APPEND' ? 'append' : 'replace'
       const dryRun = args.dryRun === true
 
+      // A link to a deleted variable or collection is not copied to another layer; it stays on the source.
+      const copyable: PrototypeInteraction[] = []
+      const notCopied: Array<{ nodeId: string; interactionId: string; reason: string }> = []
+      for (const ix of sourceInteractions) {
+        const reason = deletedReferenceReason(editor.graph, ix.action)
+        if (reason) notCopied.push({ nodeId: sourceNode.id, interactionId: ix.id, reason })
+        else copyable.push(ix)
+      }
+      // With every source link skipped there is nothing to put in place of a target's own, so none is written.
+      const nothingToCopy = copyable.length === 0 && notCopied.length > 0
+
       // Spec 64 §2: targetScope as string[] (strict descendants matching matchBy: "name" | "type").
       if (args.targetScope === undefined || args.targetScope === null) {
         protoError('INVALID_INPUT', 'targetScope is required')
@@ -1037,6 +1049,7 @@ async function dispatchPrototypeCommand(
         let created = 0
         let replaced = 0
         for (const targetNodeId of matchedIds) {
+          if (nothingToCopy && !optionalIx) break
           const existing = readNodeInteractions(editor.graph, targetNodeId)
           let clones: PrototypeInteraction[]
           if (optionalIx) {
@@ -1046,7 +1059,7 @@ async function dispatchPrototypeCommand(
             const { animation } = validateAnimationWithIgnored(optionalIx.animation, DEFAULT_ANIMATION)
             clones = [{ id: makeId('ix'), trigger, action, animation }]
           } else {
-            clones = sourceInteractions.map(cloneInteractionWithNewId)
+            clones = copyable.map(cloneInteractionWithNewId)
           }
           const next = mode === 'append' ? [...existing, ...clones] : clones
           writes.push({ nodeId: targetNodeId, next })
@@ -1066,14 +1079,15 @@ async function dispatchPrototypeCommand(
           )
         }
 
+        const allSkipped = optionalIx ? skippedReasons : [...skippedReasons, ...notCopied]
         return {
           output: withDocPath(
             {
               matched: matchedIds.length,
               candidateIds: matchedIds,
-              propagatedTo: matchedIds.length,
-              skipped: skippedReasons.length,
-              skippedReasons,
+              propagatedTo: nothingToCopy && !optionalIx ? 0 : matchedIds.length,
+              skipped: allSkipped.length,
+              skippedReasons: allSkipped,
               created,
               replaced,
               dryRun,
@@ -1137,13 +1151,14 @@ async function dispatchPrototypeCommand(
       let replaced = 0
 
       for (const rootId of targetRoots) {
+        if (nothingToCopy) break
         if (matchBy === 'nodeId') {
           if (isRootFrame(editor.graph, rootId)) {
             skipped.push({ instanceId: rootId, reason: 'ROOT_CONTAINER' })
             continue
           }
           const existing = readNodeInteractions(editor.graph, rootId)
-          const clones = sourceInteractions.map(cloneInteractionWithNewId)
+          const clones = copyable.map(cloneInteractionWithNewId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
           writes.push({ nodeId: rootId, next })
           propagatedTo++
@@ -1162,7 +1177,7 @@ async function dispatchPrototypeCommand(
         }
         const targetNodeId = matches[0]
         const existing = readNodeInteractions(editor.graph, targetNodeId)
-        const clones = sourceInteractions.map(cloneInteractionWithNewId)
+        const clones = copyable.map(cloneInteractionWithNewId)
         const next = mode === 'append' ? [...existing, ...clones] : clones
         writes.push({ nodeId: targetNodeId, next })
         propagatedTo++
@@ -1187,8 +1202,8 @@ async function dispatchPrototypeCommand(
           {
             matched: propagatedTo,
             propagatedTo,
-            skipped,
-            skippedReasons: skipped.map((s) => ({ nodeId: s.instanceId, reason: s.reason })),
+            skipped: [...skipped, ...notCopied.map(({ nodeId, ...rest }) => ({ instanceId: nodeId, ...rest }))],
+            skippedReasons: [...skipped.map((s) => ({ nodeId: s.instanceId, reason: s.reason })), ...notCopied],
             created,
             replaced,
             dryRun,

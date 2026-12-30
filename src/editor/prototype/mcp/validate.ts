@@ -447,12 +447,44 @@ function checkVariableValueType(variableType: string, value: unknown): boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
 }
 
-/** The variable and collection ids a stored action already names, which an edit may keep after they are deleted. */
-export function referencedTokenIds(action: PrototypeAction, ids = new Set<string>()): Set<string> {
-  if (action.variable) ids.add(action.variable.variableId)
-  if (action.collectionId) ids.add(action.collectionId)
-  for (const sub of [...(action.ifActions ?? []), ...(action.elseActions ?? [])]) referencedTokenIds(sub, ids)
-  return ids
+/** The variables and collections an action names, its CONDITIONAL branches included. */
+function tokenReferences(action: PrototypeAction): Array<{ kind: 'variable' | 'collection'; id: string }> {
+  const own = [
+    ...(action.variable ? [{ kind: 'variable' as const, id: action.variable.variableId }] : []),
+    ...(action.condition ? [{ kind: 'variable' as const, id: action.condition.variableId }] : []),
+    ...(action.collectionId ? [{ kind: 'collection' as const, id: action.collectionId }] : []),
+  ]
+  return [...own, ...[...(action.ifActions ?? []), ...(action.elseActions ?? [])].flatMap(tokenReferences)]
+}
+
+/** The ids a stored action already names, which an edit may keep after they are deleted. */
+export function referencedTokenIds(action: PrototypeAction): Set<string> {
+  return new Set(tokenReferences(action).map((ref) => ref.id))
+}
+
+/** A variable is deleted on its own or with its collection; either way only old bindings still reach it. */
+function isDeletedVariable(graph: SceneGraph, id: string): boolean {
+  const variable = graph.variables.get(id)
+  return Boolean(variable && (variable.deleted || graph.variableCollections.get(variable.collectionId)?.deleted))
+}
+
+/** Why an action cannot be copied: it names a variable or collection the document no longer has. */
+export function deletedReferenceReason(graph: SceneGraph, action: PrototypeAction): 'DELETED_VARIABLE' | 'DELETED_COLLECTION' | null {
+  for (const { kind, id } of tokenReferences(action)) {
+    if (kind === 'variable' && (!graph.variables.has(id) || isDeletedVariable(graph, id))) return 'DELETED_VARIABLE'
+    const collection = kind === 'collection' ? graph.variableCollections.get(id) : null
+    if (kind === 'collection' && (!collection || collection.deleted)) return 'DELETED_COLLECTION'
+  }
+  return null
+}
+
+/** Refuses new wiring to a variable that is missing or deleted; an id the stored action already has stays. */
+function requireWirableVariable(graph: SceneGraph, id: string, keptIds: ReadonlySet<string>): void {
+  if (keptIds.has(id)) return
+  if (isDeletedVariable(graph, id)) {
+    protoError('VARIABLE_NOT_FOUND', `variable "${id}" was deleted; use a variable that is still in the document`)
+  }
+  if (!graph.variables.has(id)) protoError('VARIABLE_NOT_FOUND', `no variable with id "${id}"`)
 }
 
 export function validateAction(
@@ -523,15 +555,8 @@ export function validateAction(
     if (typeof variableId !== 'string' || !variableId) {
       protoError('INVALID_ACTION', 'SET_VARIABLE requires variable.variableId')
     }
+    requireWirableVariable(graph, variableId, keptIds)
     const variable = graph.variables.get(variableId)
-    const kept = keptIds.has(variableId)
-    const deleted = variable && (variable.deleted || graph.variableCollections.get(variable.collectionId)?.deleted)
-    if (deleted && !kept) {
-      protoError('VARIABLE_NOT_FOUND', `variable "${variableId}" was deleted; use a variable that is still in the document`)
-    }
-    if (!variable && !kept) {
-      protoError('VARIABLE_NOT_FOUND', `no variable with id "${variableId}"`)
-    }
     if (variable && !checkVariableValueType(variable.type, value)) {
       protoError(
         'TYPE_MISMATCH',
@@ -596,6 +621,7 @@ export function validateAction(
     if (!Array.isArray(rawElse)) {
       protoError('INVALID_ACTION', 'CONDITIONAL elseActions must be an array')
     }
+    requireWirableVariable(graph, variableId, keptIds)
     action.condition = {
       variableId,
       operator: normOp as ConditionOperator,

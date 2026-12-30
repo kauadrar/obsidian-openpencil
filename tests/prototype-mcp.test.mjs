@@ -1283,3 +1283,62 @@ test('wiring refuses a deleted variable or collection, and a stored one stays re
   await run('prototype_update_interaction', { interactionId: onVariable, action: { variable: { variableId: flag.id, value: false } } })
   assert.equal(readNodeInteractions(graph, btn.id)[0].action.variable.value, false)
 })
+
+test('a CONDITIONAL condition needs a live variable, and a stored one stays editable', async () => {
+  const { editor, graph, btn } = makeRichEditor()
+  const run = (cmd, args) => executePrototypeMcpCommand(editor, cmd, args)
+  const theme = graph.createCollection('Theme')
+  const flag = graph.createVariable('flag', 'BOOLEAN', theme.id, false)
+  const when = (variableId) => ({
+    type: 'CONDITIONAL', condition: { variableId, operator: 'EQ', value: true }, ifActions: [{ type: 'BACK' }],
+  })
+  const add = (action) => run('prototype_add_interaction', { sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action })
+  await assert.rejects(add(when('missing')), { code: 'VARIABLE_NOT_FOUND', message: /no variable with id/ })
+  await assert.rejects(add({ type: 'CONDITIONAL', condition: { variableId: flag.id, operator: 'EQ', value: true }, ifActions: [when('missing')] }),
+    { code: 'VARIABLE_NOT_FOUND' })
+  const stored = (await add(when(flag.id))).output.id
+  graph.deleteVariable(flag.id)
+  await assert.rejects(add(when(flag.id)), { code: 'VARIABLE_NOT_FOUND', message: /was deleted/ })
+  await run('prototype_update_interaction', { interactionId: stored, action: { elseActions: [{ type: 'BACK' }] } })
+  assert.equal(readNodeInteractions(graph, btn.id)[0].action.elseActions.length, 1)
+})
+
+test('propagate skips links to deleted variables and collections, and says why', async () => {
+  const { editor, graph, f1, btn } = makeRichEditor()
+  const run = (cmd, args) => executePrototypeMcpCommand(editor, cmd, args)
+  const theme = graph.createCollection('Theme')
+  theme.modes.push({ modeId: 'dark', name: 'Dark' })
+  const other = graph.createCollection('Other')
+  const flag = graph.createVariable('flag', 'BOOLEAN', other.id, false)
+  const add = async (sourceNodeId, action) =>
+    (await run('prototype_add_interaction', { sourceNodeId, trigger: { type: 'ON_CLICK' }, action })).output.id
+  const holder = graph.createNode('FRAME', f1.id, { name: 'Holder', width: 100, height: 100 })
+  const twin = graph.createNode('RECTANGLE', holder.id, { name: btn.name })
+  const own = await add(twin.id, { type: 'CLOSE_OVERLAY' })
+  const onVariable = await add(btn.id, { type: 'SET_VARIABLE', variable: { variableId: flag.id, value: true } })
+  const onMode = await add(btn.id, { type: 'SET_VARIABLE_MODE', collectionId: theme.id, modeId: 'dark' })
+  graph.deleteVariable(flag.id)
+  graph.deleteCollection(theme.id)
+  const reasons = [
+    { nodeId: btn.id, interactionId: onVariable, reason: 'DELETED_VARIABLE' },
+    { nodeId: btn.id, interactionId: onMode, reason: 'DELETED_COLLECTION' },
+  ]
+  const forms = [{ targetScope: [holder.id] }, { targetScope: { nodeIds: [twin.id] }, matchBy: 'nodeId' }]
+
+  // Nothing left to copy: the target keeps its own link.
+  for (const form of forms) {
+    const none = (await run('prototype_propagate_interactions', { sourceNodeId: btn.id, ...form })).output
+    assert.deepEqual(none.skippedReasons.filter((r) => r.interactionId), reasons)
+    assert.deepEqual([none.created, none.replaced, none.propagatedTo], [0, 0, 0])
+    assert.deepEqual(readNodeInteractions(graph, twin.id).map((ix) => ix.id), [own])
+  }
+
+  await add(btn.id, { type: 'BACK' })
+  for (const form of forms) {
+    const some = (await run('prototype_propagate_interactions', { sourceNodeId: btn.id, ...form })).output
+    assert.equal(some.created, 1)
+    assert.deepEqual(some.skippedReasons.filter((r) => r.interactionId), reasons)
+    assert.deepEqual(readNodeInteractions(graph, twin.id).map((ix) => ix.action.type), ['BACK'])
+  }
+  assert.equal(readNodeInteractions(graph, btn.id).length, 3)
+})
