@@ -191,7 +191,7 @@ test('resolveAliases maps aliases and rejects conflicting canonical/alias values
 
   const sp = resolveAliases('analyze_spacing', { id: '1:5', gridSize: 4 })
   assert.equal(sp.ok, true)
-  assert.deepEqual(sp.args, { root_id: '1:5', grid: 4 })
+  assert.deepEqual(sp.args, { id: '1:5', grid: 4 })
 
   const spConflict = resolveAliases('analyze_spacing', { grid: 4, gridSize: 8 })
   assert.equal(spConflict.ok, false)
@@ -257,13 +257,13 @@ test('analyzeSpacingScoped walks only requested subtree and handles errors', () 
   ])
   const figma = { currentPage: page, getNodeById: (id) => byId.get(id) ?? null }
 
-  const res = analyzeSpacingScoped(figma, { id: '1:2', gridSize: 4 })
+  const res = analyzeSpacingScoped(figma, { root_id: '1:2', gridSize: 4 })
   assert.equal('error' in res, false)
   assert.equal(res.totalNodes, 2)
   assert.equal(res.gridSize, 4)
   assert.deepEqual(res.scope, { id: '1:2', name: 'Card', type: 'FRAME' })
-  assert.deepEqual(res.gaps, [{ value: 3.6, count: 1, onGrid: false }])
-  assert.deepEqual(res.paddings, [{ value: 12, count: 4, onGrid: true }])
+  assert.deepEqual(res.gaps, [{ value: 3.6, count: 1, boundCount: 0, onGrid: false }])
+  assert.deepEqual(res.paddings, [{ value: 12, count: 4, boundCount: 0, onGrid: true }])
 
   const missing = analyzeSpacingScoped(figma, { root_id: 'missing' })
   assert.equal(missing.code, 'NODE_NOT_FOUND')

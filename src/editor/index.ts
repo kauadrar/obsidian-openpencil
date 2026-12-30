@@ -43,7 +43,15 @@ import type { OpenPencilSettings } from '../settings'
 import { installHostFonts } from '../host-font-install.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
-import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, executeSpec62Command, registerSpec62McpTools } from '../stdio/spec62/index.ts'
+import {
+  installSpec62ToolPatches,
+  isSpec62McpCommand,
+  isSpec62MutatingCommand,
+  isUnifiedPrimaryCommand,
+  executeSpec62Command,
+  registerSpec62McpTools,
+  wrapSpec62ToolRegistration,
+} from '../stdio/spec62/index.ts'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
@@ -500,7 +508,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
     })
   }) as McpServer['registerTool']
 
-  registerTools(patchedServer, {
+  registerTools(wrapSpec62ToolRegistration(patchedServer, sendRPC), {
     policy: {
       disabledTools: [...ENHANCED_CORE_TOKEN_TOOLS],
       allowEval: false,
@@ -665,7 +673,7 @@ export async function executeEditorTool(
         return { output: probe.output, mutates: probe.mutates }
       }
     }
-    if (isSpec62McpCommand(command)) {
+    if (isSpec62McpCommand(command) || isUnifiedPrimaryCommand(command)) {
       const figma = new FigmaAPI(editor.graph)
       wireExportImage(figma, editor.graph)
       const mutates = isSpec62MutatingCommand(command)
@@ -791,7 +799,7 @@ export async function executeHeadlessTool(
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const isTokenTool = isTokensMcpCommand(command)
   const isComponentTool = isComponentMcpCommand(command)
-  const isSpec62 = isSpec62McpCommand(command)
+  const isSpec62 = isSpec62McpCommand(command) || isUnifiedPrimaryCommand(command)
   const tool = isTokenTool || isComponentTool || isSpec62 ? undefined : CORE_TOOLS_BY_NAME.get(command)
   if (!isTokenTool && !isComponentTool && !isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   installFontTool()
@@ -849,8 +857,23 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    output = await executeSpec62Command(figma, command, args)
-    mutates = isSpec62MutatingCommand(command)
+    const rawOut = await executeSpec62Command(figma, command, args)
+    const docKey = ctx?.docKey ?? graph
+    const isNotFound =
+      rawOut !== null &&
+      typeof rawOut === 'object' &&
+      'code' in rawOut &&
+      (rawOut as { code?: unknown }).code === 'NODE_NOT_FOUND'
+    const hit = isNotFound ? findReplacedIdInArgs(docKey, args) : null
+    output = hit
+      ? {
+          code: 'NODE_ID_REPLACED',
+          error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+          oldId: hit.oldId,
+          newId: hit.newId,
+        }
+      : rawOut
+    mutates = isSpec62MutatingCommand(command) && !hit
   } else {
     const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)

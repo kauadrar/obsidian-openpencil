@@ -1,4 +1,5 @@
-// Spec 62 Item 7: Compact `get_node` mode (`compact: true` / `fields`).
+// Spec 62 Item 7 & Spec 68 R3: Compact `get_node` mode (`compact: true` / `fields`) with
+// `strokeWeight` / `stroke_weight` whitelist support.
 import { suggestClosestNames } from './args.ts'
 
 export const DERIVED_GEOMETRY_KEYS: ReadonlySet<string> = new Set([
@@ -22,12 +23,19 @@ export const DEFAULT_NODE_VALUES: Readonly<Record<string, unknown>> = {
 
 const ALWAYS_KEEP_KEYS: ReadonlySet<string> = new Set(['id', 'name', 'type', 'parent'])
 
+const NO_STROKE_WEIGHT_TYPES: ReadonlySet<string> = new Set(['GROUP', 'DOCUMENT', 'PAGE'])
+
+const FIELD_ALIASES: Readonly<Record<string, string>> = {
+  stroke_weight: 'strokeWeight',
+}
+
 export interface CompactNodeOptions {
   compact?: boolean
   fields?: readonly string[]
 }
 
 export interface UnknownFieldError {
+  ok: false
   code: 'UNKNOWN_FIELD'
   error: string
   field: string
@@ -63,6 +71,16 @@ function stripCompact(value: Record<string, unknown>): Record<string, unknown> {
   return out
 }
 
+function resolveStrokeWeight(node: Record<string, unknown>): number | null {
+  if (typeof node.type === 'string' && NO_STROKE_WEIGHT_TYPES.has(node.type)) {
+    return null
+  }
+  if (typeof node.strokeWeight === 'number' && Number.isFinite(node.strokeWeight)) {
+    return node.strokeWeight
+  }
+  return null
+}
+
 /**
  * Applies `compact` and/or `fields` filtering to a serialized `get_node` result.
  * When neither option is supplied, returns the original object untouched.
@@ -76,18 +94,24 @@ export function compactNodeResult(
     return node
   }
 
-  // Validate requested field names against the full node keys before compacting removes defaults.
+  // Build allowed whitelist: all keys on the node plus `strokeWeight` (always accepted).
+  const allowedSet = new Set<string>(Object.keys(node))
+  allowedSet.add('strokeWeight')
+  const allowedKeys = [...allowedSet].sort()
+
   if (fields && fields.length > 0) {
-    const knownKeys = Object.keys(node)
-    const knownSet = new Set(knownKeys)
-    for (const field of fields) {
-      if (!knownSet.has(field)) {
-        const suggestions = suggestClosestNames(field, knownKeys, 2)
+    for (const rawField of fields) {
+      const field = FIELD_ALIASES[rawField] ?? rawField
+      if (!allowedSet.has(field)) {
+        const suggestions = suggestClosestNames(field, allowedKeys, 2)
         const hint = suggestions.length > 0 ? ` Did you mean '${suggestions[0]}'?` : ''
+        const allowedList = allowedKeys.join(', ')
+        const full = `Unknown field '${rawField}'.${hint} Allowed: ${allowedList}`
         return {
+          ok: false,
           code: 'UNKNOWN_FIELD',
-          error: `Unknown field '${field}'.${hint}`,
-          field,
+          error: full.length > 200 ? full.slice(0, 197) + '...' : full,
+          field: rawField,
           suggestions,
         }
       }
@@ -102,7 +126,12 @@ export function compactNodeResult(
     if (key in base) out[key] = base[key]
     else if (key in node) out[key] = node[key]
   }
-  for (const field of fields) {
+  for (const rawField of fields) {
+    const field = FIELD_ALIASES[rawField] ?? rawField
+    if (field === 'strokeWeight') {
+      out.strokeWeight = resolveStrokeWeight(node)
+      continue
+    }
     if (field in base) out[field] = base[field]
     else if (field in node && !compact) out[field] = node[field]
   }

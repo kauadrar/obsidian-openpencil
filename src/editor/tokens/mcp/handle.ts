@@ -4,7 +4,8 @@ import type { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS, type ToolDef } from '@open-pencil/core/tools'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { execBatchBindVariables, execBindVariablesByValue } from './bind.ts'
-import { computeColorsCoverage, computeSpacingCoverage, execListCollections } from './coverage.ts'
+import { computeColorsCoverage, execListCollections } from './coverage.ts'
+import { analyzeSpacingScoped } from '../../../stdio/spec62/args.ts'
 import { isMobileReadOnly, readOnlyRefusal, tokenError } from './errors.ts'
 import {
   execCreateCollection,
@@ -168,8 +169,10 @@ export async function executeTokensTool(
     case 'list_collections':
       return execListCollections(graph)
     case 'analyze_spacing': {
-      const gridSize = typeof args.grid === 'number' && args.grid > 0 ? args.grid : 8
-      return computeSpacingCoverage(graph, pageId, gridSize)
+      return analyzeSpacingScoped(figma, {
+        ...args,
+        page_id: typeof args.page_id === 'string' ? args.page_id : pageId,
+      })
     }
     case 'analyze_colors':
       return computeColorsCoverage(graph, pageId, {

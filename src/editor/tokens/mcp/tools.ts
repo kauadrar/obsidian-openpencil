@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import { VARIABLE_TYPES } from '@open-pencil/scene-graph'
 import * as v from 'valibot'
+import { ANALYZE_SPACING_DESCRIPTION, ANALYZE_SPACING_SCHEMA } from '../../../stdio/spec62/tools.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -205,12 +206,8 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
   {
     name: 'analyze_spacing',
     mutates: false,
-    description:
-      'Analyze spacing values (gaps, paddings) and radii across the current page with grid compliance and variable binding coverage (boundCount, boundNodes, unboundNodes).',
-    schema: v.strictObject({
-      ...commonDocArgs,
-      grid: v.optional(v.number()),
-    }),
+    description: ANALYZE_SPACING_DESCRIPTION,
+    schema: ANALYZE_SPACING_SCHEMA,
   },
   {
     name: 'analyze_colors',

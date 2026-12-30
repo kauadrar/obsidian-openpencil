@@ -1,5 +1,6 @@
-// Spec 62 additive MCP tools and command dispatcher for plugin-side wrappers that cannot
-// alter `@open-pencil/mcp`'s `strictObject` schemas without an upstream bump.
+// Spec 62 & Spec 68: Unified MCP tool definitions, shared schemas, and command dispatcher.
+// Each `spec62_<name>` alias shares the exact same schema object reference and handler as its
+// canonical primary name (`batch_update`, `find_nodes`, `get_node`, `analyze_spacing`).
 import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
@@ -14,7 +15,54 @@ const commonDocArgs = {
   document_id: v.optional(v.string()),
   path: v.optional(v.string()),
   page_id: v.optional(v.string()),
+  agent_name: v.optional(v.string()),
 }
+
+export const BATCH_UPDATE_SCHEMA = v.strictObject({
+  ...commonDocArgs,
+  operations: v.string(),
+})
+
+export const FIND_NODES_SCHEMA = v.strictObject({
+  ...commonDocArgs,
+  name: v.optional(v.string()),
+  name_match: v.optional(v.picklist(['auto', 'substring', 'glob', 'exact'])),
+  type: v.optional(v.string()),
+  root_id: v.optional(v.string()),
+  rootFrameId: v.optional(v.string()),
+  parent_id: v.optional(v.string()),
+  parentId: v.optional(v.string()),
+  limit: v.optional(v.number()),
+  offset: v.optional(v.number()),
+})
+
+export const GET_NODE_SCHEMA = v.strictObject({
+  ...commonDocArgs,
+  id: v.string(),
+  depth: v.optional(v.number()),
+  compact: v.optional(v.boolean()),
+  fields: v.optional(v.array(v.string())),
+})
+
+export const ANALYZE_SPACING_SCHEMA = v.strictObject({
+  ...commonDocArgs,
+  id: v.optional(v.string()),
+  root_id: v.optional(v.string()),
+  grid: v.optional(v.number()),
+  gridSize: v.optional(v.number()),
+})
+
+export const BATCH_UPDATE_DESCRIPTION =
+  'Extended atomic batch_update supporting fills (Paint objects or hex strings), strokes, stroke_weight, clips_content/clipsContent, effects, font ({family?, style?, size?, weight?}), text (with auto-resize bounds recompute), and corner_radii in addition to layout props.'
+
+export const FIND_NODES_DESCRIPTION =
+  'Find nodes with glob matching (*Top bar*), subtree/direct-child scoping (root_id/rootFrameId, parent_id/parentId), parent_id/parentId/rootFrameId on each match, and pagination (total, returned, offset, truncated, nextOffset).'
+
+export const GET_NODE_DESCRIPTION =
+  'Get node properties by id with optional compact mode (strips null/empty values, derived geometry, and defaults) and fields whitelist (including strokeWeight/stroke_weight).'
+
+export const ANALYZE_SPACING_DESCRIPTION =
+  'Analyze spacing values (gaps, paddings), radii, and numeric variable binding coverage across the active page, a single node (id), or a subtree (root_id). Supports grid/gridSize aliases and 2-decimal rounding.'
 
 export interface Spec62ToolDef {
   name: string
@@ -26,44 +74,21 @@ export interface Spec62ToolDef {
 export const SPEC62_MCP_TOOLS: readonly Spec62ToolDef[] = [
   {
     name: 'spec62_batch_update',
-    description:
-      'Extended atomic batch_update supporting fills, strokes, stroke_weight, clips_content/clipsContent, effects, font, text, and per-corner radii (corner_radii) in addition to existing layout props.',
+    description: `Deprecated alias of batch_update. Identical behavior. ${BATCH_UPDATE_DESCRIPTION}`,
     mutates: true,
-    schema: v.strictObject({
-      ...commonDocArgs,
-      operations: v.string(),
-    }),
+    schema: BATCH_UPDATE_SCHEMA,
   },
   {
     name: 'spec62_find_nodes',
-    description:
-      'Enhanced find_nodes with glob matching (*Top bar*), subtree/direct-child scoping (root_id/rootFrameId, parent_id/parentId), parent_id/parentId/rootFrameId on each match, and pagination (total, returned, offset, truncated, nextOffset).',
+    description: `Deprecated alias of find_nodes. Identical behavior. ${FIND_NODES_DESCRIPTION}`,
     mutates: false,
-    schema: v.strictObject({
-      ...commonDocArgs,
-      name: v.optional(v.string()),
-      name_match: v.optional(v.picklist(['auto', 'substring', 'glob', 'exact'])),
-      type: v.optional(v.string()),
-      root_id: v.optional(v.string()),
-      rootFrameId: v.optional(v.string()),
-      parent_id: v.optional(v.string()),
-      parentId: v.optional(v.string()),
-      limit: v.optional(v.number()),
-      offset: v.optional(v.number()),
-    }),
+    schema: FIND_NODES_SCHEMA,
   },
   {
     name: 'spec62_get_node',
-    description:
-      'get_node with optional compact mode (strips null/empty values, derived geometry, and defaults) and fields whitelist.',
+    description: `Deprecated alias of get_node. Identical behavior. ${GET_NODE_DESCRIPTION}`,
     mutates: false,
-    schema: v.strictObject({
-      ...commonDocArgs,
-      id: v.string(),
-      depth: v.optional(v.number()),
-      compact: v.optional(v.boolean()),
-      fields: v.optional(v.array(v.string())),
-    }),
+    schema: GET_NODE_SCHEMA,
   },
   {
     name: 'spec62_resize_reflow',
@@ -81,16 +106,9 @@ export const SPEC62_MCP_TOOLS: readonly Spec62ToolDef[] = [
   },
   {
     name: 'spec62_analyze_spacing',
-    description:
-      'Subtree-scoped analyze_spacing supporting root_id/id and grid/gridSize aliases, with 2-decimal rounding for float32 noise.',
+    description: `Deprecated alias of analyze_spacing. Identical behavior. ${ANALYZE_SPACING_DESCRIPTION}`,
     mutates: false,
-    schema: v.strictObject({
-      ...commonDocArgs,
-      root_id: v.optional(v.string()),
-      id: v.optional(v.string()),
-      grid: v.optional(v.number()),
-      gridSize: v.optional(v.number()),
-    }),
+    schema: ANALYZE_SPACING_SCHEMA,
   },
   {
     name: 'spec62_check_glyphs',
@@ -107,12 +125,24 @@ export const SPEC62_MCP_TOOLS: readonly Spec62ToolDef[] = [
 
 const SPEC62_TOOL_MAP = new Map<string, Spec62ToolDef>(SPEC62_MCP_TOOLS.map((t) => [t.name, t]))
 
+export const UNIFIED_PRIMARY_TO_SPEC62: Readonly<Record<string, string>> = {
+  batch_update: 'spec62_batch_update',
+  find_nodes: 'spec62_find_nodes',
+  get_node: 'spec62_get_node',
+  analyze_spacing: 'spec62_analyze_spacing',
+}
+
+export function isUnifiedPrimaryCommand(command: string): boolean {
+  return command in UNIFIED_PRIMARY_TO_SPEC62
+}
+
 export function isSpec62McpCommand(command: string): boolean {
   return SPEC62_TOOL_MAP.has(command)
 }
 
 export function isSpec62MutatingCommand(command: string): boolean {
-  return SPEC62_TOOL_MAP.get(command)?.mutates ?? false
+  const canonical = UNIFIED_PRIMARY_TO_SPEC62[command] ?? command
+  return SPEC62_TOOL_MAP.get(canonical)?.mutates ?? false
 }
 
 export async function executeSpec62Command(
@@ -121,6 +151,7 @@ export async function executeSpec62Command(
   args: Record<string, unknown>,
   options?: { readOnlyPlatform?: boolean },
 ): Promise<unknown> {
+  const canonical = UNIFIED_PRIMARY_TO_SPEC62[command] ?? command
   const api = figma as {
     currentPage: any
     getNodeById: (id: string) => any
@@ -128,13 +159,28 @@ export async function executeSpec62Command(
     loadFontAsync?: (fontName: { family: string; style: string }) => Promise<void>
   }
 
-  switch (command) {
-    case 'spec62_batch_update':
-      return applyExtendedBatch(
-        api as BatchFigmaLike,
-        typeof args.operations === 'string' ? args.operations : '[]',
-        options,
-      )
+  switch (canonical) {
+    case 'spec62_batch_update': {
+      if (typeof args.operations !== 'string') {
+        return {
+          ok: false,
+          code: 'INVALID_ARGUMENT',
+          error: 'operations must be a JSON array string.',
+          applied: 0,
+          field: 'operations',
+          errors: [
+            {
+              index: 0,
+              node_id: null,
+              field: 'operations',
+              code: 'INVALID_ARGUMENT',
+              error: 'operations must be a JSON array string.',
+            },
+          ],
+        }
+      }
+      return applyExtendedBatch(api as BatchFigmaLike, args.operations, options)
+    }
 
     case 'spec62_find_nodes':
       return findNodesEnhanced(api, args as FindNodesEnhancedArgs)
@@ -142,7 +188,7 @@ export async function executeSpec62Command(
     case 'spec62_get_node': {
       const id = String(args.id ?? '')
       const node = api.getNodeByIdAsync ? await api.getNodeByIdAsync(id) : api.getNodeById(id)
-      if (!node) return { code: 'NODE_NOT_FOUND', error: `Node not found: ${id}` }
+      if (!node) return { ok: false, code: 'NODE_NOT_FOUND', error: `Node not found: ${id}` }
       const depth = typeof args.depth === 'number' ? args.depth : undefined
       const serialized =
         typeof node.toJSON === 'function'

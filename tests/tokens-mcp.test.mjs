@@ -427,9 +427,10 @@ test('P1-B: analyze_spacing, analyze_colors, and list_collections report binding
   assert.equal(g16.count, 2)
   assert.equal(g16.boundCount, 1)
   assert.equal(g16.onGrid, true)
-  const r8 = spacing.radii.find((r) => r.value === 8)
-  assert.equal(r8.boundCount, 1)
-  assert.equal(r8.onGrid, true)
+  assert.deepEqual(spacing.radii.values, [8, 12])
+  assert.equal(spacing.radii.bound, 1)
+  assert.equal(spacing.radii.unbound, 1)
+  assert.equal(spacing.radii.coverage_pct, 50)
 
   const colors = await run('analyze_colors', {})
   assert.equal(colors.boundNodes, 1)
