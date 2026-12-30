@@ -26,6 +26,7 @@ import {
 } from '../editor/components/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
 import { liveReachable } from './bridge'
+import { keepErrorPayloads } from './error-payload'
 import { routeTool } from './route'
 import { createLiveStateTracker, routeRpc, type RouterDeps } from './router'
 import { callLive } from './session'
@@ -154,7 +155,8 @@ async function main(): Promise<void> {
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk. export_image & export_pdf are wrapped
   // with Spec 63 scale disclosure, safe path writes, and inline PDF guard.
-  const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
+  // Must run before any tool is registered: it keeps `code` and details on the error replies.
+  const sendRPC = keepErrorPayloads(server, (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body))
   const wrappedServer = wrapSpec62ToolRegistration(wrapExportToolRegistration(server, spec63Ctx), sendRPC)
   const origWrapRegister = wrappedServer.registerTool.bind(wrappedServer)
   const stdioServerForCore = Object.create(wrappedServer) as McpServer

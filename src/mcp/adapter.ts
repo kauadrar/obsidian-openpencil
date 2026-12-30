@@ -1,6 +1,6 @@
 import { mcpError } from './errors.ts'
 import type { SaveProof } from './save-proof.ts'
-import { buildTargetMetadata, resolveTarget, targetArgs, type TargetMetadata } from './target.ts'
+import { attachTarget, buildTargetMetadata, resolveTarget, targetArgs } from './target.ts'
 import { filterRecentDocuments } from './page-target.ts'
 
 export type RPCSender = (body: Record<string, unknown>) => Promise<unknown>
@@ -63,13 +63,6 @@ function asString(value: unknown, field: string): string {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
-}
-
-function attachTarget(result: unknown, target: TargetMetadata): unknown {
-  if (result && typeof result === 'object' && !Array.isArray(result) && !('target' in result)) {
-    return { ...(result as Record<string, unknown>), target }
-  }
-  return result
 }
 
 export function createMcpRpcSender(host: McpHost): RPCSender {

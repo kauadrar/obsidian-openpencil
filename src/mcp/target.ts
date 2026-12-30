@@ -85,3 +85,11 @@ export function buildTargetMetadata(
     source,
   }
 }
+
+/** A tool's object result with the target it ran on, unless it already names one. Anything else is returned as is. */
+export function attachTarget(result: unknown, target: TargetMetadata): unknown {
+  if (result && typeof result === 'object' && !Array.isArray(result) && !('target' in result)) {
+    return { ...(result as Record<string, unknown>), target }
+  }
+  return result
+}

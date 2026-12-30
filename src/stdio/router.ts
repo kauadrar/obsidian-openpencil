@@ -8,7 +8,7 @@ import { RECENT_LIVE_WINDOW_MS } from './route.ts'
 import type { RecentFile } from './vault-files'
 import { isRetryableReadError, isRetryableWriteError, mcpError, parseMcpErrorCode } from '../mcp/errors.ts'
 import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
-import { resolveTarget, targetArgs } from '../mcp/target.ts'
+import { attachTarget, buildTargetMetadata, resolveTarget, targetArgs, type TargetSource } from '../mcp/target.ts'
 import { filterRecentDocuments } from '../mcp/page-target.ts'
 
 // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
@@ -122,8 +122,9 @@ function unwrap(body: Record<string, unknown>): {
   command: string
   tool: string
   args: Record<string, unknown>
-  document: unknown
-  pageId?: unknown
+  document: string | undefined
+  pageId: string | undefined
+  source: TargetSource
 } {
   const command = typeof body.command === 'string' ? body.command : ''
   const outer = (body.args ?? {}) as Record<string, unknown>
@@ -138,11 +139,12 @@ function unwrap(body: Record<string, unknown>): {
       tool: String(outer.name ?? ''),
       args,
       document: resolved.documentPath,
-      pageId: args.page_id ?? resolved.pageId,
+      pageId: resolved.pageId,
+      source: resolved.source,
     }
   }
   const resolved = resolveTarget(targetArgs(command, outer))
-  return { command, tool: command, args: outer, document: resolved.documentPath, pageId: outer.page_id ?? resolved.pageId }
+  return { command, tool: command, args: outer, document: resolved.documentPath, pageId: resolved.pageId, source: resolved.source }
 }
 
 /**
@@ -152,7 +154,7 @@ function unwrap(body: Record<string, unknown>): {
 export function appResult(mcp: unknown): unknown {
   const reply = (mcp ?? {}) as { isError?: boolean; content?: Array<{ text?: string }> }
   const text = reply.content?.[0]?.text ?? ''
-  if (reply.isError) throw new Error(text || 'Plugin error')
+  if (reply.isError) throw pluginError(text)
   try {
     return JSON.parse(text)
   } catch {
@@ -167,7 +169,7 @@ export function coreOutput(mcp: unknown): unknown {
   const reply = (mcp ?? {}) as { isError?: boolean; content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }> }
   const blocks = Array.isArray(reply.content) ? reply.content : []
   if (blocks.length === 0) throw new Error('The plugin returned no result for this tool')
-  if (reply.isError) throw new Error(pluginErrorText(blocks[0].text))
+  if (reply.isError) throw pluginError(blocks[0].text)
   // registerTools sends one image block per result; forward companion metadata JSON block if present (spec 62 / spec 69).
   const image = blocks.find((b) => b.type === 'image' && typeof b.data === 'string')
   if (image) {
@@ -224,16 +226,23 @@ export function failedOutput(output: unknown): unknown {
   return output
 }
 
-/** The message in a plugin error reply: its JSON `error` field when it has one, else the text itself. */
-function pluginErrorText(text: string | undefined): string {
-  if (!text) return 'Plugin error'
+/**
+ * A plugin error reply as a thrown error. A JSON reply is kept whole as `payload`, so `code` and the details beside
+ * the message reach the client (see error-payload.ts).
+ */
+function pluginError(text: string | undefined): Error & { code?: string; payload?: Record<string, unknown> } {
+  let payload: Record<string, unknown> | undefined
   try {
-    const parsed = JSON.parse(text) as { error?: unknown }
-    if (typeof parsed.error === 'string' && parsed.error) return parsed.error
+    const parsed = JSON.parse(text ?? '') as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>
   } catch {
     // Not JSON: the text is the message.
   }
-  return text
+  const message = [payload?.error, payload?.message, text].find((m): m is string => typeof m === 'string' && m !== '')
+  const err = new Error(message ?? 'Plugin error') as Error & { code?: string; payload?: Record<string, unknown> }
+  if (payload) err.payload = payload
+  if (typeof payload?.code === 'string') err.code = payload.code
+  return err
 }
 
 /** Executes a live call with bounded retry/backoff (reads retry on EDITOR_NOT_MOUNTED/EDITOR_BUSY/TIMEOUT; TIMEOUT capped at 1 retry; writes never retry on TIMEOUT). */
@@ -320,7 +329,7 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
 
 /** One RPC from the tool layer. */
 export async function routeRpc(deps: RouterDeps, port: number, body: Record<string, unknown>): Promise<unknown> {
-  const { command, tool, args, document } = unwrap(body)
+  const { command, tool, args, document, pageId, source } = unwrap(body)
   const now = deps.now ?? (() => Date.now())
   const tracker = deps.liveness ?? createLiveStateTracker(now)
 
@@ -359,13 +368,15 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
       const reply = await callLiveWithRetry(deps, port, command, args, isWrite, tracker, now)
       return { ok: true, result: appResult(reply) }
     }
-    if (command === 'save_document') {
-      return await withDocumentLock(deps.vault, document, async () => ({
-        ok: true,
-        result: await documentCommand(deps, command, args, document),
-      }))
+    // On disk the reply names its target as the plugin's does: save and close act on a named document.
+    const onDisk = async () => {
+      const result = await documentCommand(deps, command, args, document)
+      if (command !== 'save_document' && command !== 'close_document') return { ok: true, result }
+      const target = buildTargetMetadata(document, pageId, 'named')
+      // The SDK's close_document reads the target beside the result.
+      return { ok: true, result: attachTarget(result, target), target }
     }
-    return { ok: true, result: await documentCommand(deps, command, args, document) }
+    return command === 'save_document' ? await withDocumentLock(deps.vault, document, onDisk) : await onDisk()
   }
 
   const route = deps.routeTool(tool, live, recentlyLive)
@@ -385,6 +396,6 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
     const result = await deps.executeTool(data, ext, tool, args, file)
     const output = failedOutput(result.output)
     if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
-    return { ok: true, result: output }
+    return { ok: true, result: attachTarget(output, buildTargetMetadata(document, pageId, source)) }
   })
 }

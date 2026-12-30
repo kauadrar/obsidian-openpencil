@@ -46,11 +46,11 @@ async function checkSwitched(client, id) {
   assert.match((await client.tool('get_page_tree', { document_id: OTHER })).text, /Frame 2/)
 }
 
-/** get_page_tree with `page_id` reads that page (Spec 65 R4); a live reply also reports it as the target. */
+/** get_page_tree with `page_id` reads that page and reports it as the target (Spec 65 R4), live and on disk. */
 async function checkPageTree(client, id, document = { document_id: OTHER }) {
   const tree = await client.tool('get_page_tree', { ...document, page_id: id, max_depth: 1 })
   const { target } = json(tree)
-  if (target) assert.equal(target.page_id, id)
+  assert.deepEqual(target, { document_id: OTHER, page_id: id, source: 'named' })
   assert.match(tree.text, /Frame 2/)
   assert.doesNotMatch(tree.text, /Frame 1/)
 }
@@ -149,8 +149,7 @@ test('export_svg and get_jsx with path while Obsidian runs name the two ways tha
     for (const client of [server, stdio]) {
       for (const [tool, file, nodes] of [['export_svg', 'a.svg', { ids: ['0:3'] }], ['get_jsx', 'a.jsx', { id: '0:3' }]]) {
         const out = await client.tool(tool, { document_id: ACTIVE, ...nodes, path: file })
-        // stdio passes a live tool error on as its text alone.
-        if (client === server) assert.match(out.text, /PATH_WRITE_UNAVAILABLE/, out.text)
+        assert.equal(JSON.parse(out.text).code, 'PATH_WRITE_UNAVAILABLE', out.text)
         assert.match(out.text, /Omit path, or use the stdio MCP server with Obsidian closed\./)
         assert.ok(!fs.existsSync(path.join(vault, file)))
       }

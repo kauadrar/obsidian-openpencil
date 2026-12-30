@@ -24,6 +24,8 @@ import { ExportError } from '../export/error.ts'
 import { createNodeBatchIo, readImageHeaderSize, resolveExportPath, writeExportFile } from './export-paths'
 import { renderedSize } from './export-image.ts'
 import { loadHeadlessDocument } from './headless'
+import { applyTargetPage } from '../mcp/page-target.ts'
+import { attachTarget, buildTargetMetadata, resolveTarget } from '../mcp/target.ts'
 import { readDocumentFile } from './vault-files'
 
 const DEFAULT_INLINE_MAX_EDGE = 1280
@@ -85,6 +87,23 @@ function mcpJson(payload: Record<string, unknown>) {
   }
 }
 
+/** A successful disk reply with its target in the JSON block, as a live reply carries it. */
+function withDiskTarget<T extends { content: Array<{ type: string; text?: string }>; isError?: boolean }>(
+  reply: T,
+  document: unknown,
+  pageId?: unknown,
+): T {
+  if (reply.isError) return reply
+  const { documentPath, source, ...page } = resolveTarget({ document_id: document, page_id: pageId })
+  const target = buildTargetMetadata(documentPath, page.pageId, source)
+  const content = reply.content.map((block) =>
+    block.type === 'text' && block.text
+      ? { ...block, text: JSON.stringify(attachTarget(JSON.parse(block.text), target)) }
+      : block,
+  )
+  return { ...reply, content }
+}
+
 export interface Spec63ToolContext {
   vaultRoot: string
   allowedRoots: readonly string[]
@@ -130,7 +149,7 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
             }
             return await cb(args, extra)
           }
-          return await runDiskExportImage(ctx, args)
+          return withDiskTarget(await runDiskExportImage(ctx, args), args.document_id, args.page_id)
         } catch (err) {
           return errorToMcp(err)
         }
@@ -151,7 +170,7 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
             }
             return await cb(args, extra)
           }
-          return await runDiskExportPdf(ctx, args)
+          return withDiskTarget(await runDiskExportPdf(ctx, args), args.document_id, args.page_id)
         } catch (err) {
           return errorToMcp(err)
         }
@@ -264,6 +283,7 @@ async function runDiskExportImage(ctx: Spec63ToolContext, args: Record<string, u
   const { file, data: fileBytes } = readDocumentFile(ctx.vaultRoot, docId)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
   const { graph, figma } = await loadHeadlessDocument(fileBytes, ext)
+  applyTargetPage(graph, figma, args, { documentId: docId })
 
   const requestedIds = Array.isArray(args.ids) && args.ids.length > 0 ? args.ids.map(String) : null
   const ids = requestedIds ?? figma.currentPage.children.map((n) => n.id)
@@ -415,7 +435,8 @@ async function runDiskExportPdf(ctx: Spec63ToolContext, args: Record<string, unk
 
   const { file, data: fileBytes } = readDocumentFile(ctx.vaultRoot, docId)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const { figma } = await loadHeadlessDocument(fileBytes, ext)
+  const { graph, figma } = await loadHeadlessDocument(fileBytes, ext)
+  applyTargetPage(graph, figma, args, { documentId: docId })
 
   const coreArgs: Record<string, unknown> = {}
   if (args.ids !== undefined) coreArgs.ids = args.ids
@@ -503,7 +524,8 @@ export function registerExportAndVerifyTools(mcpServer: McpServer, ctx: Spec63To
       { description: tool.description, inputSchema: toolStandardJSONSchema(tool.schema) },
       async (rawArgs) => {
         try {
-          return mcpJson(await tool.run(env, rawArgs as Record<string, unknown>))
+          const args = rawArgs as Record<string, unknown>
+          return withDiskTarget(mcpJson(await tool.run(env, args)), args.document_id ?? args.path)
         } catch (err) {
           return errorToMcp(err)
         }
