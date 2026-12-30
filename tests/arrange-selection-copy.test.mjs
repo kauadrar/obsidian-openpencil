@@ -40,7 +40,7 @@ for (const layout of ['grid', 'flow']) {
     assert.equal(Boolean(graph.openpencilArranging), false)
 
     const shownNow = () => selection.nodes.value.map((node) => [node.x, node.y])
-    const placed = () => ids.map((id) => [graph.getNode(id).x, graph.getNode(id).y])
+    const placed = () => [...editor.state.selectedIds].map((id) => [graph.getNode(id).x, graph.getNode(id).y])
     for (const step of [editor.undoAction, editor.redoAction]) {
       copies = 0
       step(() => {})
@@ -52,3 +52,22 @@ for (const layout of ['grid', 'flow']) {
     selection.dispose()
   })
 }
+
+test('a single edit undone and redone with its layer still selected is what the panel shows', () => {
+  const graph = new SceneGraph()
+  const page = graph.getPages()[0]
+  const editor = createEditor({ graph, state: shallowReactive(createDefaultEditorState(page.id)) })
+  const id = graph.createNode('RECTANGLE', page.id, { x: 1, y: 1, width: 50, height: 50 }).id
+  editor.select([id])
+  const selection = createSelectedNodeState(editor)
+  const off = editor.onEditorEvent('node:updated', () => selection.nodes.value.length)
+  editor.updateNodeWithUndo(id, { x: 90 }, 'Move')
+  for (const [step, x] of [[editor.undoAction, 1], [editor.redoAction, 90]]) {
+    step(() => {})
+    assert.deepEqual([...editor.state.selectedIds], [id])
+    assert.equal(selection.node.value.x, x)
+    assert.equal(graph.getNode(id).x, x)
+  }
+  off()
+  selection.dispose()
+})
