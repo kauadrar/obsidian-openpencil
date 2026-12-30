@@ -42,12 +42,27 @@ test('PresentView fills full .op-shell and hides sidebar, canvas, and DesignPane
   assert.ok(mainIdx !== -1, 'main.op-canvas must hide via v-show="!presentOpen"')
   assert.ok(designIdx !== -1, 'DesignPanel must remain gated by !previewOnly and hide via v-show="!presentOpen"')
   assert.ok(presentIdx > designIdx, 'PresentView must be a direct child of .op-shell after DesignPanel')
-  assert.match(shell, /function openPresent\(\): void \{[\s\S]*?activeEl\.blur\(\)[\s\S]*?presentOpen\.value = true/)
+  assert.match(shell, /function clearObsidianTooltips\(\): void \{[\s\S]*?activeEl\.blur\(\)[\s\S]*?document\.querySelectorAll\('\.tooltip'\)/)
+  assert.match(shell, /function openPresent\(\): void \{[\s\S]*?clearObsidianTooltips\(\)[\s\S]*?presentOpen\.value = true/)
+  assert.match(shell, /function closePresent\(\): void \{[\s\S]*?clearObsidianTooltips\(\)[\s\S]*?presentOpen\.value = false/)
 
   const css = readFileSync('src/styles.css', 'utf8')
-  assert.match(css, /\.op-shell \.op-present-root\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/)
+  assert.match(css, /\.op-shell \.op-present-root\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*background-color:\s*#1e1e1e;/)
+  assert.match(css, /\.theme-light \.op-shell \.op-present-root\s*\{[^}]*background-color:\s*#f5f5f5;/)
   assert.match(css, /\.op-shell \.op-present-controls\s*\{[^}]*position:\s*absolute;[^}]*bottom:\s*max\(16px,\s*env\(safe-area-inset-bottom\)\);[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\);/)
   assert.match(css, /\.theme-light \.op-shell \.op-present-controls\s*\{/)
+  assert.match(css, /@media \(max-width: 640px\)\s*\{[\s\S]*?\.op-shell \.op-present-controls\.is-hidden\s*\{\s*opacity:\s*1;/)
+  assert.match(css, /\.op-shell \.op-present-toast\s*\{/)
+})
+
+test('PresentView avoids tooltip overlap, shows subtle toast, and defaults backdrop to theme', () => {
+  const present = readFileSync('src/editor/prototype/present/PresentView.vue', 'utf8')
+  assert.match(present, /ref="rootEl"[\s\S]*?tabindex="-1"/)
+  assert.match(present, /rootEl\.value\?\.focus\(\{ preventScroll: true \}\)/)
+  assert.match(present, /data-tooltip-position="top"/)
+  assert.match(present, /const backgroundColor = rawBg && rawBg\.toUpperCase\(\) !== '#FFFFFF' \? rawBg : undefined/)
+  assert.match(present, /class="op-present-toast"/)
+  assert.match(present, /isCompactViewport\(\)/)
 })
 
 test('mobile read-only mode provides a touch-friendly Present button and blocks OPEN_LINK', () => {

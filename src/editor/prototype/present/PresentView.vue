@@ -1,10 +1,9 @@
 <script setup lang="ts">
 // Fullscreen Presentation player for Spec 54 flows.
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { pngFormat } from '@open-pencil/core/io'
-import { NOTIFY } from '../../context'
 import {
   DEFAULT_OVERLAY_OPTIONS,
   FRAME_DEST_TYPES,
@@ -39,19 +38,20 @@ const emit = defineEmits<{
   close: []
 }>()
 
-const notify = inject(NOTIFY, null)
+const rootEl = ref<HTMLElement | null>(null)
 const pageId = props.editor.state.currentPageId
 const pageData = readPagePrototypeData(props.editor.graph, pageId)
 const flows = pageData.flows
-const backgroundColor = pageData.settings.backgroundColor || '#FFFFFF'
+const rawBg = pageData.settings.backgroundColor
+const backgroundColor = rawBg && rawBg.toUpperCase() !== '#FFFFFF' ? rawBg : undefined
 
 const topFrames = props.editor.graph
   .getChildren(pageId)
   .filter((n) => FRAME_DEST_TYPES.has(n.type))
 const firstStartId = flows[0]?.startNodeId ?? topFrames[0]?.id ?? ''
-if (flows.length === 0 && firstStartId) {
-  notify?.('No flow defined; starting at the first frame.')
-}
+const noticeText = ref<string | null>(
+  flows.length === 0 && firstStartId ? 'No flow defined; starting at the first frame.' : null,
+)
 
 const nav = ref<PresentNavState>(createPresentNavState(firstStartId))
 const selectedFlowId = ref(flows[0]?.id ?? '')
@@ -66,6 +66,7 @@ const animating = ref(false)
 const transitionStyle = ref<Record<string, string>>({})
 
 let fadeTimer: number | null = null
+let noticeTimer: number | null = null
 let hotspotTimer: number | null = null
 let delayTimers: number[] = []
 let animTimer: number | null = null
@@ -226,9 +227,14 @@ function flashHotspots() {
   }, 1000)
 }
 
+function isCompactViewport(): boolean {
+  return Boolean(props.mobile) || window.innerWidth <= 640
+}
+
 function wakeControls() {
   controlsAwake.value = true
   if (fadeTimer !== null) window.clearTimeout(fadeTimer)
+  if (isCompactViewport()) return
   fadeTimer = window.setTimeout(() => {
     controlsAwake.value = false
   }, 2000)
@@ -362,6 +368,12 @@ onMounted(() => {
   window.addEventListener('keydown', onKeydown, { capture: true })
   registerPresentController(props.editor, controller)
   wakeControls()
+  rootEl.value?.focus({ preventScroll: true })
+  if (noticeText.value) {
+    noticeTimer = window.setTimeout(() => {
+      noticeText.value = null
+    }, 3000)
+  }
 })
 
 onUnmounted(() => {
@@ -369,6 +381,7 @@ onUnmounted(() => {
   unregisterPresentController(props.editor, controller)
   clearDelayTimers()
   if (fadeTimer !== null) window.clearTimeout(fadeTimer)
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer)
   if (hotspotTimer !== null) window.clearTimeout(hotspotTimer)
   if (animTimer !== null) window.clearTimeout(animTimer)
   for (const url of Object.values(frameImages.value)) URL.revokeObjectURL(url)
@@ -377,14 +390,19 @@ onUnmounted(() => {
 
 <template>
   <div
+    ref="rootEl"
+    tabindex="-1"
     class="op-present-root"
     :class="{ 'is-actual': zoomMode === 'actual', 'is-mobile': Boolean(mobile) }"
     role="dialog"
     aria-label="Present"
-    :style="{ backgroundColor }"
+    :style="backgroundColor ? { backgroundColor } : undefined"
     @pointermove="wakeControls"
     @click="flashHotspots"
   >
+    <div v-if="noticeText" class="op-present-toast" role="status" aria-live="polite" @click.stop="noticeText = null">
+      {{ noticeText }}
+    </div>
     <div v-if="currentFrame" class="op-present-stage" :class="{ 'is-actual': zoomMode === 'actual' }">
       <div
         class="op-present-frame"
@@ -441,14 +459,14 @@ onUnmounted(() => {
     </div>
 
     <div v-if="chromeVisible" class="op-present-controls" :class="{ 'is-hidden': !controlsAwake }" @click.stop>
-      <select v-if="flows.length > 1" aria-label="Flow" :value="selectedFlowId" @change="(e) => switchFlow((e.target as HTMLSelectElement).value)">
+      <select v-if="flows.length > 1" aria-label="Flow" data-tooltip-position="top" :value="selectedFlowId" @change="(e) => switchFlow((e.target as HTMLSelectElement).value)">
         <option v-for="f in flows" :key="f.id" :value="f.id">{{ f.name }}</option>
       </select>
-      <button type="button" :disabled="nav.backStack.length === 0" title="Back" aria-label="Back" @click="nav = goBack(nav)">←</button>
-      <button type="button" :disabled="nav.forwardStack.length === 0" title="Forward" aria-label="Forward" @click="nav = goForward(nav)">→</button>
-      <button type="button" title="Restart (R)" aria-label="Restart" @click="restartFlow">Restart</button>
-      <button type="button" title="Toggle Fit / 100%" aria-label="Toggle Fit or 100%" @click="zoomMode = zoomMode === 'fit' ? 'actual' : 'fit'">{{ zoomMode === 'fit' ? 'Fit' : '100%' }}</button>
-      <button type="button" title="Exit Present (Esc)" aria-label="Exit Present" @click="emit('close')">×</button>
+      <button type="button" :disabled="nav.backStack.length === 0" aria-label="Back" data-tooltip-position="top" @click="nav = goBack(nav)">←</button>
+      <button type="button" :disabled="nav.forwardStack.length === 0" aria-label="Forward" data-tooltip-position="top" @click="nav = goForward(nav)">→</button>
+      <button type="button" aria-label="Restart (R)" data-tooltip-position="top" @click="restartFlow">Restart</button>
+      <button type="button" aria-label="Toggle Fit or 100%" data-tooltip-position="top" @click="zoomMode = zoomMode === 'fit' ? 'actual' : 'fit'">{{ zoomMode === 'fit' ? 'Fit' : '100%' }}</button>
+      <button type="button" aria-label="Exit Present (Esc)" data-tooltip-position="top" @click="emit('close')">×</button>
     </div>
   </div>
 </template>

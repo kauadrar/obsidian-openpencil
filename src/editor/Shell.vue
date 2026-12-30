@@ -60,10 +60,20 @@ const presentOpen = ref(false)
 const recentPageIds = ref<string[]>([])
 const drawnFrame = ref<ViewportTransform | null>(null)
 
-function openPresent(): void {
+function clearObsidianTooltips(): void {
   const activeEl = document.activeElement
   if (activeEl instanceof HTMLElement) activeEl.blur()
+  document.querySelectorAll('.tooltip').forEach((el) => el.remove())
+}
+
+function openPresent(): void {
+  clearObsidianTooltips()
   presentOpen.value = true
+}
+
+function closePresent(): void {
+  clearObsidianTooltips()
+  presentOpen.value = false
 }
 
 useEditorKeyboard({
@@ -78,7 +88,7 @@ useEditorKeyboard({
       },
     },
     { id: 'toggle-prototype-mode', keys: 'Shift+E', run: () => { if (props.previewOnly) return false; prototypeMode.value = !prototypeMode.value } },
-    { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { if (presentOpen.value) presentOpen.value = false; else openPresent() } },
+    { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { if (presentOpen.value) closePresent(); else openPresent() } },
     {
       id: 'close-palette',
       keys: 'Escape',
@@ -829,6 +839,6 @@ defineExpose({ canRunCommand, runCommand, placeFiles, openCommandPalette })
 
     <DesignPanel v-if="!previewOnly" v-show="!presentOpen" />
 
-    <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="presentOpen = false" />
+    <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="closePresent" />
   </div>
 </template>
