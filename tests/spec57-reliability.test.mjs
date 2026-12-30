@@ -142,6 +142,33 @@ test('R2: reads retry on EDITOR_NOT_MOUNTED and TIMEOUT; writes never retry on T
   assert.equal(writeAttempts, 1, 'writes must NEVER be retried after TIMEOUT')
 })
 
+test('R2: reads cap TIMEOUT retries at 1; writes never retry on TIMEOUT', async () => {
+  let readAttempts = 0
+  const readCtx = makeDeps({
+    callLive: async () => {
+      readAttempts += 1
+      throw mcpError('TIMEOUT', 'timed out', { retryable: true })
+    },
+    isToolMutating: () => false,
+    retryDelaysMs: [10, 20, 30, 40],
+  })
+  await assert.rejects(
+    routeRpc(readCtx.deps, 3978, { command: 'tool', args: { name: 'get_node', args: {}, document_id: 'a.fig' } }),
+    /TIMEOUT/,
+  )
+  assert.equal(readAttempts, 2, 'read retries TIMEOUT at most once (2 total attempts)')
+})
+
+test('R5: disk save_document when genuinely closed returns noOp:true and clear note', async () => {
+  const { deps } = makeDeps({ liveReachable: async () => false })
+  const res = await routeRpc(deps, 3978, { command: 'save_document', args: { path: 'Design/Home.fig' } })
+  assert.equal(res.ok, true)
+  assert.equal(res.result.saved, true)
+  assert.equal(res.result.source, 'disk')
+  assert.equal(res.result.noOp, true)
+  assert.match(res.result.note, /no new write occurred/)
+})
+
 test('R2: enqueueEditorOp serializes calls per editor in FIFO order and runs different editors in parallel', async () => {
   const editorA = {}
   const editorB = {}

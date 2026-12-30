@@ -135,6 +135,10 @@ export class TransactionManager {
     throw mcpError('TRANSACTION_NOT_FOUND', `no active transaction with id "${id}"`)
   }
 
+  peekActive(transactionId: unknown): TransactionRecord {
+    return this.requireActive(transactionId, this.now())
+  }
+
   recordStep(transactionId: string): TransactionRecord {
     const nowMs = this.now()
     const record = this.requireActive(transactionId, nowMs)

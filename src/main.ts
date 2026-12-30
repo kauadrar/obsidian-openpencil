@@ -499,11 +499,15 @@ export default class OpenPencilPlugin extends Plugin {
         if (Platform.isMobile) {
           throw mcpError('READ_ONLY', 'transactions are not supported on mobile')
         }
+        // Save BEFORE finalizing commit so SAVE_FAILED leaves the transaction active & retryable.
+        const active = this.transactions.peekActive(transactionId)
+        const view = findOpenView(active.documentPath)
+        if (view && view.isDirty()) {
+          await view.saveForMcp()
+        }
         const committed = this.transactions.commit(transactionId)
-        const view = findOpenView(committed.documentPath)
         if (view) {
           view.setTransactionHeld(false)
-          if (view.isDirty()) await view.saveForMcp()
         }
         return {
           committed: committed.committed,

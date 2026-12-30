@@ -14,6 +14,8 @@ export interface SaveProof {
   nodeCount: number | null
   pageCount: number | null
   savedAt: string
+  noOp?: boolean
+  note?: string
 }
 
 export interface ParsedCounts {
@@ -57,6 +59,8 @@ export async function buildSaveProof(opts: {
   ext: 'fig' | 'pen'
   parseCounts?: (data: Uint8Array, ext: 'fig' | 'pen') => Promise<ParsedCounts>
   savedAt?: string
+  noOp?: boolean
+  note?: string
 }): Promise<SaveProof> {
   const sha256 = await sha256Hex(opts.data)
   const zipValid = checkZipValid(opts.data, opts.ext)
@@ -79,5 +83,7 @@ export async function buildSaveProof(opts: {
     nodeCount,
     pageCount,
     savedAt: opts.savedAt ?? new Date().toISOString(),
+    ...(opts.noOp !== undefined ? { noOp: opts.noOp } : {}),
+    ...(opts.note !== undefined ? { note: opts.note } : {}),
   }
 }

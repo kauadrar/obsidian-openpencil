@@ -66,6 +66,33 @@ test('TransactionManager rolls back and frees the document', () => {
   assert.equal(mgr.hasActiveTransaction('a.fig'), false)
 })
 
+test('TransactionManager peekActive keeps transaction held if save throws SAVE_FAILED during commit', async () => {
+  const mgr = new TransactionManager({ makeId: () => 'tx-save' })
+  mgr.begin('a.fig', 'Save guarded')
+  mgr.recordStep('tx-save')
+
+  let held = true
+  let failSave = true
+  const commitWithSave = async (txId) => {
+    const active = mgr.peekActive(txId)
+    assert.equal(active.documentPath, 'a.fig')
+    if (failSave) throw new Error('SAVE_FAILED: disk full')
+    const committed = mgr.commit(txId)
+    held = false
+    return committed
+  }
+
+  await assert.rejects(commitWithSave('tx-save'), /SAVE_FAILED/)
+  assert.equal(mgr.hasActiveTransaction('a.fig'), true, 'transaction stays active on SAVE_FAILED')
+  assert.equal(held, true, 'autosave stays held on SAVE_FAILED')
+
+  failSave = false
+  const committed = await commitWithSave('tx-save')
+  assert.equal(committed.committed, true)
+  assert.equal(mgr.hasActiveTransaction('a.fig'), false)
+  assert.equal(held, false)
+})
+
 test('TransactionManager auto-expires idle transactions after 120s and fires callback', () => {
   let now = 0
   const expired = []

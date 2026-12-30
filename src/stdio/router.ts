@@ -6,7 +6,7 @@
 import type { Route } from './route-types'
 import { RECENT_LIVE_WINDOW_MS } from './route.ts'
 import type { RecentFile } from './vault-files'
-import { isRetryableReadError, isRetryableWriteError, mcpError } from '../mcp/errors.ts'
+import { isRetryableReadError, isRetryableWriteError, mcpError, parseMcpErrorCode } from '../mcp/errors.ts'
 import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
 import { resolveTarget } from '../mcp/target.ts'
 
@@ -15,6 +15,9 @@ const PEN_CREATE_REFUSAL = 'OpenPencil cannot create .pen files yet. Create a .f
 
 /** Bounded backoff delays for retryable calls (Spec 57 R2.5). */
 export const DEFAULT_RETRY_DELAYS_MS = [200, 500, 1000, 2000]
+
+/** Cap read retries on TIMEOUT so a 40s call cannot stall for ~3.5 minutes. */
+export const MAX_TIMEOUT_READ_RETRIES = 1
 
 export interface VaultOps {
   listDesignFiles: () => string[]
@@ -163,7 +166,7 @@ function pluginErrorText(text: string | undefined): string {
   return text
 }
 
-/** Executes a live call with bounded retry/backoff (reads retry on EDITOR_NOT_MOUNTED/EDITOR_BUSY/TIMEOUT; writes never retry on TIMEOUT). */
+/** Executes a live call with bounded retry/backoff (reads retry on EDITOR_NOT_MOUNTED/EDITOR_BUSY/TIMEOUT; TIMEOUT capped at 1 retry; writes never retry on TIMEOUT). */
 async function callLiveWithRetry(
   deps: RouterDeps,
   port: number,
@@ -175,6 +178,7 @@ async function callLiveWithRetry(
 ): Promise<unknown> {
   const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
   const sleep = deps.sleep ?? defaultSleep
+  let timeoutRetries = 0
   for (let attempt = 0; ; attempt++) {
     try {
       const reply = await deps.callLive(port, tool, args)
@@ -183,6 +187,10 @@ async function callLiveWithRetry(
     } catch (err) {
       const canRetry = isWrite ? isRetryableWriteError(err) : isRetryableReadError(err)
       if (!canRetry || attempt >= delays.length) throw err
+      if (!isWrite && parseMcpErrorCode(err) === 'TIMEOUT') {
+        if (timeoutRetries >= MAX_TIMEOUT_READ_RETRIES) throw err
+        timeoutRetries += 1
+      }
       await sleep(delays[attempt])
     }
   }
@@ -226,6 +234,8 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
         data,
         ext,
         parseCounts: deps.parseCounts,
+        noOp: true,
+        note: 'Obsidian is not running; verified existing file on disk (no new write occurred).',
       })
       return proof
     }
