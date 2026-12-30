@@ -12,6 +12,7 @@ import {
 } from '../interactions'
 import { readNodeInteractions, readPagePrototypeData } from '../persist'
 import { resolvePresentation } from './defaults'
+import { findInvalidatedFrameIds } from './reload'
 import { protoError } from '../mcp/validate'
 import {
   closeTopOverlay,
@@ -189,18 +190,6 @@ const topOverlayHotspots = computed(() => {
   return topOverlayId.value ? collectHotspots(topOverlayId.value) : []
 })
 
-function isDescendantOf(nodeId: string, ancestorId: string): boolean {
-  let cur = props.editor.graph.getNode(nodeId)
-  let guard = 0
-  while (cur && guard < 10_000) {
-    if (cur.id === ancestorId) return true
-    if (!cur.parentId) return false
-    cur = props.editor.graph.getNode(cur.parentId)
-    guard++
-  }
-  return false
-}
-
 async function exportFrameBytes(frameId: string, exportScale: number): Promise<Uint8Array | null> {
   const node = props.editor.graph.getNode(frameId)
   if (!node || node.width <= 0 || node.height <= 0) return null
@@ -271,6 +260,7 @@ function flushLiveReload() {
   const cachedIds = Object.keys(frameImages.value)
   const nextCache = { ...frameImages.value }
   let cacheChanged = false
+  const invalidated = new Set(findInvalidatedFrameIds(props.editor.graph, cachedIds, touched))
   for (const frameId of cachedIds) {
     if (!props.editor.graph.getNode(frameId)) {
       URL.revokeObjectURL(nextCache[frameId])
@@ -278,8 +268,7 @@ function flushLiveReload() {
       cacheChanged = true
       continue
     }
-    const isDirty = touched.some((id) => id === frameId || isDescendantOf(id, frameId))
-    if (!isDirty) continue
+    if (!invalidated.has(frameId)) continue
     if (activeIds.has(frameId)) {
       // Keep old image on screen until replacement export finishes (no flicker)
       void ensureFrameImage(frameId, true)
@@ -299,8 +288,10 @@ function flushLiveReload() {
   }
 }
 
-function scheduleLiveReload(nodeId?: string) {
-  if (nodeId) dirtyNodeIds.add(nodeId)
+function scheduleLiveReload(...nodeIds: Array<string | null | undefined>) {
+  for (const id of nodeIds) {
+    if (id) dirtyNodeIds.add(id)
+  }
   if (reloadTimer !== null) window.clearTimeout(reloadTimer)
   reloadTimer = window.setTimeout(() => {
     reloadTimer = null
@@ -743,11 +734,11 @@ onMounted(() => {
   }
   const emitter = props.editor.graph.emitter
   unsubEvents = [
-    emitter.on('node:created', (node) => scheduleLiveReload(node.id)),
+    emitter.on('node:created', (node) => scheduleLiveReload(node.id, node.parentId)),
     emitter.on('node:updated', (id) => scheduleLiveReload(id)),
-    emitter.on('node:deleted', (id) => scheduleLiveReload(id)),
-    emitter.on('node:reparented', (id) => scheduleLiveReload(id)),
-    emitter.on('node:reordered', (id) => scheduleLiveReload(id)),
+    emitter.on('node:deleted', (id, parentId) => scheduleLiveReload(id, parentId)),
+    emitter.on('node:reparented', (id, oldParentId, newParentId) => scheduleLiveReload(id, oldParentId, newParentId)),
+    emitter.on('node:reordered', (id, parentId, _index, previousParentId) => scheduleLiveReload(id, parentId, previousParentId)),
   ]
   if (noticeText.value) {
     noticeTimer = window.setTimeout(() => {

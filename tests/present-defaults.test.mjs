@@ -14,6 +14,7 @@ import {
   matchDevicePreset,
   relativeLuminance,
 } from '../src/editor/prototype/present/defaults.ts'
+import { findInvalidatedFrameIds } from '../src/editor/prototype/present/reload.ts'
 import { validatePresentationPatch } from '../src/editor/prototype/mcp/validate.ts'
 
 function solidFill(r, g, b, opacity = 1, visible = true) {
@@ -192,4 +193,40 @@ test('per-flow resolution precedence: flow -> page stored -> inferred', () => {
   assert.equal(r2.device.name, 'iPhone 14')
   assert.equal(r2.backdropColor, '#123456')
   assert.deepEqual(r2.source, { device: 'stored', backdrop: 'stored' })
+})
+
+test('findInvalidatedFrameIds invalidates owning frame when a direct or nested child is deleted', () => {
+  const g = createDocumentGraph('design', 'light')
+  const page = g.getPages()[0]
+  const f1 = g.createNode('FRAME', page.id, { name: 'Home', x: 0, y: 0, width: 390, height: 844 })
+  const f2 = g.createNode('FRAME', page.id, { name: 'Other', x: 500, y: 0, width: 390, height: 844 })
+  const nested = g.createNode('FRAME', f1.id, { name: 'Card', x: 10, y: 10, width: 100, height: 100 })
+  const btn = g.createNode('RECTANGLE', nested.id, { name: 'Btn', x: 0, y: 0, width: 80, height: 40 })
+
+  const cached = [f1.id, f2.id]
+  const seen = new Set()
+  const unsub = g.emitter.on('node:deleted', (id, parentId) => {
+    seen.add(id)
+    if (parentId) seen.add(parentId)
+  })
+
+  // Delete deeply nested child: id is gone from graph, parentId is still in f1's subtree
+  g.deleteNode(btn.id)
+  assert.deepEqual(findInvalidatedFrameIds(g, cached, seen), [f1.id])
+
+  // Without parentId, deleted child alone cannot be resolved
+  assert.deepEqual(findInvalidatedFrameIds(g, cached, [btn.id]), [])
+
+  // Delete direct child of f1
+  seen.clear()
+  g.deleteNode(nested.id)
+  assert.deepEqual(findInvalidatedFrameIds(g, cached, seen), [f1.id])
+
+  // Unrelated node reparent/delete does not invalidate f1
+  const otherChild = g.createNode('RECTANGLE', f2.id, { name: 'Dot', x: 0, y: 0, width: 10, height: 10 })
+  seen.clear()
+  g.deleteNode(otherChild.id)
+  assert.deepEqual(findInvalidatedFrameIds(g, cached, seen), [f2.id])
+
+  unsub()
 })
