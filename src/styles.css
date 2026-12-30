@@ -3014,7 +3014,7 @@
 .op-shell .op-proto-panel { display: flex; flex-direction: column; }
 .op-shell .op-proto-head { display: flex; align-items: center; justify-content: space-between; }
 .op-shell .op-proto-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--op-border); border-radius: 6px; background: var(--op-bg-raised); }
-.op-shell .op-proto-card-row { display: flex; align-items: flex-end; gap: 6px; }
+.op-shell .op-proto-card-row { display: flex; align-items: end; gap: 6px; }
 .op-shell .op-proto-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--op-text-muted); flex: 1 1 auto; }
 .op-shell .op-proto-field select, .op-shell .op-proto-field input { height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
 .op-shell .op-proto-missing { color: #e03e3e; font-size: 11px; }
