@@ -991,8 +991,8 @@ async function dispatchPrototypeCommand(
         if (reason) notCopied.push({ nodeId: sourceNode.id, interactionId: ix.id, reason })
         else copyable.push(ix)
       }
-      // With every source link skipped there is nothing to put in place of a target's own, so none is written.
-      const nothingToCopy = copyable.length === 0 && notCopied.length > 0
+      // With no source link to copy (none, or all skipped) targets keep their own: replace must not just erase them.
+      const nothingToCopy = !optionalIx && copyable.length === 0
 
       /** The interactions to write on one target; a supplied one is validated against that target. */
       const clonesFor = (targetNodeId: string): PrototypeInteraction[] => {

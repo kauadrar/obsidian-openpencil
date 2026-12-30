@@ -1378,3 +1378,18 @@ test('propagate matchBy depends on the targetScope form, and an unfit one is an 
   await run({ nodeIds: [f1.id] }, 'NODEID')
   await run({ nodeIds: [f1.id] }, 'name')
 })
+
+test('propagate from a source with no interactions leaves the targets as they are', async () => {
+  const { editor, graph, f1, btn } = makeRichEditor()
+  const holder = graph.createNode('FRAME', f1.id, { name: 'Holder', width: 100, height: 100 })
+  const twin = graph.createNode('RECTANGLE', holder.id, { name: btn.name })
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', { sourceNodeId: twin.id, trigger: { type: 'ON_CLICK' }, action: { type: 'BACK' } })
+  const before = readNodeInteractions(graph, twin.id)
+  for (const form of [{ targetScope: [holder.id], matchBy: 'type' }, { targetScope: { nodeIds: [twin.id] } }, { targetScope: { nodeIds: [twin.id] }, matchBy: 'nodeId' }]) {
+    for (const mode of ['replace', 'append']) {
+      const { output, mutates } = await executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', { sourceNodeId: btn.id, mode, ...form })
+      assert.deepEqual([output.propagatedTo, output.created, output.replaced, mutates], [0, 0, 0, false])
+      assert.deepEqual(readNodeInteractions(graph, twin.id), before)
+    }
+  }
+})
