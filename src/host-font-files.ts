@@ -33,9 +33,9 @@ export function fontDirectories(
   ]
 }
 
-/** Whether the file is a single font the parser reads. Collections (.ttc) hold several fonts and are skipped. */
+/** Whether the file is a font or a collection of fonts (.ttc) the parser reads. */
 export function isFontFile(name: string): boolean {
-  return /\.(ttf|otf)$/i.test(name)
+  return /\.(ttf|otf|ttc)$/i.test(name)
 }
 
 /** Every font file in `dirs`, each folder searched to any depth. A folder that cannot be read is skipped. */

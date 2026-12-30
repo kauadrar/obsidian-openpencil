@@ -9,7 +9,7 @@ export interface HostFace {
   style: string
   weight: number
   italic: boolean
-  /** The font file the face is drawn from. */
+  /** The font file the face is drawn from; a face of a collection (.ttc) ends in `#` and its index. */
   path: string
 }
 
@@ -246,34 +246,41 @@ const LISTING_TABLES = ['name', 'fvar', 'OS/2', 'head'] as const
 /**
  * Reads a font's metadata from disk without loading its outlines: the table directory, then only the `name`,
  * `fvar`, `OS/2` and `head` tables, a few KB of a file that can be 20 MB. Returns null for a file that cannot be
- * read, is a compressed web font, or is a collection. `read` fills `target` at `offset` and returns the bytes read.
+ * read or is a compressed web font, and for a face with no outlines the renderer can draw. `directoryOffset` is
+ * where the face's table directory starts: 0, or one of `collectionOffsets`. `read` fills `target` at `offset` and
+ * returns the bytes read.
  */
 export async function readFontHeader(
   read: (target: Uint8Array, offset: number) => Promise<number>,
   size: number,
+  directoryOffset = 0,
 ): Promise<FontBytes | null> {
-  if (size < 12) return null
+  if (directoryOffset + 12 > size) return null
   const header = new Uint8Array(12)
-  if ((await read(header, 0)) < 12) return null
+  if ((await read(header, directoryOffset)) < 12) return null
   const version = String.fromCharCode(header[0], header[1], header[2], header[3])
-  // Compressed web fonts and collections hold no single font this listing can name.
+  // Compressed web fonts hold no single font this listing can name, and a collection is read face by face.
   if (version === 'wOFF' || version === 'wOF2' || version === 'ttcf') return null
   const count = new DataView(header.buffer).getUint16(4)
   if (count === 0 || count > 1000) return null
   const directory = new Uint8Array(count * 16)
-  if ((await read(directory, 12)) < directory.length) return null
+  if ((await read(directory, directoryOffset + 12)) < directory.length) return null
   const directoryView = new DataView(directory.buffer)
   const wanted = new Map<string, { offset: number; length: number }>()
+  const tags = new Set<string>()
   for (let i = 0; i < count; i++) {
     const record = i * 16
     let tag = ''
     for (let c = 0; c < 4; c++) tag += String.fromCharCode(directory[record + c])
+    tags.add(tag)
     if (!(LISTING_TABLES as readonly string[]).includes(tag)) continue
     const offset = directoryView.getUint32(record + 8)
     const length = directoryView.getUint32(record + 12)
     if (offset + length <= size) wanted.set(tag, { offset, length })
   }
   if (!wanted.has('name')) return null
+  // Apple's `hvgl` outlines (PingFang on recent macOS) draw as nothing in CanvasKit, so such a face is not offered.
+  if (tags.has('hvgl') && !['glyf', 'CFF ', 'CFF2'].some((tag) => tags.has(tag))) return null
 
   // Each table read on its own: a font's `name` and `fvar` can sit far apart, so one window across both would read
   // the whole middle of the file. The tables themselves are a few KB.
@@ -291,6 +298,60 @@ export async function readFontHeader(
     tables.set(tag, { offset: table.offset - start, length: table.length })
   }
   return { view: new DataView(window.buffer), tables }
+}
+
+/** Where each face's table directory starts in a collection (.ttc), or null for a file that is not one. */
+export async function collectionOffsets(
+  read: (target: Uint8Array, offset: number) => Promise<number>,
+  size: number,
+): Promise<number[] | null> {
+  if (size < 16) return null
+  const header = new Uint8Array(12)
+  if ((await read(header, 0)) < 12 || String.fromCharCode(...header.subarray(0, 4)) !== 'ttcf') return null
+  const count = new DataView(header.buffer).getUint32(8)
+  if (count === 0 || count > 1000) return null
+  const table = new Uint8Array(count * 4)
+  if ((await read(table, 12)) < table.length) return null
+  const view = new DataView(table.buffer)
+  return Array.from({ length: count }, (_, i) => view.getUint32(i * 4))
+}
+
+/**
+ * One face of a collection as a font file of its own, reading only that face's tables. The renderer draws only the
+ * first face of a collection it is given. Null when the file has no such face or it cannot be read whole.
+ */
+export async function extractFace(
+  read: (target: Uint8Array, offset: number) => Promise<number>,
+  size: number,
+  index: number,
+): Promise<ArrayBuffer | null> {
+  const start = (await collectionOffsets(read, size))?.[index]
+  if (start === undefined || start + 12 > size) return null
+  const header = new Uint8Array(12)
+  if ((await read(header, start)) < 12) return null
+  const count = new DataView(header.buffer).getUint16(4)
+  const directory = new Uint8Array(count * 16)
+  if (count === 0 || count > 1000 || (await read(directory, start + 12)) < directory.length) return null
+  const records = new DataView(directory.buffer)
+  const tables = Array.from({ length: count }, (_, i) => ({
+    offset: records.getUint32(i * 16 + 8),
+    length: records.getUint32(i * 16 + 12),
+  }))
+  if (tables.some((table) => table.offset + table.length > size)) return null
+
+  // Tables start on 4-byte boundaries, as the format requires.
+  const aligned = (length: number) => (length + 3) & ~3
+  const out = new Uint8Array(tables.reduce((total, table) => total + aligned(table.length), 12 + count * 16))
+  const view = new DataView(out.buffer)
+  out.set(header, 0)
+  out.set(directory, 12)
+  let at = 12 + count * 16
+  for (const [i, table] of tables.entries()) {
+    if ((await read(out.subarray(at, at + table.length), table.offset)) < table.length) return null
+    view.setUint32(12 + i * 16 + 8, at)
+    at += aligned(table.length)
+  }
+  return out.buffer
 }
 
 /** The weight a style name stands for, for a file that declares none: "Bold" is 700, anything else 400. */

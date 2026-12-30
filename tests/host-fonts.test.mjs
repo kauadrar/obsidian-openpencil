@@ -145,10 +145,10 @@ test('Windows reads its two font folders, macOS and Linux their own', () => {
   assert.ok(fontDirectories('linux', {}, '/home/me').includes('/usr/share/fonts'))
 })
 
-test('only single-font files are read, not collections', () => {
+test('font files and collections are read', () => {
   assert.ok(isFontFile('Inter.ttf'))
   assert.ok(isFontFile('Georgia.OTF'))
-  assert.ok(!isFontFile('Fonts.ttc'))
+  assert.ok(isFontFile('Fonts.ttc'))
   assert.ok(!isFontFile('readme.txt'))
 })
 
