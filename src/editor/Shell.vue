@@ -116,10 +116,11 @@ useEditorKeyboard({
     },
     { id: 'toggle-prototype-mode', keys: 'Shift+E', run: () => { if (props.previewOnly) return false; prototypeMode.value = !prototypeMode.value } },
     { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { presentOpen.value = !presentOpen.value } },
-    { id: 'toggle-preview', keys: 'Mod+Alt+Enter', run: () => togglePreview() },
+    { id: 'toggle-preview', keys: 'Mod+Alt+Enter', view: true, run: () => togglePreview() },
     {
       id: 'exit-preview',
       keys: 'Escape',
+      view: true,
       run: () => {
         if (paletteOpen.value) {
           paletteOpen.value = false

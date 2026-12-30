@@ -537,8 +537,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   height: 44px;
-  padding: 0 14px;
+  padding: 0 8px;
   border-bottom: 1px solid var(--op-border);
   position: relative;
   z-index: 1;
@@ -2766,9 +2767,9 @@
 .op-shell .op-preview-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 5px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -2779,6 +2780,7 @@
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .op-shell .op-preview-btn:hover {
   background: var(--op-hover);
@@ -2998,9 +3000,9 @@
 }
 
 /* Prototype & Presentation (spec 54) */
-.op-shell .op-design-tab-group { display: flex; align-items: center; gap: 12px; }
-.op-shell .op-design-header-actions { display: flex; align-items: center; gap: 4px; }
-.op-shell button.op-design-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--op-text-muted); font: inherit; cursor: pointer; }
+.op-shell .op-design-tab-group { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.op-shell .op-design-header-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.op-shell button.op-design-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--op-text-muted); font: inherit; font-size: 11px; padding: 13px 0 11px; cursor: pointer; white-space: nowrap; }
 .op-shell button.op-design-tab.is-active { color: var(--op-text); border-bottom-color: var(--op-accent); }
 .op-shell .op-proto-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
 .op-shell .op-proto-svg { position: absolute; inset: 0; overflow: visible; }
