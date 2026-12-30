@@ -26,6 +26,7 @@ test('buildSaveProof populates bytes, sha256, zipValid, nodeCount, pageCount, an
     savedAt: '2026-12-30T12:00:00.000Z',
     parseCounts: async () => ({ nodeCount: 42, pageCount: 3 }),
   })
+  assert.equal(proof.ok, true)
   assert.equal(proof.saved, true)
   assert.equal(proof.path, 'Designs/Home.fig')
   assert.equal(proof.document_id, 'Designs/Home.fig')
@@ -37,6 +38,7 @@ test('buildSaveProof populates bytes, sha256, zipValid, nodeCount, pageCount, an
   assert.equal(proof.nodeCount, 42)
   assert.equal(proof.pageCount, 3)
   assert.equal(proof.savedAt, '2026-12-30T12:00:00.000Z')
+  assert.equal(proof.saved_at, '2026-12-30T12:00:00.000Z')
 })
 
 test('buildSaveProof returns zipValid null for .pen files', async () => {

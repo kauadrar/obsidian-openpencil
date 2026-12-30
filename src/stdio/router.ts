@@ -21,6 +21,8 @@ export const DEFAULT_RETRY_DELAYS_MS = [200, 500, 1000, 2000]
 export const MAX_TIMEOUT_READ_RETRIES = 1
 
 export interface VaultOps {
+  /** Optional scope prefix (e.g. vault root path) for cross-call document lock keying. */
+  lockScope?: string
   listDesignFiles: () => string[]
   listRecentFiles: () => RecentFile[]
   createDocumentFile: (name: string, bytes: Uint8Array) => string
@@ -84,6 +86,36 @@ export const OPEN_CLOSED_MESSAGE =
   'Obsidian is not running, so no tab was opened. Calls that pass document_id still work on the file on disk.'
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Module-level per-document promise chains keyed by normalized path (survives fresh routerDeps/vault per RPC). */
+const diskLocks = new Map<string, Promise<void>>()
+
+function normalizeLockKey(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/\/+/g, '/')
+}
+
+function documentLockKey(vault: VaultOps, document: unknown): string {
+  const doc = typeof document === 'string' && document.trim() ? normalizeLockKey(document) : '__default__'
+  return vault.lockScope ? `${normalizeLockKey(vault.lockScope)}\0${doc}` : doc
+}
+
+async function withDocumentLock<T>(vault: VaultOps, document: unknown, fn: () => Promise<T>): Promise<T> {
+  const key = documentLockKey(vault, document)
+  const prev = diskLocks.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => gate)
+  diskLocks.set(key, tail)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (diskLocks.get(key) === tail) diskLocks.delete(key)
+  }
+}
 
 /** Splits an RPC body into the tool, its arguments and the resolved target (R4). */
 function unwrap(body: Record<string, unknown>): {
@@ -327,6 +359,12 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
       const reply = await callLiveWithRetry(deps, port, command, args, isWrite, tracker, now)
       return { ok: true, result: appResult(reply) }
     }
+    if (command === 'save_document') {
+      return await withDocumentLock(deps.vault, document, async () => ({
+        ok: true,
+        result: await documentCommand(deps, command, args, document),
+      }))
+    }
     return { ok: true, result: await documentCommand(deps, command, args, document) }
   }
 
@@ -340,10 +378,13 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   if (route.kind === 'unavailable') throw new Error(route.message)
 
   // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
-  const { file, data } = deps.vault.readDocumentFile(document)
-  const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const result = await deps.executeTool(data, ext, tool, args, file)
-  const output = failedOutput(result.output)
-  if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
-  return { ok: true, result: output }
+  // Serialize per-document read-modify-write operations by normalized path so parallel calls never lose updates.
+  return await withDocumentLock(deps.vault, document, async () => {
+    const { file, data } = deps.vault.readDocumentFile(document)
+    const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
+    const result = await deps.executeTool(data, ext, tool, args, file)
+    const output = failedOutput(result.output)
+    if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
+    return { ok: true, result: output }
+  })
 }

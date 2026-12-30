@@ -4,6 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMcpRpcSender } from '../src/mcp/adapter.ts'
+import { buildSaveProof } from '../src/mcp/save-proof.ts'
 import { executeHeadlessTool } from '../src/stdio/headless.ts'
 import { exportFigFile } from '@open-pencil/core/io/formats/fig'
 import { createDocumentGraph } from '@open-pencil/core'
@@ -35,6 +36,7 @@ function pluginLikeHost() {
       },
       saveDocument: async (p) => {
         if (!vault.has(p)) throw new Error(`Design file not found: ${p}`)
+        return await buildSaveProof({ path: p, source: 'live', data: vault.get(p), ext: 'fig' })
       },
       listRecentDocuments: () => [],
       undo: async () => false,

@@ -179,7 +179,21 @@ test('createMcpRpcSender exercises all 12 document/app tools and headless core t
       state.open.add(path)
       return { path, name: path, open: true, active: true, dirty: false }
     },
-    saveDocument: async () => {},
+    saveDocument: async () => ({
+      ok: true,
+      saved: true,
+      path: 'a.fig',
+      document_id: 'a.fig',
+      source: 'live',
+      dirty: false,
+      bytes: 0,
+      sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      zipValid: null,
+      nodeCount: null,
+      pageCount: null,
+      savedAt: '2026-12-30T00:00:00.000Z',
+      saved_at: '2026-12-30T00:00:00.000Z',
+    }),
     listRecentDocuments: () => [{ path: 'a.fig', name: 'a.fig', updated_at: '2026-12-19T00:00:00.000Z' }],
     undo: async () => true,
     redo: async () => true,
