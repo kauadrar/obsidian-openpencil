@@ -3267,13 +3267,13 @@
 .op-shell .op-agent-marker.is-fading-out .op-agent-sparkle-main {
   will-change: auto;
 }
-/* Bare 17px 2-star AI sparkle floating outside top-right edge (flips below when m.y < 24) */
+/* Bare zoom-scaled 2-star AI sparkle floating outside top-right edge (flips below near top edge) */
 .op-shell .op-agent-sparkle {
   position: absolute;
-  top: -19px;
+  top: calc(-1 * var(--op-agent-sparkle-offset, 19px));
   right: 0;
-  width: 17px;
-  height: 17px;
+  width: var(--op-agent-sparkle-size, 17px);
+  height: var(--op-agent-sparkle-size, 17px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3282,12 +3282,12 @@
 }
 .op-shell .op-agent-marker.is-badge-below .op-agent-sparkle {
   top: auto;
-  bottom: -19px;
+  bottom: calc(-1 * var(--op-agent-sparkle-offset, 19px));
 }
 .op-shell .op-agent-sparkle-main {
   display: block;
-  width: 17px;
-  height: 17px;
+  width: var(--op-agent-sparkle-size, 17px);
+  height: var(--op-agent-sparkle-size, 17px);
   transform-origin: center;
   animation: op-agent-sparkle-pulse 1.9s ease-in-out infinite;
 }

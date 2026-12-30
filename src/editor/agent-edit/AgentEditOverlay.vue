@@ -150,8 +150,17 @@ const markers = computed<RenderedMarker[]>(() => {
   return result
 })
 
+const sparkleMetrics = computed(() => {
+  const zoom = placement.value.zoom
+  const size = Math.max(4, Math.min(28, 17 * zoom))
+  const gap = Math.max(1, Math.min(4, 2 * zoom))
+  const offset = size + gap
+  return { size, gap, offset }
+})
+
 function markerStyle(m: RenderedMarker) {
   const rotate = m.rotationDeg !== 0 ? ` rotate(${m.rotationDeg}deg)` : ''
+  const { size, offset } = sparkleMetrics.value
   return {
     width: `${m.width}px`,
     height: `${m.height}px`,
@@ -159,6 +168,8 @@ function markerStyle(m: RenderedMarker) {
     borderRadius: m.borderRadius > 0 ? `${m.borderRadius}px` : undefined,
     opacity: m.opacity,
     '--op-agent-stroke': `${m.strokeWidth}px`,
+    '--op-agent-sparkle-size': `${size}px`,
+    '--op-agent-sparkle-offset': `${offset}px`,
   } as Record<string, string | number | undefined>
 }
 </script>
@@ -172,7 +183,7 @@ function markerStyle(m: RenderedMarker) {
       :class="{
         'is-active': m.phase === 'active' || m.phase === 'fade-in',
         'is-fading-out': m.phase === 'fade-out',
-        'is-badge-below': m.y < 24,
+        'is-badge-below': m.y < sparkleMetrics.offset + 4,
       }"
       :style="markerStyle(m)"
     >
