@@ -103,6 +103,7 @@ export default defineConfig({
   plugins: [
     replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
     replaceCoreModule('kiwi/fig/session/client.js', fileURLToPath(new URL('./src/editor/fig-worker.ts', import.meta.url))),
+    replaceCoreModule('layout/arrange/elk.js', fileURLToPath(new URL('./src/editor/elk-layout.ts', import.meta.url))),
     ...[...EDITOR_PATCHES, ...FIG_WORKER_PATCHES].map(patchCore),
     vue(),
     openPencil({ inject: false }),

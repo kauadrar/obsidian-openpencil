@@ -26,21 +26,9 @@ const arrangeGapDescription = {
   replacement: 'Spacing between layers (default: 40; ranks of a flow get half as much again)',
 }
 
-/**
- * Auto arrange runs on the main thread in the editor. OpenPencil starts ELK in a Web Worker loaded from the bundle's
- * folder, which Obsidian serves from another origin than the page, and unlike the SDK's other workers it has no
- * fallback, so every Arrange command failed. Without a worker factory the SDK uses ELK's bundled build instead.
- */
-const elkOnMainThread = {
-  name: 'elk-on-main-thread',
-  file: 'layout/arrange/elk.js',
-  find: /createElkLayout\(typeof Worker === "undefined" \? null : \(\) => new Worker\([^;]*\);/,
-  replacement: 'createElkLayout(null);',
-}
-
-/** Node has no `Worker` global, so the stdio bin needs no ELK rewrite. */
+/** Node has no `Worker` global, so the stdio bin lays out with ELK's bundled build as the SDK ships it. */
 export const STDIO_PATCHES = [arrangeUnconnectedInOrder, arrangeGapDescription]
-export const EDITOR_PATCHES = [...STDIO_PATCHES, elkOnMainThread]
+export const EDITOR_PATCHES = [...STDIO_PATCHES]
 
 export const corePath = (patch) => `/@open-pencil/core/dist/${patch.file}`
 

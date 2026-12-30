@@ -44,6 +44,7 @@ import { provideEditor } from '@open-pencil/vue'
 import type { OpenPencilSettings } from '../settings'
 import { installHostFonts } from '../host-font-install.ts'
 import { prepareFigWorker } from './fig-worker.ts'
+import { cancellableArrange } from './elk-engine.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
 import {
@@ -288,6 +289,8 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       return { width: canvas.clientWidth || 800, height: canvas.clientHeight || 600 }
     },
   })
+
+  cancellableArrange(editor)
 
   // A design file offers no board tools (sticky, shape, connector) and no Comment (out of scope):
   // restricting the tool state also drops their keys, not just their toolbar buttons.

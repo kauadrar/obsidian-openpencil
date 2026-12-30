@@ -5,7 +5,8 @@
 
 export interface Deadlines {
   startMs: number
-  answerMs: number
+  /** Left out when the caller times each answer itself. */
+  answerMs?: number
 }
 
 /** What a guarded worker tells the page about itself, beside the messages of its own protocol. */
@@ -44,7 +45,7 @@ export function guardWorker(worker: Worker, deadlines: Deadlines): Worker {
   worker.addEventListener('message', (event: MessageEvent) => {
     if (event.data === STARTED) {
       stop()
-      timer = setTimeout(expire('The worker did not answer in time'), deadlines.answerMs)
+      if (deadlines.answerMs !== undefined) timer = setTimeout(expire('The worker did not answer in time'), deadlines.answerMs)
     } else if (event.data === ANSWERED) stop()
   })
   worker.addEventListener('error', stop)
