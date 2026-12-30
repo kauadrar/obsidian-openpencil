@@ -26,14 +26,48 @@ const arrangeGapDescription = {
   replacement: 'Spacing between layers (default: 40; ranks of a flow get half as much again)',
 }
 
+/**
+ * Says on the graph when an arrangement's moves are being written, all in one go (spec 72, AC-72-01).
+ * Not `isApplyingLayout`: that flag also stops the moved fields from being saved back into a .fig.
+ */
+const arrangeMarksApply = {
+  name: 'arrange-marks-apply',
+  file: 'layout/arrange/layers.js',
+  find: /async function arrangeLayers\(graph, ids, options, commit = \(apply\) => apply\(\)\) \{/,
+  replacement: `async function arrangeLayers(graph, ids, options, record = (apply) => apply()) {
+\tconst commit = (apply) => record(() => {
+\t\tgraph.openpencilArranging = true;
+\t\ttry {
+\t\t\tapply();
+\t\t} finally {
+\t\t\tgraph.openpencilArranging = false;
+\t\t}
+\t});`,
+}
+
+/**
+ * The panels keep a copy of every selected layer, and read it again after each layer an arrangement moves. With
+ * thousands selected that held the page for minutes. While the moves are written the copy stays as it was; the
+ * render the arrangement asks for afterwards makes it anew.
+ */
+const selectionCopyWaitsForArrange = {
+  name: 'selection-copy-waits-for-arrange',
+  pkg: 'vue',
+  file: 'editor/selection-state/nodes.js',
+  find: /editor\.state\.currentPageId;\n\t\treturn selectedNodesAsShown/,
+  replacement: `editor.state.currentPageId;
+\t\tif (previous && editor.graph.openpencilArranging) return previous;
+\t\treturn selectedNodesAsShown`,
+}
+
 /** Node has no `Worker` global, so the stdio bin lays out with ELK's bundled build as the SDK ships it. */
 export const STDIO_PATCHES = [arrangeUnconnectedInOrder, arrangeGapDescription]
-export const EDITOR_PATCHES = [...STDIO_PATCHES]
+export const EDITOR_PATCHES = [...STDIO_PATCHES, arrangeMarksApply, selectionCopyWaitsForArrange]
 
-export const corePath = (patch) => `/@open-pencil/core/dist/${patch.file}`
+export const corePath = (patch) => `/@open-pencil/${patch.pkg ?? 'core'}/dist/${patch.file}`
 
 export function applyCorePatch(patch, code) {
-  if (!patch.find.test(code)) throw new Error(`${patch.find} not found in @open-pencil/core/dist/${patch.file}; check ${patch.name}`)
+  if (!patch.find.test(code)) throw new Error(`${patch.find} not found in ${corePath(patch)}; check ${patch.name}`)
   return code.replace(patch.find, () => patch.replacement)
 }
 
