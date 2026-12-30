@@ -38,7 +38,7 @@ function scene() {
 /** The pixels Present puts on screen at `scroll`: its layer images, composited as it stacks them. */
 async function renderScreen({ graph, frame }, scroll) {
   const ck = await getCanvasKit()
-  const pins = pinnedChildren(graph, frame.id)
+  const pins = pinnedChildren(graph, frame.id, VIEWPORT)
   const { split, layers } = frameLayers(pins, scroll)
   const surface = ck.MakeSurface(VIEWPORT.width, VIEWPORT.height)
   const canvas = surface.getCanvas()
@@ -95,7 +95,7 @@ test('AC-64-05c/d: sticky and fixed children stay on screen, above what scrolls 
 
 test('a hotspot inside a pinned node follows it on screen', () => {
   const { graph, frame, go, bar } = scene()
-  const pins = pinnedChildren(graph, frame.id)
+  const pins = pinnedChildren(graph, frame.id, VIEWPORT)
   const scroll = { x: 0, y: 300 }
   for (const id of [bar.id, go.id]) {
     assert.deepEqual(nodeShift(graph, pins, id, scroll), { x: 0, y: 300 })
@@ -109,7 +109,44 @@ test('until pinning moves a node the frame stays one image in design order', () 
   const { graph, frame, bar, cover } = scene()
   writeNodeScrollSettings(graph, cover.id, { scrollBehavior: 'SCROLLS' })
   writeNodeScrollSettings(graph, bar.id, { scrollBehavior: 'STICKY_SCROLLS' })
-  const pins = pinnedChildren(graph, frame.id)
+  const pins = pinnedChildren(graph, frame.id, VIEWPORT)
   assert.equal(frameLayers(pins, { x: 0, y: 150 }).split, false)
   assert.equal(frameLayers(pins, { x: 0, y: 151 }).split, true)
+})
+
+test('AC-64-05f/g/h: a FIXED child docks to the viewport edge its constraint names', async () => {
+  const s = scene()
+  const { graph, frame, bar, go } = s
+  // 40px above the bottom of the 600px frame.
+  graph.updateNode(bar.id, { y: 520, verticalConstraint: 'MAX' })
+  for (const y of [0, 300, 400]) {
+    const screen = await renderScreen(s, { x: 0, y })
+    assert.deepEqual(screen(50, 121), GREEN, `bar top at scroll ${y}`)
+    assert.deepEqual(screen(50, 159), GREEN, `bar bottom at scroll ${y}`)
+    assert.deepEqual(screen(50, 165), WHITE, 'nothing of the bar below it')
+    const shift = nodeShift(graph, pinnedChildren(graph, frame.id, VIEWPORT), go.id, { x: 0, y })
+    assert.equal(520 + go.y + shift.y - y, 130, 'the hotspot follows the bar')
+  }
+
+  // Wider than the viewport: 16px from the frame's right edge stays 16px from the viewport's.
+  graph.updateNode(frame.id, { width: 300 })
+  graph.updateNode(bar.id, { x: 244, width: 40, horizontalConstraint: 'MAX' })
+  for (const x of [0, 200]) {
+    const shift = nodeShift(graph, pinnedChildren(graph, frame.id, VIEWPORT), bar.id, { x, y: 0 })
+    assert.equal(244 + 40 + shift.x - x, VIEWPORT.width - 16)
+  }
+
+  // Top and left constraints, and a frame no larger than the viewport, keep the stored place.
+  graph.updateNode(bar.id, { verticalConstraint: 'MIN', horizontalConstraint: 'MIN' })
+  assert.deepEqual(nodeShift(graph, pinnedChildren(graph, frame.id, VIEWPORT), bar.id, { x: 0, y: 300 }), { x: 0, y: 300 })
+  graph.updateNode(bar.id, { verticalConstraint: 'MAX', horizontalConstraint: 'MAX' })
+  const roomy = { width: 400, height: 700 }
+  assert.deepEqual(nodeShift(graph, pinnedChildren(graph, frame.id, roomy), bar.id, { x: 0, y: 0 }), { x: 0, y: 0 })
+})
+
+test('a STICKY node does not dock by its constraint', () => {
+  const { graph, frame, cover } = scene()
+  graph.updateNode(cover.id, { verticalConstraint: 'MAX', horizontalConstraint: 'MAX' })
+  const pins = pinnedChildren(graph, frame.id, { width: 50, height: 200 })
+  assert.deepEqual(nodeShift(graph, pins, cover.id, { x: 0, y: 0 }), { x: 0, y: 0 })
 })

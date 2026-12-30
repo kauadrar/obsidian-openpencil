@@ -208,7 +208,7 @@ function collectHotspots(frameId: string): Hotspot[] {
 
 const pins = computed(() => {
   void graphRev.value
-  return currentFrame.value ? pinnedChildren(props.editor.graph, currentFrame.value.id) : []
+  return currentFrame.value ? pinnedChildren(props.editor.graph, currentFrame.value.id, viewport.value) : []
 })
 
 const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value))
@@ -339,7 +339,7 @@ function setFrameParts(frameId: string, parts: { base: string; pins: Record<stri
 }
 
 async function renderFrameParts(frameId: string, exportScale: number) {
-  const pinned = pinnedChildren(props.editor.graph, frameId)
+  const pinned = pinnedChildren(props.editor.graph, frameId, viewport.value)
   if (pinned.length === 0) return undefined
   const base = await exportLayerBytes(frameId, exportScale, pinned, null)
   if (!base) return undefined
@@ -918,7 +918,7 @@ const controller: PresentController = {
       const scrollOff = nav.value.scroll[frame.id] ?? { x: 0, y: 0 }
       const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
       const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
-      const pinned = pinnedChildren(props.editor.graph, frame.id)
+      const pinned = pinnedChildren(props.editor.graph, frame.id, vp)
       const { split, layers } = frameLayers(pinned, scrollOff)
       if (!split) {
         ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)

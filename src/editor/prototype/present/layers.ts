@@ -14,21 +14,44 @@ export interface PinnedNode {
   x: number
   y: number
   behavior: ScrollBehavior
+  /** Move from the stored place to the viewport edge the node's constraint holds it to. */
+  dock: { x: number; y: number }
 }
 
-/** Visible direct children of the frame that do not simply scroll, in paint order. */
-export function pinnedChildren(graph: SceneGraph, frameId: string): PinnedNode[] {
+/**
+ * Visible direct children of the frame that do not simply scroll, in paint order. A FIXED child
+ * constrained right or bottom keeps that distance from the viewport's edge when the frame is larger.
+ */
+export function pinnedChildren(
+  graph: SceneGraph,
+  frameId: string,
+  viewport: { width: number; height: number },
+): PinnedNode[] {
+  const frame = graph.getNode(frameId)
+  if (!frame) return []
+  const toEdge = {
+    x: Math.min(0, viewport.width - frame.width),
+    y: Math.min(0, viewport.height - frame.height),
+  }
   return graph.getChildren(frameId).flatMap((node) => {
     const behavior = readScrollBehavior(graph, node.id)
     if (!node.visible || behavior === 'SCROLLS') return []
-    return [{ nodeId: node.id, x: node.x, y: node.y, behavior }]
+    const fixed = behavior === 'FIXED'
+    const dock = {
+      x: fixed && node.horizontalConstraint === 'MAX' ? toEdge.x : 0,
+      y: fixed && node.verticalConstraint === 'MAX' ? toEdge.y : 0,
+    }
+    return [{ nodeId: node.id, x: node.x, y: node.y, behavior, dock }]
   })
 }
 
 /** How far pinning moves a node from its stored place inside the scrolled frame. */
 export function pinShift(pin: PinnedNode, scroll: ScrollOffset): { x: number; y: number } {
   const screen = computeScrolledPosition(pin.x, pin.y, scroll, pin.behavior)
-  return { x: screen.x + scroll.x - pin.x, y: screen.y + scroll.y - pin.y }
+  return {
+    x: screen.x + scroll.x - pin.x + pin.dock.x,
+    y: screen.y + scroll.y - pin.y + pin.dock.y,
+  }
 }
 
 /** The shift of `nodeId`: that of the pinned node it is, or sits inside. */
