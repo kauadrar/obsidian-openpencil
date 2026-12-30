@@ -16,7 +16,6 @@ export const TRANSACTION_MCP_TOOLS: readonly TransactionToolDef[] = [
       'Start a named transaction on an open document (one active transaction per document). Holds autosave until commit or rollback. Returns { transaction_id, name, started_at }.',
     schema: v.strictObject({
       document_id: v.optional(v.string()),
-      path: v.optional(v.string()),
       page_id: v.optional(v.string()),
       name: v.optional(v.string()),
     }),

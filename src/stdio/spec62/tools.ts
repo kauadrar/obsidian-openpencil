@@ -12,7 +12,6 @@ import { checkMissingGlyphs, lintMissingGlyphIssues, type ShapedTextNodeInput } 
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
-  path: v.optional(v.string()),
   page_id: v.optional(v.string()),
 }
 

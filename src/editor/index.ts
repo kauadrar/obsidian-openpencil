@@ -44,6 +44,8 @@ import { installHostFonts } from '../host-font-install.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
 import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, executeSpec62Command, registerSpec62McpTools } from '../stdio/spec62/index.ts'
+import { LIST_RECENT_DOCUMENTS_SCHEMA, SAVE_DOCUMENT_SCHEMA, wrapSpec62ToolRegistration } from '../stdio/spec62/patch.ts'
+import { applyTargetPage, normalizeGetPageTreeArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
@@ -448,19 +450,13 @@ export function getCodegenPrompt(): string {
 
 const LIVE_FILE_OUTPUT_TOOLS = new Set(['export_svg', 'get_jsx', 'export_image', 'export_pdf'])
 
-const SAVE_DOCUMENT_SCHEMA = v.strictObject({
-  document_id: v.optional(v.string()),
-  path: v.optional(v.string()),
-  page_id: v.optional(v.string()),
-  agent_name: v.optional(v.string()),
-})
-
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
   installFontTool()
   installSpec62ToolPatches()
-  const originalRegisterTool = mcpServer.registerTool.bind(mcpServer)
-  const patchedServer = Object.create(mcpServer) as McpServer
+  const spec62Server = wrapSpec62ToolRegistration(mcpServer, sendRPC)
+  const originalRegisterTool = spec62Server.registerTool.bind(spec62Server)
+  const patchedServer = Object.create(spec62Server) as McpServer
   patchedServer.registerTool = ((name: string, config: unknown, cb: (args: Record<string, unknown>, extra: unknown) => Promise<unknown>) => {
     if (name === 'save_document') {
       return (originalRegisterTool as Function)(
@@ -562,9 +558,9 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
     'list_recent_documents',
     {
       description: 'List recently opened .fig and .pen design files in the Obsidian vault.',
-      inputSchema: toolStandardJSONSchema(v.strictObject({})),
+      inputSchema: toolStandardJSONSchema(LIST_RECENT_DOCUMENTS_SCHEMA),
     },
-    () => callDocTool('list_recent_documents', {}),
+    (args) => callDocTool('list_recent_documents', args as Record<string, unknown>),
   )
 
   const callTextDocTool = async (command: string, args: Record<string, unknown>) => {
@@ -629,11 +625,15 @@ export async function executeEditorTool(
   return await enqueueEditorOp(editor, async () => {
     if (isTokensMcpCommand(command)) {
       const figma = new FigmaAPI(editor.graph)
+      const explicitPageId = applyTargetPage(editor.graph, figma, args, {
+        documentId: ctx?.documentPath,
+        fallbackCurrentPageId: editor.state.currentPageId,
+      })
       const tokenCtx = {
         readOnly: ctx?.readOnly,
         mobile: ctx?.mobile,
         selectedIds: [...editor.state.selectedIds],
-        pageId: editor.state.currentPageId,
+        pageId: explicitPageId ?? editor.state.currentPageId,
         headless: false,
       }
       const mutates = isTokensMutatingCommand(command) && !isTokensDryRun(command, args)
@@ -681,6 +681,10 @@ export async function executeEditorTool(
     }
     if (isSpec62McpCommand(command)) {
       const figma = new FigmaAPI(editor.graph)
+      applyTargetPage(editor.graph, figma, args, {
+        documentId: ctx?.documentPath,
+        fallbackCurrentPageId: editor.state.currentPageId,
+      })
       wireExportImage(figma, editor.graph)
       const mutates = isSpec62MutatingCommand(command)
       if (!mutates) {
@@ -711,21 +715,27 @@ export async function executeEditorTool(
       }
       return { output, mutates: true }
     }
+    if (command === 'switch_page') {
+      const target = resolveSwitchPageTarget(editor.graph, args, ctx?.documentPath)
+      const changed = editor.state.currentPageId !== target.id
+      if (changed) {
+        editor.switchPage(target.id)
+        editor.requestRender()
+      }
+      return { output: { page: target.name, id: target.id, changed }, mutates: false }
+    }
+
     const tool = CORE_TOOLS_BY_NAME.get(command)
     if (!tool) throw mcpError('INVALID_ARGUMENT', `Unknown MCP tool: ${command}`)
 
-    // Spec 57 R4.3: an unknown page_id is INVALID_ARGUMENT, never a silent fallback to the current page.
-    if (typeof args.page_id === 'string' && args.page_id.trim()) {
-      const requestedPageId = args.page_id.trim()
-      const pages = editor.graph.getPages()
-      if (!pages.some((p) => p.id === requestedPageId)) {
-        throw mcpError('INVALID_ARGUMENT', `Unknown page_id "${requestedPageId}"`)
-      }
-    }
-
     const figma = new FigmaAPI(editor.graph)
+    applyTargetPage(editor.graph, figma, args, {
+      documentId: ctx?.documentPath,
+      fallbackCurrentPageId: editor.state.currentPageId,
+    })
     wireExportImage(figma, editor.graph)
-    await tool.loadFonts(figma, args)
+    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    await tool.loadFonts(figma, toolArgs)
 
     const replacedCheck = (res: unknown): unknown => {
       const docKey = ctx?.docKey ?? editor
@@ -748,7 +758,7 @@ export async function executeEditorTool(
     }
 
     if (!tool.mutates) {
-      return { output: replacedCheck(await tool.execute(figma, args)), mutates: false }
+      return { output: replacedCheck(await tool.execute(figma, toolArgs)), mutates: false }
     }
 
     const pageIds = editor.graph.getPages().map((p) => p.id)
@@ -765,7 +775,7 @@ export async function executeEditorTool(
     const versionBefore = editor.state.sceneVersion
     try {
       const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
-        const res = await tool.execute(figma, args)
+        const res = await tool.execute(figma, toolArgs)
         const deletedIds = new Set<string>()
         for (const id of beforeIds) {
           if (!editor.graph.getNode(id)) deletedIds.add(id)
@@ -822,8 +832,11 @@ export async function executeHeadlessTool(
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   if (isTokenTool) {
+    const explicitPageId = applyTargetPage(graph, figma, args, {
+      documentId: ctx?.documentName,
+    })
     const output = await executeTokensTool(graph, figma, command, args, {
-      pageId: currentPage?.id,
+      pageId: explicitPageId ?? currentPage?.id,
       headless: true,
     })
     const failed =
@@ -863,13 +876,25 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
+    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
     output = await executeSpec62Command(figma, command, args)
     mutates = isSpec62MutatingCommand(command)
+  } else if (command === 'switch_page') {
+    const target = resolveSwitchPageTarget(graph, args, ctx?.documentName)
+    const changed = figma.currentPage.id !== target.id
+    if (changed) {
+      const proxy = figma.getNodeById(target.id)
+      if (proxy) await figma.setCurrentPageAsync(proxy)
+    }
+    output = { page: target.name, id: target.id, changed }
+    mutates = false
   } else {
     const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
-    await resolvedTool.loadFonts(figma, args)
-    const rawOut = await resolvedTool.execute(figma, args)
+    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
+    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    await resolvedTool.loadFonts(figma, toolArgs)
+    const rawOut = await resolvedTool.execute(figma, toolArgs)
     const docKey = ctx?.docKey ?? graph
     const isNotFound =
       rawOut === null ||

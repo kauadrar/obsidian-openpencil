@@ -620,10 +620,8 @@ test('routeRpc filters list_recent_documents on disk and preserves no-arg output
   const filtered = await routeRpc(deps, 0, { command: 'list_recent_documents', args: { document_id: 'a.fig' } })
   assert.deepEqual(filtered, { ok: true, result: { files: [files[0]] } })
 
-  await assert.rejects(
-    () => routeRpc(deps, 0, { command: 'list_recent_documents', args: { document_id: 'missing.fig' } }),
-    /NOT_FOUND.*list_recent_documents with no arguments/,
-  )
+  const missing = await routeRpc(deps, 0, { command: 'list_recent_documents', args: { document_id: 'missing.fig' } })
+  assert.deepEqual(missing, { ok: true, result: { files: [] } })
 })
 
 test('executeSpec62Command dispatches spec62_check_glyphs cleanly', async () => {

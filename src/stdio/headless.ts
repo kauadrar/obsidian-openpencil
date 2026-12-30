@@ -24,6 +24,7 @@ import { executeComponentMcpCommand, isComponentMcpCommand } from '../editor/com
 import { findReplacedIdInArgs } from '../editor/components/mcp/errors.ts'
 import type { LibraryFileReader } from '../editor/components/mcp/catalog.ts'
 import { readDocumentFile } from './vault-files.ts'
+import { applyTargetPage, normalizeGetPageTreeArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 
 export { wireExportImage }
 
@@ -102,8 +103,11 @@ export async function executeHeadlessTool(
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   if (isTokenTool) {
+    const explicitPageId = applyTargetPage(graph, figma, args, {
+      documentId: options?.documentPath,
+    })
     const output = await executeTokensTool(graph, figma, command, args, {
-      pageId: currentPage?.id,
+      pageId: explicitPageId ?? currentPage?.id,
       headless: true,
     })
     const failed =
@@ -153,13 +157,25 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
+    applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
     output = await executeSpec62Command(figma, command, args)
     mutates = isSpec62MutatingCommand(command)
+  } else if (command === 'switch_page') {
+    const target = resolveSwitchPageTarget(graph, args, options?.documentPath)
+    const changed = figma.currentPage.id !== target.id
+    if (changed) {
+      const proxy = figma.getNodeById(target.id)
+      if (proxy) await figma.setCurrentPageAsync(proxy)
+    }
+    output = { page: target.name, id: target.id, changed }
+    mutates = false
   } else {
     const resolvedTool = tool ?? TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
-    await resolvedTool.loadFonts(figma, args)
-    const rawOut = await resolvedTool.execute(figma, args)
+    applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
+    const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
+    await resolvedTool.loadFonts(figma, toolArgs)
+    const rawOut = await resolvedTool.execute(figma, toolArgs)
     const docKey =
       options?.documentPath && options.documentPath.trim()
         ? options.documentPath.trim()

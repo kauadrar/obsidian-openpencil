@@ -8,7 +8,6 @@ import * as v from 'valibot'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
-  path: v.optional(v.string()),
   page_id: v.optional(v.string()),
   agent_name: v.optional(v.string()),
 }
