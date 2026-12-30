@@ -3282,12 +3282,14 @@
 }
 .op-shell .op-agent-marker.is-active .op-agent-glow,
 .op-shell .op-agent-marker.is-active .op-agent-shimmer,
-.op-shell .op-agent-marker.is-active .op-agent-outline::before {
+.op-shell .op-agent-marker.is-active .op-agent-outline::before,
+.op-shell .op-agent-marker.is-active .op-agent-sparkle-main {
   will-change: transform, opacity;
 }
 .op-shell .op-agent-marker.is-fading-out .op-agent-glow,
 .op-shell .op-agent-marker.is-fading-out .op-agent-shimmer,
-.op-shell .op-agent-marker.is-fading-out .op-agent-outline::before {
+.op-shell .op-agent-marker.is-fading-out .op-agent-outline::before,
+.op-shell .op-agent-marker.is-fading-out .op-agent-sparkle-main {
   will-change: auto;
 }
 /* Bare 14px dark-magenta sparkle floating outside top-right edge (flips below when m.y < 24) */
@@ -3311,6 +3313,8 @@
   display: block;
   width: 14px;
   height: 14px;
+  transform-origin: center;
+  animation: op-agent-sparkle-pulse 1.3s ease-in-out infinite;
 }
 
 @keyframes op-agent-ring-spin {
@@ -3328,6 +3332,10 @@
   0%, 100% { opacity: 0.12; }
   50% { opacity: 0.28; }
 }
+@keyframes op-agent-sparkle-pulse {
+  0%, 100% { transform: scale(0.86); opacity: 0.7; }
+  50% { transform: scale(1.18); opacity: 1; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .op-shell .op-agent-outline {
@@ -3339,5 +3347,10 @@
   .op-shell .op-agent-shimmer {
     display: none;
     animation: none;
+  }
+  .op-shell .op-agent-sparkle-main {
+    animation: none;
+    transform: none;
+    opacity: 1;
   }
 }
