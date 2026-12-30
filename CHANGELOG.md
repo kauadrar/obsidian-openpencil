@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.2-beta.6](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.5...0.6.2-beta.6) (2026-12-30)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Features
+
+* **mcp:** expose the Prototype control as 18 `prototype_*` tools on the live endpoint and the stdio bridge (spec 55).
+* **agent-edit:** highlight the parts an MCP agent edits, in Claude terracotta (`#d97757` dark, `#c45d3a` light), with a plain 1px border, a subtle halo, a dual shimmer and a small pulsing sparkle that scales with zoom (spec 56). The highlight is removed when idle and respects reduced-motion settings.
+* **settings:** add an `MCP agent edit animation` toggle and an `MCP agent highlight color` picker, with Reset. Changes apply without restarting Obsidian.
+
+### Bug Fixes
+
+* **prototype:** the Device dropdown in the Prototype inspector shows `Custom (W×H)` and clears stale dimensions when you switch back to a preset.
+
+### Known limits for this beta
+
+* Tests: 301 of 305 pass. The 4 failures are existing Playwright tests that need Chromium, which is not installed in this environment.
+* Live QA ran on `test_vault`. The canvas fill can lag one edit behind in the test harness, and the DevTools console was not checked.
+
 ## [0.6.2-beta.5](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.4...0.6.2-beta.5) (2026-12-30)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
