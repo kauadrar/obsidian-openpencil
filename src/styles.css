@@ -3279,6 +3279,10 @@
   text-overflow: ellipsis;
 }
 @media (max-width: 640px) {
+  /* The toolbar sits higher and is taller here: keep the screen above it. */
+  .op-shell .op-present-stage {
+    padding-bottom: calc(max(38px, env(safe-area-inset-bottom)) + 56px);
+  }
   .op-shell .op-present-controls.is-hidden {
     opacity: 1;
   }

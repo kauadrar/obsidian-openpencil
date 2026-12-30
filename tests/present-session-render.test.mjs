@@ -6,7 +6,7 @@ import { createOffscreenRenderer } from '@open-pencil/core/canvas'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { pngFormat } from '@open-pencil/core/io'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
-import { createPresentSessionState, setSessionVariableMode } from '../src/editor/prototype/present/runtime.ts'
+import { createPresentSessionState, evaluateCondition, setSessionVariableMode } from '../src/editor/prototype/present/runtime.ts'
 import { presentVariableValues, projectSessionGraph } from '../src/editor/prototype/present/session-graph.ts'
 
 const color = (r, g, b) => ({ r, g, b, a: 1 })
@@ -109,8 +109,12 @@ test('state reports each variable as the current frame shows it in the active mo
   const reported = () => presentVariableValues(doc.graph, doc.start, session)[surface]
 
   assert.equal(reported(), '#FFFFFF')
+  const isDark = { variableId: surface, operator: 'EQ', value: '#000000' }
+  const holds = () => evaluateCondition({ variables: presentVariableValues(doc.graph, doc.start, session) }, isDark)
+  assert.equal(holds(), false)
   setSessionVariableMode(session, doc.collection, doc.dark, doc.start)
   assert.equal(reported(), '#000000')
+  assert.equal(holds(), true, 'a condition compares the active mode')
 
   // A value written this session wins in every mode.
   session.variables[surface] = '#FF0000'

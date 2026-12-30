@@ -21,6 +21,7 @@ import {
   SCROLL_AXIS_OPTIONS,
   SCROLL_BEHAVIOR_OPTIONS,
   TRIGGER_OPTIONS,
+  stripTrigger,
 } from '../src/editor/prototype/interactions.ts'
 import {
   readNodeInteractions,
@@ -726,4 +727,24 @@ test('a trigger field that does not apply to the trigger is refused, not dropped
       else assert.throws(() => validateTrigger(trigger), /BAD_TRIGGER/, `${field} on ${type}`)
     }
   }
+})
+
+test('leftover trigger fields are dropped from stored data and from writes, but refused from a caller', () => {
+  const stale = { type: 'ON_CLICK', delayMs: 800, key: 'a', scrollAxis: 'VERTICAL', scrollThresholdPx: 100 }
+  assert.deepEqual(stripTrigger(stale), { type: 'ON_CLICK' })
+  assert.deepEqual(stripTrigger({ ...stale, type: 'ON_SCROLL' }), { type: 'ON_SCROLL', scrollAxis: 'VERTICAL', scrollThresholdPx: 100 })
+  assert.throws(() => validateTrigger(stale), /BAD_TRIGGER/)
+
+  const graph = createDocumentGraph()
+  const node = graph.createNode('FRAME', graph.getPages()[0].id, { name: 'Screen' })
+  const ix = { id: 'i', trigger: stale, action: { type: 'BACK' }, animation: { type: 'INSTANT', durationMs: 0, easing: 'LINEAR' } }
+  writeNodeInteractions(graph, node.id, [ix])
+  const written = graph.getNode(node.id).pluginData[0]
+  assert.doesNotMatch(written.value, /delayMs/)
+
+  // As a document saved before this stored it.
+  graph.updateNode(node.id, { pluginData: [{ ...written, value: JSON.stringify([ix]) }] })
+  const [read] = readNodeInteractions(graph, node.id)
+  assert.deepEqual(read.trigger, { type: 'ON_CLICK' })
+  assert.deepEqual(validateTrigger(read.trigger), { type: 'ON_CLICK' }, 'what is read can be passed back')
 })

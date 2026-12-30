@@ -31,6 +31,7 @@ jobs:
       - run: npm run check:icons
       - run: npm run check:paste
       - run: npm run check:marquee
+      - run: npm run check:present
       - uses: actions/upload-artifact@v7
         with:
           name: plugin

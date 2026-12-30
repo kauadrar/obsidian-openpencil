@@ -585,7 +585,9 @@ function executeAction(
   }
   if (act.type === 'CONDITIONAL') {
     if (!act.condition) return false
-    const branch = evaluateCondition(session, act.condition)
+    // Compare what the current frame shows: its active modes, as get_state reports them.
+    const variables = presentVariableValues(props.editor.graph, nav.value.currentFrameId, session)
+    const branch = evaluateCondition({ variables }, act.condition)
       ? (act.ifActions ?? [])
       : (act.elseActions ?? [])
     let any = false

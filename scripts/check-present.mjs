@@ -106,6 +106,9 @@ async function run(device, zoom, size) {
   await page.waitForFunction(() => window.ready === true, null, { timeout: 30_000 })
   await page.keyboard.press('ControlOrMeta+Shift+Enter')
   await page.waitForSelector('.op-present-img')
+  // The start notice would sit over the pixels sampled below; a click dismisses it.
+  const toast = page.locator('.op-present-toast')
+  if (await toast.isVisible()) await toast.click()
   if (zoom === '100%') await page.keyboard.press('Shift+Digit1')
   await page.waitForTimeout(500)
 
@@ -115,6 +118,9 @@ async function run(device, zoom, size) {
   check('the whole screen viewport is inside the Present view', inside, JSON.stringify({ view: start.view, root: start.root }))
   check('the top of the frame is not clipped', start.frame.top >= start.root.top && start.frame.left >= start.root.left,
     `frame top ${start.frame.top}`)
+
+  const toolbar = await page.evaluate(() => document.querySelector('.op-present-controls').getBoundingClientRect().top)
+  check('the toolbar is below the screen', toolbar >= start.view.bottom, `toolbar top ${toolbar}, screen bottom ${start.view.bottom}`)
 
   const scale = start.frame.width / 390
   const cx = (start.view.left + start.view.right) / 2
@@ -157,8 +163,7 @@ async function run(device, zoom, size) {
       await page.keyboard.press('Shift+Digit0')
       await page.waitForTimeout(500)
       const fitted = await layout(page)
-      // Sampled near the bar's upper edge: in a narrow window the Present toolbar covers its lower part.
-      const bottom = await pixel(page, fitted.view.left + 20, fitted.view.bottom - 22)
+      const bottom = await pixel(page, fitted.view.left + 20, fitted.view.bottom - 10)
       check('the bottom bar stays at the bottom after switching to fit', bottom === '0,0,255',
         `${bottom}, scrollTop ${fitted.scrollTop}`)
     }
@@ -174,7 +179,8 @@ try {
   for (const device of ['fit', 'phone']) {
     for (const zoom of ['fit', '100%']) await run(device, zoom, { width: 1024, height: 700 })
   }
-  await run('fit', '100%', { width: 360, height: 700 })
+  for (const zoom of ['fit', '100%']) await run('fit', zoom, { width: 360, height: 700 })
+  await run('phone', '100%', { width: 640, height: 700 })
 } finally {
   await browser.close()
   server.close()

@@ -14,6 +14,7 @@ import {
   isSafeLinkUrl,
   normalizeEnumInput,
   normalizeScrollBehaviorInput,
+  TRIGGER_FIELD_OWNERS,
   OVERFLOW_DIRECTION_OPTIONS,
   OVERLAY_POSITION_OPTIONS,
   PROPAGATE_MATCH_BY_OPTIONS,
@@ -328,14 +329,6 @@ export function validateUrl(raw: unknown): string {
   return trimmed
 }
 
-// The one trigger type each optional field belongs to.
-const TRIGGER_FIELDS: Record<string, TriggerType> = {
-  delayMs: 'AFTER_DELAY',
-  key: 'KEY',
-  scrollAxis: 'ON_SCROLL',
-  scrollThresholdPx: 'ON_SCROLL',
-}
-
 export function validateTrigger(raw: unknown): PrototypeTrigger {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_TRIGGER', 'trigger must be an object with a type field')
@@ -351,7 +344,7 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
   if (!TRIGGER_TYPES.has(type)) {
     protoError('BAD_TRIGGER', `unknown trigger type "${obj.type}"; expected one of: ${TRIGGER_LIST.join(', ')}`)
   }
-  const known = ['type', ...Object.keys(TRIGGER_FIELDS)]
+  const known = ['type', ...Object.keys(TRIGGER_FIELD_OWNERS)]
   const unknown = Object.keys(obj).filter((field) => !known.includes(field))
   if (unknown.length > 0) {
     protoError(
@@ -359,7 +352,7 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
       `unknown trigger field ${unknown.map((field) => `"${field}"`).join(', ')}; expected one of: ${known.join(', ')}`,
     )
   }
-  for (const [field, owner] of Object.entries(TRIGGER_FIELDS)) {
+  for (const [field, owner] of Object.entries(TRIGGER_FIELD_OWNERS)) {
     if (type !== owner && obj[field] !== undefined) {
       protoError('BAD_TRIGGER', `trigger.${field} is only allowed on ${owner} triggers (got ${type})`)
     }

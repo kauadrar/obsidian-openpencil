@@ -5,6 +5,7 @@
 //   settings are stored on graph.rootId keyed by pageId under pluginId 'open-pencil'.
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
+  stripTrigger,
   usesDirection,
   type OverflowDirection,
   type PagePrototypeData,
@@ -42,7 +43,9 @@ function writeRaw(graph: SceneGraph, nodeId: string, value: string | null): void
   graph.updateNode(nodeId, { pluginData: next } as Partial<SceneNode>)
 }
 
-function normalizeInteractionOnRead(ix: PrototypeInteraction): PrototypeInteraction {
+/** Drops what an interaction's types give no meaning to. Applied on read, for stored data, and on write. */
+function normalizeInteraction(stored: PrototypeInteraction): PrototypeInteraction {
+  const ix = stored?.trigger ? { ...stored, trigger: stripTrigger(stored.trigger) } : stored
   if (ix?.animation && !usesDirection(ix.animation.type) && 'direction' in ix.animation && ix.animation.direction !== undefined) {
     const { direction: _dropped, ...restAnim } = ix.animation
     return { ...ix, animation: restAnim }
@@ -55,7 +58,7 @@ export function readNodeInteractions(graph: SceneGraph, nodeId: string): Prototy
   if (!raw) return []
   try {
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as PrototypeInteraction[]).map(normalizeInteractionOnRead) : []
+    return Array.isArray(parsed) ? (parsed as PrototypeInteraction[]).map(normalizeInteraction) : []
   } catch {
     return []
   }
@@ -66,7 +69,7 @@ export function writeNodeInteractions(
   nodeId: string,
   interactions: readonly PrototypeInteraction[],
 ): void {
-  writeRaw(graph, nodeId, interactions.length === 0 ? null : JSON.stringify(interactions))
+  writeRaw(graph, nodeId, interactions.length === 0 ? null : JSON.stringify(interactions.map(normalizeInteraction)))
 }
 
 function readAllPagesData(graph: SceneGraph): Record<string, PagePrototypeData> {

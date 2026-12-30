@@ -56,6 +56,23 @@ export interface PrototypeTrigger {
   scrollThresholdPx?: number // ON_SCROLL (default 0, must be >= 0)
 }
 
+/** The one trigger type each optional trigger field belongs to. */
+export const TRIGGER_FIELD_OWNERS = {
+  delayMs: 'AFTER_DELAY',
+  key: 'KEY',
+  scrollAxis: 'ON_SCROLL',
+  scrollThresholdPx: 'ON_SCROLL',
+} as const satisfies Record<Exclude<keyof PrototypeTrigger, 'type'>, TriggerType>
+
+/** `trigger` without the fields that belong to another type, as left behind by a type change. */
+export function stripTrigger(trigger: PrototypeTrigger): PrototypeTrigger {
+  const kept = Object.entries(trigger).filter(
+    ([field]) => !Object.hasOwn(TRIGGER_FIELD_OWNERS, field)
+      || TRIGGER_FIELD_OWNERS[field as keyof typeof TRIGGER_FIELD_OWNERS] === trigger.type,
+  )
+  return Object.fromEntries(kept) as unknown as PrototypeTrigger
+}
+
 export interface OverlayOptions {
   position: OverlayPosition
   offsetX?: number

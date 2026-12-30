@@ -124,7 +124,7 @@ export function resolveBoundFillColorHex(
 }
 
 export function evaluateCondition(
-  session: PresentSessionState,
+  session: Pick<PresentSessionState, 'variables'>,
   condition: ConditionPayload,
 ): boolean {
   if (!(condition.variableId in session.variables)) return false
