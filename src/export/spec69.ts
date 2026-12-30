@@ -186,6 +186,11 @@ const FORMAT_EXT_MAP: Readonly<Record<Spec69ExportFormat, readonly string[]>> = 
 const DRIVE_LETTER_RE = /^[a-zA-Z]:/
 const FORBIDDEN_TOP_SEGMENTS: ReadonlySet<string> = new Set(['.obsidian', '.git'])
 
+/** Case-insensitive check for forbidden top-level vault folders (`.obsidian`, `.git`). */
+export function isForbiddenTopSegment(segment: string): boolean {
+  return FORBIDDEN_TOP_SEGMENTS.has(segment.toLowerCase())
+}
+
 export function normalizeSpec69Format(format: unknown): Spec69ExportFormat | null {
   if (typeof format !== 'string') return 'png'
   const lower = format.trim().toLowerCase()
@@ -236,7 +241,7 @@ export function validateVaultRelativePathSyntax(
     )
   }
 
-  if (FORBIDDEN_TOP_SEGMENTS.has(cleanSegments[0])) {
+  if (isForbiddenTopSegment(cleanSegments[0])) {
     return spec69Error(
       'PATH_OUTSIDE_EXPORT_ROOTS',
       `Refusing to write inside "${cleanSegments[0]}/": ${rawPath}`,

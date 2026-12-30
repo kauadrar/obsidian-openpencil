@@ -20,7 +20,8 @@ import {
   validateOnMissingGlyph,
   validateVaultRelativePathSyntax,
 } from '../src/export/spec69.ts'
-import { preflightVaultExportPath, writeVaultExportFileAtomic } from '../src/export/vault-write.ts'
+import { writeVaultExportFileAtomic } from '../src/export/vault-write.ts'
+import { resolveExportPath, writeExportFile } from '../src/stdio/export-paths.ts'
 import {
   buildNodeMissingGlyphItems,
   checkGlyphs,
@@ -205,7 +206,10 @@ test('validateVaultRelativePathSyntax enforces traversal, format, and forbidden 
   assert.equal(validateVaultRelativePathSyntax('exports/frame.jpg', 'png').code, 'PATH_FORMAT_MISMATCH')
   assert.equal(validateVaultRelativePathSyntax('exports/doc.png', 'pdf').code, 'PATH_FORMAT_MISMATCH')
   assert.equal(validateVaultRelativePathSyntax('.obsidian/a.png', 'png').code, 'PATH_OUTSIDE_EXPORT_ROOTS')
+  assert.equal(validateVaultRelativePathSyntax('.Obsidian/x.png', 'png').code, 'PATH_OUTSIDE_EXPORT_ROOTS')
+  assert.equal(validateVaultRelativePathSyntax('.OBSIDIAN/y.png', 'png').code, 'PATH_OUTSIDE_EXPORT_ROOTS')
   assert.equal(validateVaultRelativePathSyntax('.git/a.png', 'png').code, 'PATH_OUTSIDE_EXPORT_ROOTS')
+  assert.equal(validateVaultRelativePathSyntax('.Git/z.png', 'png').code, 'PATH_OUTSIDE_EXPORT_ROOTS')
   assert.equal(validateVaultRelativePathSyntax('exports/frame.png', 'png').ok, true)
   assert.equal(validateVaultRelativePathSyntax('exports/frame.jpeg', 'jpg').ok, true)
 })
@@ -258,6 +262,26 @@ test('writeVaultExportFileAtomic enforces exportRoots, symlinks, overwrite, and 
     fs.symlinkSync(path.join(vault, 'real-dir'), path.join(vault, 'exports', 'linkdir'))
     const wDirLink = writeVaultExportFileAtomic(vault, 'exports/linkdir/frame.png', pngBytes, { format: 'png' })
     assert.equal(wDirLink.code, 'PATH_SYMLINK_REJECTED')
+
+    // B1 regression: case-insensitive forbidden top-level folders (.obsidian, .git) rejected on disk.
+    for (const forbidden of ['.Obsidian/x.png', '.OBSIDIAN/y.png', '.Git/z.png']) {
+      const res = writeVaultExportFileAtomic(vault, forbidden, pngBytes, { format: 'png' })
+      assert.equal(res.code, 'PATH_OUTSIDE_EXPORT_ROOTS', `expected PATH_OUTSIDE_EXPORT_ROOTS for ${forbidden}`)
+      assert.equal(fs.existsSync(path.join(vault, forbidden)), false)
+    }
+
+    // B3 regression: Spec 63 absolute-root resolveExportPath rejects case-variant forbidden segments, and writeExportFile is atomic.
+    const realVault = fs.realpathSync(vault)
+    for (const forbidden of ['.Obsidian/x.png', '.OBSIDIAN/y.png', '.Git/z.png']) {
+      assert.throws(
+        () => resolveExportPath(path.join(realVault, forbidden), [realVault], { format: 'PNG' }),
+        (err) => err && err.code === 'PATH_OUTSIDE_EXPORT_ROOTS',
+      )
+    }
+    const atomicTarget = path.join(realVault, 'exports', 'atomic-abs.png')
+    writeExportFile(atomicTarget, pngBytes)
+    assert.deepEqual(fs.readFileSync(atomicTarget), pngBytes)
+    assert.deepEqual(fs.readdirSync(path.join(realVault, 'exports')).filter((f) => f.includes('.tmp-')), [])
 
     // AC-69-21: PATH_WRITE_UNAVAILABLE includes minimum plugin version.
     const unavail = pathWriteUnavailableError()

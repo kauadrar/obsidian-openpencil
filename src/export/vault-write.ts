@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
+  isForbiddenTopSegment,
   spec69Error,
   validateVaultRelativePathSyntax,
   type Spec69ErrorPayload,
@@ -168,6 +169,16 @@ export function preflightVaultExportPath(
   }
 
   const targetPath = path.join(parentReal, path.basename(logicalTarget))
+
+  // Defense-in-depth: also verify resolved realpath segments do not enter `.obsidian/` or `.git/` (case-insensitive).
+  const resolvedRel = path.relative(vaultReal, targetPath)
+  const firstResolvedSeg = resolvedRel.split(path.sep).filter(Boolean)[0]
+  if (firstResolvedSeg && isForbiddenTopSegment(firstResolvedSeg)) {
+    return spec69Error(
+      'PATH_OUTSIDE_EXPORT_ROOTS',
+      `Refusing to write inside "${firstResolvedSeg}/": ${syntax.path}`,
+    )
+  }
 
   // Step 5: Existing target check.
   if (existsSync(targetPath) && options.overwrite !== true) {
