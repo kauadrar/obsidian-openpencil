@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig, type Plugin } from 'vite'
 import { openPencil } from '@open-pencil/core/node/vite'
+import { applyCorePatch, corePath, EDITOR_PATCHES } from './scripts/core-patches.mjs'
 
 /**
  * Swaps one SDK module for the plugin's own copy. The SDK's canvas input imports the marquee rule by a relative
@@ -22,47 +23,21 @@ function replaceSdkModule(fileName: string, replacement: string): Plugin {
   }
 }
 
-/** Rewrites one expression in a module of @open-pencil/core. The build stops if the SDK no longer reads this way. */
-function patchCore(name: string, file: string, find: RegExp, replacement: string): Plugin {
+/** Applies one of the rewrites in scripts/core-patches.mjs to the editor bundle. */
+function patchCore(patch: (typeof EDITOR_PATCHES)[number]): Plugin {
   let replaced = false
   return {
-    name: `openpencil-${name}`,
+    name: `openpencil-${patch.name}`,
     enforce: 'pre',
     transform(code, id) {
-      if (!id.replace(/\\/g, '/').endsWith(`/@open-pencil/core/dist/${file}`)) return null
-      if (!find.test(code)) this.error(`${find} not found in @open-pencil/core/dist/${file}; check ${name}`)
+      if (!id.replace(/\\/g, '/').endsWith(corePath(patch))) return null
       replaced = true
-      return { code: code.replace(find, () => replacement), map: null }
+      return { code: applyCorePatch(patch, code), map: null }
     },
     buildEnd(error) {
-      if (!error && !replaced) this.error(`@open-pencil/core/dist/${file} was not built; check ${name}`)
+      if (!error && !replaced) this.error(`${corePath(patch)} was not built; check ${patch.name}`)
     },
   }
-}
-
-/**
- * Runs auto arrange on the main thread. OpenPencil starts ELK in a Web Worker loaded from this bundle's folder,
- * which Obsidian serves from another origin than the page, and unlike the SDK's other workers it has no fallback,
- * so every Arrange command failed. Without a worker factory the SDK uses ELK's bundled build instead.
- */
-function elkOnMainThread(): Plugin {
-  const factory = /createElkLayout\(typeof Worker === "undefined" \? null : \(\) => new Worker\([^;]*\);/
-  return patchCore('elk-on-main-thread', 'layout/arrange/elk.js', factory, 'createElkLayout(null);')
-}
-
-/**
- * Makes a flow or a tree of layers with no connectors run the way its command says. ELK sees each as a graph of
- * its own and packs those side by side, so "top to bottom" gave a row. They are chained in the order they stand.
- */
-function arrangeUnconnectedInOrder(): Plugin {
-  const edges = `edges: edges.length > 0 || (options.layout !== "flow" && options.layout !== "tree") ? edges : ((along) => {
-    const back = options.direction === "RL" || options.direction === "BT" ? -1 : 1;
-    const across = along === "x" ? "y" : "x";
-    const order = [...top].sort((a, b) => back * (a[along] - b[along] || a[across] - b[across]));
-    return order.slice(1).map((node, i) => ({ id: "order-" + i, from: order[i].id, to: node.id }));
-  })(options.direction === "LR" || options.direction === "RL" ? "x" : "y")
-\t};`
-  return patchCore('arrange-unconnected-in-order', 'layout/arrange/layers.js', /\bedges\n\t\};/, edges)
 }
 
 /**
@@ -107,8 +82,7 @@ export default defineConfig({
   base: './',
   plugins: [
     replaceSdkModule('canvas/transform/marquee.js', fileURLToPath(new URL('./src/editor/marquee.ts', import.meta.url))),
-    elkOnMainThread(),
-    arrangeUnconnectedInOrder(),
+    ...EDITOR_PATCHES.map(patchCore),
     vue(),
     openPencil({ inject: false }),
     inlineComponentStyles(),

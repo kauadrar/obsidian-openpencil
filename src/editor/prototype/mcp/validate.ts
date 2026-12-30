@@ -203,10 +203,18 @@ export function validatePropagateMatchBy(raw: unknown): PropagateMatchBy {
   if (typeof norm !== 'string' || !PROPAGATE_MATCH_BYS.has(norm)) {
     protoError(
       'INVALID_INPUT',
-      `Invalid matchBy: expected one of ${PROPAGATE_MATCH_BY_OPTIONS.join(', ')}`,
+      `Invalid matchBy: expected one of ${PROPAGATE_MATCH_BY_OPTIONS.join(', ')} for a targetScope list; nodeId applies to an object targetScope`,
     )
   }
   return norm as PropagateMatchBy
+}
+
+/** matchBy for an object targetScope (spec 58 H), which has its own two ways of finding a target. */
+export function validateScopeMatchBy(raw: unknown): 'name' | 'nodeId' {
+  const norm = normalizeEnumInput(raw)
+  if (norm === 'NAME') return 'name'
+  if (norm === 'NODEID') return 'nodeId'
+  protoError('INVALID_INPUT', 'Invalid matchBy: expected one of name, nodeId for an object targetScope; TYPE applies to a targetScope list')
 }
 
 export function validateScreenshotScale(raw: unknown): number {

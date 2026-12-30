@@ -4,6 +4,24 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { build } from 'esbuild'
+import { applyCorePatch, corePath, STDIO_PATCHES } from './core-patches.mjs'
+
+const patched = new Set()
+const patchCore = {
+  name: 'openpencil-patch-core',
+  setup({ onLoad, onEnd }) {
+    onLoad({ filter: /[\\/]@open-pencil[\\/]core[\\/]dist[\\/].*\.js$/ }, ({ path }) => {
+      const patch = STDIO_PATCHES.find((candidate) => path.replace(/\\/g, '/').endsWith(corePath(candidate)))
+      if (!patch) return null
+      patched.add(patch)
+      return { contents: applyCorePatch(patch, readFileSync(path, 'utf8')), loader: 'js' }
+    })
+    onEnd(({ errors }) => {
+      const missed = STDIO_PATCHES.filter((patch) => !patched.has(patch))
+      if (errors.length === 0 && missed.length > 0) throw new Error(`Not bundled, so not patched: ${missed.map(corePath).join(', ')}`)
+    })
+  },
+}
 
 const banner = [
   '#!/usr/bin/env node',
@@ -19,6 +37,7 @@ await build({
   outfile: 'bin/openpencil-mcp.mjs',
   banner: { js: banner },
   external: ['fsevents'],
+  plugins: [patchCore],
   logLevel: 'warning',
 })
 

@@ -52,6 +52,7 @@ import {
   validateFlowPresentationPatch,
   validatePresentationPatch,
   validatePropagateMatchBy,
+  validateScopeMatchBy,
   validateScreenshotScale,
   validateTrigger,
 } from './validate.ts'
@@ -976,16 +977,32 @@ async function dispatchPrototypeCommand(
       const mode = normalizeEnumInput(args.mode) === 'APPEND' ? 'append' : 'replace'
       const dryRun = args.dryRun === true
 
+      // A supplied interaction is written instead of the source's own, whichever form targetScope takes.
+      const optionalIx =
+        args.interaction && typeof args.interaction === 'object' && !Array.isArray(args.interaction)
+          ? (args.interaction as { trigger: unknown; action: unknown; animation?: unknown })
+          : null
+
       // A link to a deleted variable or collection is not copied to another layer; it stays on the source.
       const copyable: PrototypeInteraction[] = []
       const notCopied: Array<{ nodeId: string; interactionId: string; reason: string }> = []
-      for (const ix of sourceInteractions) {
+      for (const ix of optionalIx ? [] : sourceInteractions) {
         const reason = deletedReferenceReason(editor.graph, ix.action)
         if (reason) notCopied.push({ nodeId: sourceNode.id, interactionId: ix.id, reason })
         else copyable.push(ix)
       }
       // With every source link skipped there is nothing to put in place of a target's own, so none is written.
       const nothingToCopy = copyable.length === 0 && notCopied.length > 0
+
+      /** The interactions to write on one target; a supplied one is validated against that target. */
+      const clonesFor = (targetNodeId: string): PrototypeInteraction[] => {
+        if (!optionalIx) return copyable.map(cloneInteractionWithNewId)
+        const trigger = validateTrigger(optionalIx.trigger)
+        const targetPageId = findPageIdForNode(editor.graph, targetNodeId) ?? pageId
+        const action = validateAction(editor.graph, targetPageId, optionalIx.action, targetNodeId)
+        const { animation } = validateAnimationWithIgnored(optionalIx.animation, DEFAULT_ANIMATION)
+        return [{ id: makeId('ix'), trigger, action, animation }]
+      }
 
       // Spec 64 §2: targetScope as string[] (strict descendants matching matchBy: "name" | "type").
       if (args.targetScope === undefined || args.targetScope === null) {
@@ -1000,15 +1017,6 @@ async function dispatchPrototypeCommand(
         const seen = new Set<string>()
         const matchedIds: string[] = []
         const writes: Array<{ nodeId: string; next: PrototypeInteraction[] }> = []
-
-        const optionalIx =
-          args.interaction && typeof args.interaction === 'object' && !Array.isArray(args.interaction)
-            ? (args.interaction as {
-                trigger: unknown
-                action: unknown
-                animation?: unknown
-              })
-            : null
 
         for (const scopeId of args.targetScope) {
           if (typeof scopeId !== 'string' || !editor.graph.getNode(scopeId)) {
@@ -1049,18 +1057,9 @@ async function dispatchPrototypeCommand(
         let created = 0
         let replaced = 0
         for (const targetNodeId of matchedIds) {
-          if (nothingToCopy && !optionalIx) break
+          if (nothingToCopy) break
           const existing = readNodeInteractions(editor.graph, targetNodeId)
-          let clones: PrototypeInteraction[]
-          if (optionalIx) {
-            const trigger = validateTrigger(optionalIx.trigger)
-            const targetPageId = findPageIdForNode(editor.graph, targetNodeId) ?? pageId
-            const action = validateAction(editor.graph, targetPageId, optionalIx.action, targetNodeId)
-            const { animation } = validateAnimationWithIgnored(optionalIx.animation, DEFAULT_ANIMATION)
-            clones = [{ id: makeId('ix'), trigger, action, animation }]
-          } else {
-            clones = copyable.map(cloneInteractionWithNewId)
-          }
+          const clones = clonesFor(targetNodeId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
           writes.push({ nodeId: targetNodeId, next })
           created += clones.length
@@ -1079,13 +1078,13 @@ async function dispatchPrototypeCommand(
           )
         }
 
-        const allSkipped = optionalIx ? skippedReasons : [...skippedReasons, ...notCopied]
+        const allSkipped = [...skippedReasons, ...notCopied]
         return {
           output: withDocPath(
             {
               matched: matchedIds.length,
               candidateIds: matchedIds,
-              propagatedTo: nothingToCopy && !optionalIx ? 0 : matchedIds.length,
+              propagatedTo: nothingToCopy ? 0 : matchedIds.length,
               skipped: allSkipped.length,
               skippedReasons: allSkipped,
               created,
@@ -1102,7 +1101,7 @@ async function dispatchPrototypeCommand(
       const scope = (typeof args.targetScope === 'object'
         ? args.targetScope
         : {}) as { componentId?: string; pageId?: string; nodeIds?: string[] }
-      const matchBy = normalizeEnumInput(args.matchBy) === 'NODEID' ? 'nodeId' : 'name'
+      const matchBy = args.matchBy === undefined ? 'name' : validateScopeMatchBy(args.matchBy)
 
       const targetRoots: string[] = []
       if (Array.isArray(scope.nodeIds)) {
@@ -1158,7 +1157,7 @@ async function dispatchPrototypeCommand(
             continue
           }
           const existing = readNodeInteractions(editor.graph, rootId)
-          const clones = copyable.map(cloneInteractionWithNewId)
+          const clones = clonesFor(rootId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
           writes.push({ nodeId: rootId, next })
           propagatedTo++
@@ -1177,7 +1176,7 @@ async function dispatchPrototypeCommand(
         }
         const targetNodeId = matches[0]
         const existing = readNodeInteractions(editor.graph, targetNodeId)
-        const clones = copyable.map(cloneInteractionWithNewId)
+        const clones = clonesFor(targetNodeId)
         const next = mode === 'append' ? [...existing, ...clones] : clones
         writes.push({ nodeId: targetNodeId, next })
         propagatedTo++

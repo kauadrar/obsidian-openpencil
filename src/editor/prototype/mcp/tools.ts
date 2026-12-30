@@ -236,7 +236,7 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_propagate_interactions',
     description:
-      'One-shot copy of interactions from sourceNodeId to strict descendant target nodes inside targetScope (array of node IDs, or legacy { componentId | pageId | nodeIds }). matchBy: "NAME" or "TYPE" (case-insensitive; exact case-sensitive name match; never attaches to root containers or source node). Returns matched, skipped, skippedReasons. A source interaction that names a deleted variable or collection is not copied and is listed with interactionId and reason DELETED_VARIABLE or DELETED_COLLECTION; if none is left to copy, targets are unchanged. Supports dryRun. One undo step.',
+      'One-shot copy of interactions from sourceNodeId to strict descendant target nodes inside targetScope (array of node IDs, or legacy { componentId | pageId | nodeIds }). matchBy, case-insensitive: "name" (default) or "type" for a targetScope list (exact case-sensitive name match; never attaches to root containers or source node); "name" (default) or "nodeId" for an object targetScope. A supplied interaction is validated and written instead of the source interactions. Returns matched, skipped, skippedReasons. A source interaction that names a deleted variable or collection is not copied and is listed with interactionId and reason DELETED_VARIABLE or DELETED_COLLECTION; if none is left to copy, targets are unchanged. Supports dryRun. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       sourceNodeId: v.string(),

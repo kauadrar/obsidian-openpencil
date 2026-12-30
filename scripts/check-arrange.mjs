@@ -73,10 +73,12 @@ try {
     check(`${command} undoes in one step`, result.apart && result.undone)
     check(`${command} logs no error`, errors.length === 0, errors.join('; '))
   }
-  // A flow or tree runs the way its command says, with the layers joined by connectors or not.
-  for (const [command, axis] of [['FlowDown', 'y'], ['FlowRight', 'x'], ['TreeDown', 'y'], ['TreeRight', 'x']]) {
-    for (const joined of [true, false]) {
-      const boxes = await page.evaluate(async ({ command, joined }) => {
+  // A flow or tree runs the way its command says, with the layers joined by connectors or not, from the palette
+  // command and from the in-plugin `arrange` tool alike.
+  for (const [command, mode, direction, axis] of
+    [['FlowDown', 'flow', 'TB', 'y'], ['FlowRight', 'flow', 'LR', 'x'], ['TreeDown', 'tree', 'TB', 'y'], ['TreeRight', 'tree', 'LR', 'x']]) {
+    for (const [joined, via] of [[true, 'command'], [false, 'command'], [false, 'tool']]) {
+      const boxes = await page.evaluate(async ({ command, mode, direction, joined, via }) => {
         const editor = window.smokeEditor
         const pageId = editor.state.currentPageId
         for (const id of [...editor.graph.getNode(pageId).childIds]) editor.graph.deleteNode(id)
@@ -92,13 +94,18 @@ try {
         editor.select(ids)
         const read = () => ids.map((id) => ({ x: editor.graph.getNode(id).x, y: editor.graph.getNode(id).y }))
         const before = JSON.stringify(read())
-        window.smokeMounted.runCommand(`selection.arrange${command}`)
-        for (let i = 0; i < 100 && JSON.stringify(read()) === before; i++) await new Promise((r) => setTimeout(r, 50))
+        if (via === 'tool') {
+          const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+          await mod.executeEditorTool(editor, 'arrange', { ids, mode, direction })
+        } else {
+          window.smokeMounted.runCommand(`selection.arrange${command}`)
+          for (let i = 0; i < 100 && JSON.stringify(read()) === before; i++) await new Promise((r) => setTimeout(r, 50))
+        }
         return read()
-      }, { command, joined })
+      }, { command, mode, direction, joined, via })
       const cross = axis === 'x' ? 'y' : 'x'
       const inOrder = boxes.every((box, i) => i === 0 || (box[axis] > boxes[i - 1][axis] && box[cross] === boxes[0][cross]))
-      check(`${command} runs along ${axis}, ${joined ? 'joined' : 'unconnected'}`, inOrder, JSON.stringify(boxes))
+      check(`${command} runs along ${axis}, ${joined ? 'joined' : 'unconnected'}, by ${via}`, inOrder, JSON.stringify(boxes))
     }
   }
 } finally {

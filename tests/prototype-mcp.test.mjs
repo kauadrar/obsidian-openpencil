@@ -1342,3 +1342,39 @@ test('propagate skips links to deleted variables and collections, and says why',
   }
   assert.equal(readNodeInteractions(graph, btn.id).length, 3)
 })
+
+test('propagate writes a supplied interaction for either targetScope form, and validates it', async () => {
+  const { editor, graph, f1, btn } = makeRichEditor()
+  const run = (args) => executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', { sourceNodeId: btn.id, ...args })
+  const theme = graph.createCollection('Theme')
+  const flag = graph.createVariable('flag', 'BOOLEAN', theme.id, false)
+  const gone = graph.createVariable('gone', 'BOOLEAN', theme.id, false)
+  graph.deleteVariable(gone.id)
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', { sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'CLOSE_OVERLAY' } })
+  const holder = graph.createNode('FRAME', f1.id, { name: 'Holder', width: 100, height: 100 })
+  const twin = graph.createNode('RECTANGLE', holder.id, { name: btn.name })
+  const supplied = (variableId) => ({
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'CONDITIONAL', condition: { variableId, operator: 'EQ', value: true }, ifActions: [{ type: 'BACK' }] },
+  })
+  for (const form of [{ targetScope: [holder.id] }, { targetScope: { nodeIds: [twin.id] } }, { targetScope: { nodeIds: [twin.id] }, matchBy: 'nodeId' }]) {
+    await assert.rejects(run({ ...form, interaction: supplied(gone.id) }), { code: 'VARIABLE_NOT_FOUND' })
+    if (form.matchBy || Array.isArray(form.targetScope)) {
+      graph.updateNode(twin.id, { pluginData: [] })
+      assert.equal((await run({ ...form, interaction: supplied(flag.id) })).output.created, 1)
+      const [written, ...rest] = readNodeInteractions(graph, twin.id)
+      assert.equal(rest.length, 0)
+      assert.equal(written.action.condition.variableId, flag.id)
+    }
+  }
+})
+
+test('propagate matchBy depends on the targetScope form, and an unfit one is an error', async () => {
+  const { editor, f1, btn } = makeRichEditor()
+  const run = (targetScope, matchBy) =>
+    executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', { sourceNodeId: btn.id, targetScope, matchBy, dryRun: true })
+  await assert.rejects(run([f1.id], 'nodeId'), { code: 'INVALID_INPUT', message: /object targetScope/ })
+  await assert.rejects(run({ nodeIds: [f1.id] }, 'type'), { code: 'INVALID_INPUT', message: /name, nodeId/ })
+  await run({ nodeIds: [f1.id] }, 'NODEID')
+  await run({ nodeIds: [f1.id] }, 'name')
+})
