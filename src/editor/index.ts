@@ -47,6 +47,10 @@ import { installFontTool } from '../font-tool.ts'
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
 import BatchRenameDialog from './BatchRenameDialog.vue'
+import { notifyAgentEdit, notifyMcpEdit } from './agent-edit/store'
+import { collectMcpNodeIds } from './agent-edit/timing'
+
+export { notifyAgentEdit, notifyMcpEdit }
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -459,9 +463,25 @@ export async function executeEditorTool(
     return { output: await tool.execute(figma, args), mutates: false }
   }
 
-  const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => await tool.execute(figma, args))
-  editor.requestRender()
-  return { output, mutates: true }
+  const versionBefore = editor.state.sceneVersion
+  try {
+    const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => await tool.execute(figma, args))
+    editor.requestRender()
+    const nodeIds = collectMcpNodeIds(args, output)
+    if (nodeIds.length > 0) {
+      notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+    }
+    return { output, mutates: true }
+  } catch (err) {
+    // If a write mutated the document before throwing, still pulse the touched node IDs (spec 56).
+    if (editor.state.sceneVersion !== versionBefore) {
+      const nodeIds = collectMcpNodeIds(args, null)
+      if (nodeIds.length > 0) {
+        notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+      }
+    }
+    throw err
+  }
 }
 
 export async function executeHeadlessTool(

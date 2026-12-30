@@ -22,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   ready: []
   failed: [error: unknown]
+  frame: [view: ViewportTransform]
   contextmenu: [event: MouseEvent]
   pointermove: [event: PointerEvent]
   pointerleave: [event: PointerEvent]
@@ -50,6 +51,7 @@ useCanvas(sceneCanvasRef, props.editor, {
   showRulers: false,
   onFrame: (view) => {
     drawnFrame.value = view
+    emit('frame', view)
   },
   onReady: () => {
     sceneReady.value = true
