@@ -47,8 +47,8 @@ const arrangeMarksApply = {
 
 /**
  * The panels keep a copy of every selected layer, and read it again after each layer an arrangement moves. With
- * thousands selected that held the page for minutes. While the moves are written the copy stays as it was; the
- * render the arrangement asks for afterwards makes it anew.
+ * thousands selected that held the page for minutes. While an arrangement's moves are written, or undo or redo
+ * replays a step, the copy stays as it was; the render each asks for afterwards makes it anew.
  */
 const selectionCopyWaitsForArrange = {
   name: 'selection-copy-waits-for-arrange',
@@ -56,7 +56,7 @@ const selectionCopyWaitsForArrange = {
   file: 'editor/selection-state/nodes.js',
   find: /editor\.state\.currentPageId;\n\t\treturn selectedNodesAsShown/,
   replacement: `editor.state.currentPageId;
-\t\tif (previous && editor.graph.openpencilArranging) return previous;
+\t\tif (previous && (editor.graph.openpencilArranging || editor.undo.isReplaying)) return previous;
 \t\treturn selectedNodesAsShown`,
 }
 
