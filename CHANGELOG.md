@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.6.2-beta.5](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.4...0.6.2-beta.5) (2026-12-30)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Features
+
+* **palette:** add an in-design Command Palette with fuzzy search across Pages, Edit, View, Object, Text and Arrange (spec 51). Open it with Mod+K (Cmd+K on Mac, Ctrl+K elsewhere). It stays closed while you type in a note or a text box.
+* **preview:** add Preview mode (spec 52). Start it from the floating Preview button or Cmd+Alt+Enter (Ctrl+Alt+Enter on other systems). A floating pill shows play islands and Reset. Leave with Cmd+Alt+Enter, Escape or the close button.
+* **prototype:** add Figma-style prototyping and presentation (spec 54). Switch between Design and Prototype with Shift+E. Create flow starting points, wires, triggers, actions and animations. Prototype links are saved with the design and survive a reopen. Present shows hotspot hints; R, backslash, Shift+0, Shift+1 and Esc control it.
+
+### Bug Fixes
+
+* **header:** align the play icons and fit the header at 1024 px and wider (spec 53).
+* **menu:** fill the more-options menu with Obsidian file actions, a separator, Command palette, Preview or Leave preview, Save and Variables (spec 53).
+
+### UI
+
+* Custom styled dropdowns and checkboxes in the Prototype inspector and presentation controls, instead of raw system dropdowns.
+* Hover and keyboard focus states on the new controls, in both dark and light themes.
+
+### Dependencies
+
+* Upgraded `@open-pencil/*` from 0.17.0 to 0.19.0, `obsidian` to 1.16.0, `vue`, `vite`, `@vitejs/plugin-vue`, `vue-tsc`, `ai`, `playwright`, `fflate` to 0.8.4, `@types/node` and the `@commitlint` packages. `typescript` stays at 6.0.3.
+
+### Performance
+
+* Keeps the 0.6.2-beta.4 scene and layout fixes.
+
+### Known limits for this beta
+
+* Known warning: a Worker SecurityError fallback message can appear when opening a .fig file. It existed before this beta.
+* Not re-verified after the last change: the Back button in the Present toolbar, the 1366 and 1680 px layouts, and the Shift+0 and Shift+1 zoom steps.
+
 ## [0.6.2-beta.4](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.3...0.6.2-beta.4) (2026-12-29)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
