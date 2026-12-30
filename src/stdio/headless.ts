@@ -18,6 +18,7 @@ import {
   isTokensMutatingCommand,
 } from '../editor/tokens/mcp/handle.ts'
 import { executeComponentMcpCommand, isComponentMcpCommand } from '../editor/components/mcp/handle.ts'
+import { findReplacedIdInArgs } from '../editor/components/mcp/errors.ts'
 import type { LibraryFileReader } from '../editor/components/mcp/catalog.ts'
 import { readDocumentFile } from './vault-files.ts'
 
@@ -135,8 +136,28 @@ export async function executeHeadlessTool(
     const resolvedTool = tool ?? TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
     await resolvedTool.loadFonts(figma, args)
-    output = await resolvedTool.execute(figma, args)
-    mutates = resolvedTool.mutates
+    const rawOut = await resolvedTool.execute(figma, args)
+    const docKey =
+      options?.documentPath && options.documentPath.trim()
+        ? options.documentPath.trim()
+        : graph
+    const isNotFound =
+      rawOut === null ||
+      (rawOut !== null &&
+        typeof rawOut === 'object' &&
+        'error' in rawOut &&
+        typeof (rawOut as { error?: unknown }).error === 'string' &&
+        /not found/i.test((rawOut as { error: string }).error))
+    const hit = isNotFound ? findReplacedIdInArgs(docKey, args) : null
+    output = hit
+      ? {
+          code: 'NODE_ID_REPLACED',
+          error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+          oldId: hit.oldId,
+          newId: hit.newId,
+        }
+      : rawOut
+    mutates = resolvedTool.mutates && !hit
   }
   if (!mutates) return { output }
   const afterCount = currentPage ? currentPage.childIds.length : 0

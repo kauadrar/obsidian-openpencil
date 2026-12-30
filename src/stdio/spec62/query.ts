@@ -247,6 +247,23 @@ export function enhanceQueryResult(
   return out
 }
 
-export function enhanceQueryError(result: { error: string }): { error: string; code: 'XPATH_SYNTAX_ERROR' } {
-  return { ...result, code: 'XPATH_SYNTAX_ERROR' }
+export function enhanceQueryError(
+  result: { error: string },
+  selector?: string,
+): { error: string; code: 'XPATH_SYNTAX_ERROR'; hint: string; warnings?: QueryWarning[] } {
+  const trimmed = (selector ?? '').trim()
+  const warnings = trimmed ? diagnoseXPathSelector(trimmed) : []
+  let hint =
+    'Check XPath syntax: use //TYPE[@attr="value"] with uppercase layer types (e.g. FRAME, TEXT), @ before attributes, and balanced brackets/quotes.'
+  if (warnings.length > 0) {
+    hint = `${warnings[0].hint} ${hint}`
+  } else if (/XPST0003/i.test(result.error)) {
+    hint = `XPath syntax error (XPST0003). ${hint}`
+  }
+  return {
+    ...result,
+    code: 'XPATH_SYNTAX_ERROR',
+    hint,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  }
 }

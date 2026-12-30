@@ -206,7 +206,8 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
                 { path: args.path },
               )
             }
-            return await cb(args, extra)
+            const { scale_policy: _sp, overwrite: _ow, maxEdge: _me, ...liveArgs } = args
+            return await cb(liveArgs, extra)
           }
           return await runDiskExportImage(ctx, args)
         } catch (err) {
@@ -227,7 +228,8 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
                 { path: args.path },
               )
             }
-            return await cb(args, extra)
+            const { overwrite: _ow, mode: _mode, page_ids: _pids, ...liveArgs } = args
+            return await cb(liveArgs, extra)
           }
           return await runDiskExportPdf(ctx, args)
         } catch (err) {

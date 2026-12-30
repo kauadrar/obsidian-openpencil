@@ -62,7 +62,7 @@ import {
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
 import { executeComponentMcpCommand, isComponentMcpCommand, type ComponentMcpContext } from './components/mcp/handle.ts'
 import { registerComponentMcpTools } from './components/mcp/tools.ts'
-import { clearReplacedIds } from './components/mcp/errors.ts'
+import { clearReplacedIds, findReplacedIdInArgs } from './components/mcp/errors.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
 import {
@@ -642,6 +642,38 @@ export async function executeEditorTool(
         return { output: probe.output, mutates: probe.mutates }
       }
     }
+    if (isSpec62McpCommand(command)) {
+      const figma = new FigmaAPI(editor.graph)
+      wireExportImage(figma, editor.graph)
+      const mutates = isSpec62MutatingCommand(command)
+      if (!mutates) {
+        const output = await executeSpec62Command(figma, command, args, { readOnlyPlatform: ctx?.mobile })
+        if (output && typeof output === 'object' && 'code' in output && (output as { code?: unknown }).code === 'NODE_NOT_FOUND') {
+          const hit = findReplacedIdInArgs(ctx?.docKey ?? editor, args)
+          if (hit) {
+            return {
+              output: {
+                code: 'NODE_ID_REPLACED',
+                error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+                oldId: hit.oldId,
+                newId: hit.newId,
+              },
+              mutates: false,
+            }
+          }
+        }
+        return { output, mutates: false }
+      }
+      const output = await editor.recordEditAsync({ label: `MCP: ${command}` }, () =>
+        executeSpec62Command(figma, command, args, { readOnlyPlatform: ctx?.mobile }),
+      )
+      editor.requestRender()
+      const nodeIds = collectMcpNodeIds(args, output)
+      if (nodeIds.length > 0) {
+        notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+      }
+      return { output, mutates: true }
+    }
     const tool = CORE_TOOLS_BY_NAME.get(command)
     if (!tool) throw mcpError('INVALID_ARGUMENT', `Unknown MCP tool: ${command}`)
 
@@ -658,8 +690,28 @@ export async function executeEditorTool(
     wireExportImage(figma, editor.graph)
     await tool.loadFonts(figma, args)
 
+    const replacedCheck = (res: unknown): unknown => {
+      const docKey = ctx?.docKey ?? editor
+      const isNotFound =
+        res === null ||
+        (res !== null &&
+          typeof res === 'object' &&
+          'error' in res &&
+          typeof (res as { error?: unknown }).error === 'string' &&
+          /not found/i.test((res as { error: string }).error))
+      if (!isNotFound) return res
+      const hit = findReplacedIdInArgs(docKey, args)
+      if (!hit) return res
+      return {
+        code: 'NODE_ID_REPLACED',
+        error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+        oldId: hit.oldId,
+        newId: hit.newId,
+      }
+    }
+
     if (!tool.mutates) {
-      return { output: await tool.execute(figma, args), mutates: false }
+      return { output: replacedCheck(await tool.execute(figma, args)), mutates: false }
     }
 
     const pageIds = editor.graph.getPages().map((p) => p.id)
@@ -686,7 +738,7 @@ export async function executeEditorTool(
             if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
           }
         }
-        return res
+        return replacedCheck(res)
       })
       editor.requestRender()
       const nodeIds = collectMcpNodeIds(args, output)
@@ -780,8 +832,25 @@ export async function executeHeadlessTool(
     const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)
     if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
     await resolvedTool.loadFonts(figma, args)
-    output = await resolvedTool.execute(figma, args)
-    mutates = resolvedTool.mutates
+    const rawOut = await resolvedTool.execute(figma, args)
+    const docKey = ctx?.docKey ?? graph
+    const isNotFound =
+      rawOut === null ||
+      (rawOut !== null &&
+        typeof rawOut === 'object' &&
+        'error' in rawOut &&
+        typeof (rawOut as { error?: unknown }).error === 'string' &&
+        /not found/i.test((rawOut as { error: string }).error))
+    const hit = isNotFound ? findReplacedIdInArgs(docKey, args) : null
+    output = hit
+      ? {
+          code: 'NODE_ID_REPLACED',
+          error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+          oldId: hit.oldId,
+          newId: hit.newId,
+        }
+      : rawOut
+    mutates = resolvedTool.mutates && !hit
   }
   if (!mutates) {
     return { output }

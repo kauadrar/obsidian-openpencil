@@ -13,7 +13,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
-import { createGraphGlyphChecker, installSpec62ToolPatches, registerSpec62McpTools } from './spec62/index.ts'
+import { createGraphGlyphChecker, installSpec62ToolPatches, registerSpec62McpTools, wrapSpec62ToolRegistration } from './spec62/index.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
@@ -117,7 +117,7 @@ async function main(): Promise<void> {
   // sendRPC, which routes it to the live plugin or to the file on disk. export_image & export_pdf are wrapped
   // with Spec 63 scale disclosure, safe path writes, and inline PDF guard.
   const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
-  const wrappedServer = wrapExportToolRegistration(server, spec63Ctx)
+  const wrappedServer = wrapSpec62ToolRegistration(wrapExportToolRegistration(server, spec63Ctx), sendRPC)
   registerTools(wrappedServer, {
     policy: stdioPolicy(),
     mcpRoot: allowedRoots,

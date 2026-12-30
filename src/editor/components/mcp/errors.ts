@@ -96,6 +96,29 @@ export function lookupReplacedId(docKey: ReplacedIdDocKey, id: string): string |
   return getExistingMap(docKey)?.get(id)
 }
 
+/**
+ * Checks common node-ID argument fields (`id`, `node_id`, `ids`) against the session's replaced-ID map.
+ * Returns the first matching replacement so core tools (`get_node`, `set_text`, etc.) can emit `NODE_ID_REPLACED`.
+ */
+export function findReplacedIdInArgs(
+  docKey: ReplacedIdDocKey,
+  args: Record<string, unknown>,
+): { oldId: string; newId: string } | null {
+  const candidates: string[] = []
+  if (typeof args.id === 'string' && args.id.trim()) candidates.push(args.id.trim())
+  if (typeof args.node_id === 'string' && args.node_id.trim()) candidates.push(args.node_id.trim())
+  if (Array.isArray(args.ids)) {
+    for (const item of args.ids) {
+      if (typeof item === 'string' && item.trim()) candidates.push(item.trim())
+    }
+  }
+  for (const oldId of candidates) {
+    const newId = lookupReplacedId(docKey, oldId)
+    if (newId) return { oldId, newId }
+  }
+  return null
+}
+
 export function clearReplacedIds(docKey: ReplacedIdDocKey): void {
   if (typeof docKey === 'string') {
     replacedIdsByPath.delete(normalizeDocPath(docKey))

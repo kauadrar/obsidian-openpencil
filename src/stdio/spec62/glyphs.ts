@@ -1,10 +1,10 @@
 // Spec 62 Item 1: Missing-glyph warnings and lint issue helper reusing `@open-pencil/core/text`'s
 // `missingGlyphOccurrences`.
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
+import { headlessRenderer } from '@open-pencil/core/io/formats/raster'
 import {
   fontManager,
   missingGlyphOccurrences,
-  prepareGraphFonts,
   type ObservedShapedLine,
 } from '@open-pencil/core/text'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -207,21 +207,71 @@ export function createGraphGlyphChecker(
     if (options.shapeTextNodes) {
       shapedInputs = await options.shapeTextNodes(graph, entries)
     } else {
-      await prepareGraphFonts(graph, [...ids])
-      const ck = await getCanvasKit()
-      const provider = fontManager.acquireProvider(ck)
+      type ParagraphLike = { layout(width: number): void; getShapedLines(): unknown; delete(): void }
+      type RendererLike = {
+        prepareForExport: (g: SceneGraph, pageId: string, nodeIds: string[]) => Promise<void>
+        buildParagraph?: (node: SceneNode, maxWidth?: number) => ParagraphLike | null
+        getFontProvider?: () => unknown
+      }
+      let renderer: RendererLike
+      try {
+        renderer = (await headlessRenderer()) as unknown as RendererLike
+        const page = graph.getPages()[0]
+        if (page) {
+          await renderer.prepareForExport(graph, page.id, [...ids])
+        }
+      } catch (err) {
+        return {
+          status: 'fail',
+          issues: [
+            {
+              check: 'glyph',
+              severity: 'error',
+              nodeId: ids[0] ?? '',
+              nodeName: '',
+              path: '',
+              message: `GLYPH_CHECK_FONT_LOAD_ERROR: ${err instanceof Error ? err.message : String(err)}`,
+            },
+          ],
+        }
+      }
+
+      const [cjkFallbacks, arabicFallbacks] = await Promise.all([
+        fontManager.ensureCJKFallback().catch(() => [] as string[]),
+        fontManager.ensureArabicFallback().catch(() => [] as string[]),
+      ])
+      const fallbackFamilies = [...cjkFallbacks, ...arabicFallbacks]
+      const ck = typeof renderer.buildParagraph === 'function' ? null : await getCanvasKit()
+      const provider = ck ? ((renderer.getFontProvider?.() as ReturnType<typeof fontManager.acquireProvider>) ?? fontManager.acquireProvider(ck)) : null
+      const releaseProvider = Boolean(ck && provider && !renderer.getFontProvider?.())
       try {
         shapedInputs = entries.map(({ node, path }) => {
           const family = node.fontFamily || 'Inter'
           const style = node.fontStyle || 'Regular'
-          const fontSize = typeof node.fontSize === 'number' && node.fontSize > 0 ? node.fontSize : 14
           const layoutWidth =
             typeof node.width === 'number' && Number.isFinite(node.width) && node.width > 0
               ? node.width
               : 10000
+          if (typeof renderer.buildParagraph === 'function') {
+            const para = renderer.buildParagraph(node, layoutWidth)
+            if (para) {
+              try {
+                para.layout(layoutWidth)
+                const lines = para.getShapedLines() as unknown as ObservedShapedLine[]
+                return { id: node.id, name: node.name, path, text: node.text, fontFamily: family, fontStyle: style, lines }
+              } finally {
+                para.delete()
+              }
+            }
+          }
+          if (!ck || !provider) {
+            return { id: node.id, name: node.name, path, text: node.text, fontFamily: family, fontStyle: style, lines: [] }
+          }
+          const fontFamilies = [family, ...fallbackFamilies.filter((f) => f && f !== family)]
+          const fontSize = typeof node.fontSize === 'number' && node.fontSize > 0 ? node.fontSize : 14
           const paraStyle = new ck.ParagraphStyle({
             textStyle: {
-              fontFamilies: [family],
+              fontFamilies,
               fontSize,
               fontStyle: {
                 weight: { value: node.fontWeight ?? 400 },
@@ -236,22 +286,14 @@ export function createGraphGlyphChecker(
             paragraph = builder.build()
             paragraph.layout(layoutWidth)
             const lines = paragraph.getShapedLines() as unknown as ObservedShapedLine[]
-            return {
-              id: node.id,
-              name: node.name,
-              path,
-              text: node.text,
-              fontFamily: family,
-              fontStyle: style,
-              lines,
-            }
+            return { id: node.id, name: node.name, path, text: node.text, fontFamily: family, fontStyle: style, lines }
           } finally {
             paragraph?.delete()
             builder.delete()
           }
         })
       } finally {
-        fontManager.releaseProvider(provider)
+        if (releaseProvider && provider) fontManager.releaseProvider(provider)
       }
     }
 

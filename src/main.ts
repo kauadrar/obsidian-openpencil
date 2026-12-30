@@ -441,17 +441,24 @@ export default class OpenPencilPlugin extends Plugin {
         })
       },
       listRecentDocuments: (): McpRecentFile[] => {
-        // Obsidian's own recent list (its order is taken as newest first). Hidden folders and missing files are dropped.
+        // Obsidian's own recent list (its order is taken as newest first), plus any open design tabs not yet flushed.
         const seen = new Set<string>()
         const out: McpRecentFile[] = []
-        for (const p of this.app.workspace.getLastOpenFiles()) {
-          if (seen.has(p) || p.split('/').some((part) => part.startsWith('.'))) continue
-          if (!(p.toLowerCase().endsWith('.fig') || p.toLowerCase().endsWith('.pen'))) continue
-          const file = this.app.vault.getAbstractFileByPath(p)
-          if (!(file instanceof TFile)) continue
-          seen.add(p)
+        const pushFile = (file: TFile) => {
+          if (seen.has(file.path) || file.path.split('/').some((part) => part.startsWith('.'))) return
+          if (!(file.path.toLowerCase().endsWith('.fig') || file.path.toLowerCase().endsWith('.pen'))) return
+          seen.add(file.path)
           out.push({ path: file.path, name: file.name, updated_at: new Date(file.stat.mtime).toISOString() })
+        }
+        for (const p of this.app.workspace.getLastOpenFiles()) {
           if (out.length === 20) break
+          const file = this.app.vault.getAbstractFileByPath(p)
+          if (file instanceof TFile) pushFile(file)
+        }
+        for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
+          if (out.length === 20) break
+          const view = leaf.view
+          if (view instanceof DesignView && view.file) pushFile(view.file)
         }
         return out
       },
@@ -542,10 +549,14 @@ export default class OpenPencilPlugin extends Plugin {
         exportRoots: [...this.settings.exportRoots],
       }),
       updateSettings: async (patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
-        if ('exportRoots' in patch) {
+        const nested =
+          patch.settings && typeof patch.settings === 'object' && !Array.isArray(patch.settings)
+            ? (patch.settings as Record<string, unknown>)
+            : null
+        if ('exportRoots' in patch || (nested && 'exportRoots' in nested)) {
           throw new Error('exportRoots cannot be changed via update_settings; edit it in plugin settings UI.')
         }
-        await this.updateSettings(patch as Partial<OpenPencilSettings>)
+        await this.updateSettings((nested ?? patch) as Partial<OpenPencilSettings>)
         return {
           snapToGeometry: this.settings.snapToGeometry,
           snapToObjects: this.settings.snapToObjects,
@@ -748,7 +759,11 @@ class DesignView extends FileView {
         throw mcpError('EDITOR_NOT_MOUNTED', `editor for "${this.file?.path ?? 'document'}" did not finish mounting within ${MCP_MOUNT_WAIT_MS / 1000} s`)
       }
     }
-    const txId = typeof args.transaction_id === 'string' && args.transaction_id.trim() ? args.transaction_id.trim() : undefined
+    const activeTx = this.file?.path ? this.plugin.transactions.getActiveForDocument(this.file.path) : null
+    const txId =
+      typeof args.transaction_id === 'string' && args.transaction_id.trim()
+        ? args.transaction_id.trim()
+        : activeTx?.id
     const mod = await this.plugin.loadEditor()
     const { output, mutates } = await mod.executeEditorTool(this.mounted.editor, command, args, {
       readOnly: !this.mounted.canWrite,
