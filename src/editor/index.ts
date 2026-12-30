@@ -59,6 +59,9 @@ import {
   isTokensMutatingCommand,
 } from './tokens/mcp/handle.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
+import { executeComponentMcpCommand, isComponentMcpCommand, type ComponentMcpContext } from './components/mcp/handle.ts'
+import { registerComponentMcpTools } from './components/mcp/tools.ts'
+import { clearReplacedIds } from './components/mcp/errors.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
 import {
@@ -369,6 +372,7 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
       offHistory()
       themeObserver.disconnect()
       unregisterPresentOpener(editor)
+      clearReplacedIds(editor)
       app.unmount()
       editor.dispose()
     },
@@ -499,6 +503,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   registerPrototypeMcpTools(mcpServer, callDocTool)
   registerTransactionMcpTools(mcpServer, callDocTool)
   registerTokensMcpTools(mcpServer, callDocTool)
+  registerComponentMcpTools(mcpServer, callDocTool)
 }
 
 export async function parseDesignCounts(
@@ -526,11 +531,13 @@ export async function parseDesignCounts(
   return { nodeCount, pageCount: pages.length }
 }
 
+export interface EditorToolContext extends PrototypeMcpContext, ComponentMcpContext {}
+
 export async function executeEditorTool(
   editor: Editor,
   command: string,
   args: Record<string, unknown>,
-  ctx?: PrototypeMcpContext,
+  ctx?: EditorToolContext,
 ): Promise<{ output: unknown; mutates: boolean }> {
   if (isPrototypeMcpCommand(command)) {
     const res = await executePrototypeMcpCommand(editor, command, args, ctx)
@@ -574,6 +581,27 @@ export async function executeEditorTool(
         }
       }
       return { output, mutates: !failed }
+    }
+    if (isComponentMcpCommand(command)) {
+      const figma = new FigmaAPI(editor.graph)
+      const componentCtx: ComponentMcpContext = {
+        ...ctx,
+        docKey: ctx?.docKey ?? editor,
+        documentName: ctx?.documentName ?? ctx?.documentPath?.split('/').pop()?.replace(/\.[^.]+$/, ''),
+      }
+      const probe = await editor.recordEditAsync({ label: `MCP: ${command}` }, async () =>
+        executeComponentMcpCommand(editor.graph, figma, command, args, componentCtx),
+      )
+      if (probe.handled) {
+        if (probe.mutates) {
+          editor.requestRender()
+          const nodeIds = collectMcpNodeIds(args, probe.output)
+          if (nodeIds.length > 0) {
+            notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+          }
+        }
+        return { output: probe.output, mutates: probe.mutates }
+      }
     }
     const tool = CORE_TOOLS_BY_NAME.get(command)
     if (!tool) throw mcpError('INVALID_ARGUMENT', `Unknown MCP tool: ${command}`)
@@ -645,10 +673,12 @@ export async function executeHeadlessTool(
   extension: DesignExtension,
   command: string,
   args: Record<string, unknown>,
+  ctx?: ComponentMcpContext,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const isTokenTool = isTokensMcpCommand(command)
-  const tool = isTokenTool ? undefined : CORE_TOOLS_BY_NAME.get(command)
-  if (!isTokenTool && !tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isComponentTool = isComponentMcpCommand(command)
+  const tool = isTokenTool || isComponentTool ? undefined : CORE_TOOLS_BY_NAME.get(command)
+  if (!isTokenTool && !isComponentTool && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   installFontTool()
   let graph
   if (extension === 'fig') {
@@ -683,15 +713,33 @@ export async function executeHeadlessTool(
       typeof written.data === 'string' ? new TextEncoder().encode(written.data) : new Uint8Array(written.data)
     return { output, updatedBytes }
   }
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
-  await tool.loadFonts(figma, args)
-  const output = await tool.execute(figma, args)
-  if (!tool.mutates) {
+  if (isComponentTool) {
+    const res = await executeComponentMcpCommand(graph, figma, command, args, {
+      ...ctx,
+      docKey: ctx?.docKey ?? graph,
+    })
+    if (res.handled) {
+      if (!res.mutates) return { output: res.output }
+      if (extension === 'fig') {
+        return { output: res.output, updatedBytes: await exportFigFile(graph, { documentName: ctx?.documentName ?? 'design' }) }
+      }
+      if (!penFormat.writeDocument) throw new Error('OpenPencil cannot write .pen files.')
+      const written = await penFormat.writeDocument(graph, { documentName: ctx?.documentName ?? 'design' })
+      const updatedBytes =
+        typeof written.data === 'string' ? new TextEncoder().encode(written.data) : new Uint8Array(written.data)
+      return { output: res.output, updatedBytes }
+    }
+  }
+  const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)
+  if (!resolvedTool) throw new Error(`Unknown MCP tool: ${command}`)
+  await resolvedTool.loadFonts(figma, args)
+  const output = await resolvedTool.execute(figma, args)
+  if (!resolvedTool.mutates) {
     return { output }
   }
   const afterCount = currentPage ? currentPage.childIds.length : 0
-  if (beforeCount > 0 && afterCount === 0 && !tool.name.includes('delete')) {
-    throw new Error(`Refusing to overwrite non-empty page with empty page from ${tool.name}`)
+  if (beforeCount > 0 && afterCount === 0 && !resolvedTool.name.includes('delete')) {
+    throw new Error(`Refusing to overwrite non-empty page with empty page from ${resolvedTool.name}`)
   }
   if (extension === 'fig') {
     return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }

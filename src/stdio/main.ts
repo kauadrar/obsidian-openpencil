@@ -15,6 +15,7 @@ import { installFontTool } from '../font-tool.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
+import { registerComponentMcpTools } from '../editor/components/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
 import { liveReachable } from './bridge'
 import { routeTool } from './route'
@@ -62,7 +63,8 @@ function routerDeps(vaultRoot: string): RouterDeps {
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
       writeDocumentFile,
     },
-    executeTool: executeHeadlessTool,
+    executeTool: (data, ext, tool, args, documentPath) =>
+      executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),
     blankDocument: blankFigBytes,
   }
 }
@@ -130,6 +132,7 @@ async function main(): Promise<void> {
   registerPrototypeMcpTools(server, callDocTool)
   registerTransactionMcpTools(server, callDocTool)
   registerTokensMcpTools(server, callDocTool)
+  registerComponentMcpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

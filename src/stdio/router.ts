@@ -34,7 +34,7 @@ export interface RouterDeps {
   callLive: (port: number, tool: string, args: unknown) => Promise<unknown>
   vault: VaultOps
   /** Runs one core tool on the bytes of a document. Returns the tool's output and any bytes it changed. */
-  executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
+  executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>, documentPath?: string) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
   /** Optional parser for save_document proof counts (nodeCount/pageCount). */
   parseCounts?: (data: Uint8Array, ext: 'fig' | 'pen') => Promise<ParsedCounts>
   /** Optional predicate identifying mutating tools so writes are never retried on TIMEOUT. */
@@ -302,7 +302,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
   const { file, data } = deps.vault.readDocumentFile(document)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const result = await deps.executeTool(data, ext, tool, args)
+  const result = await deps.executeTool(data, ext, tool, args, file)
   const output = failedOutput(result.output)
   if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
   return { ok: true, result: output }

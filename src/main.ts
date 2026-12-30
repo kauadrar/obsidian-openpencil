@@ -580,7 +580,10 @@ export default class OpenPencilPlugin extends Plugin {
         const ext = file.extension.toLowerCase() === 'pen' ? 'pen' : 'fig'
         // The installed fonts, so a headless tool lists and renders them too (spec 49).
         mod.setHostFonts(await this.systemFonts(), (path) => this.readFontFile(path))
-        const result = await mod.executeHeadlessTool(raw, ext, command, args)
+        const result = await mod.executeHeadlessTool(raw, ext, command, args, {
+          documentName: file.basename,
+          readLibraryFile: (libraryPath) => this.readLibraryFile(libraryPath),
+        })
         if (result.updatedBytes) {
           if (findOpenView(normalized)) {
             throw new Error(`Refusing headless write: ${normalized} is open in an Editor tab`)
@@ -616,6 +619,24 @@ export default class OpenPencilPlugin extends Plugin {
     } catch (e) {
       reportError('Could not create a design', e)
     }
+  }
+
+  /** Reads a vault-relative .fig library file for Spec 61 cross-file library tools. */
+  async readLibraryFile(
+    libraryPath: string,
+  ): Promise<{ data: Uint8Array; source: 'file' | 'open'; unsavedChanges?: boolean } | null> {
+    const normalized = normalizePath(libraryPath)
+    const file = this.app.vault.getAbstractFileByPath(normalized)
+    if (!(file instanceof TFile)) return null
+    const data = new Uint8Array(await this.app.vault.readBinary(file))
+    const openView = this.app.workspace
+      .getLeavesOfType(VIEW_TYPE)
+      .map((leaf) => leaf.view)
+      .find((view): view is DesignView => view instanceof DesignView && view.file?.path === normalized)
+    if (openView) {
+      return { data, source: 'open', unsavedChanges: openView.isDirty() }
+    }
+    return { data, source: 'file' }
   }
 }
 
@@ -728,6 +749,8 @@ class DesignView extends FileView {
       readOnly: !this.mounted.canWrite,
       mobile: Platform.isMobile,
       documentPath: this.file?.path,
+      documentName: this.file?.basename,
+      readLibraryFile: (libraryPath) => this.plugin.readLibraryFile(libraryPath),
     })
     if (mutates) {
       if (txId) {
