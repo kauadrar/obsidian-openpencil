@@ -629,6 +629,10 @@ class DesignView extends FileView {
   onPaneMenu(menu: Menu, source: string): void {
     super.onPaneMenu(menu, source)
     if (Platform.isMobile) return
+    const itemsBefore = (menu as { items?: unknown[] }).items
+    if (source === 'more-options' && this.file && Array.isArray(itemsBefore) && itemsBefore.length === 0) {
+      this.app.workspace.trigger('file-menu', menu, this.file, 'more-options', this.leaf)
+    }
     const previewing = this.mounted?.isPreviewing() ?? false
     const paletteHint = Platform.isMacOS ? '⌘K' : 'Ctrl+K'
     const previewHint = Platform.isMacOS ? '⌥⌘↵' : 'Ctrl+Alt+Enter'
