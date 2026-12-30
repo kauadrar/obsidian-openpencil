@@ -63,7 +63,7 @@ test('PresentView avoids tooltip overlap, shows subtle toast, and defaults backd
   assert.doesNotMatch(present, /class="op-present-root"[\s\S]*?aria-label="Present"/)
   assert.match(present, /rootEl\.value\?\.focus\(\{ preventScroll: true \}\)/)
   assert.match(present, /data-tooltip-position="top"/)
-  assert.match(present, /const backgroundColor = rawBg && rawBg\.toUpperCase\(\) !== '#FFFFFF' \? rawBg : undefined/)
+  assert.match(present, /const backgroundColor = computed\(\(\) => resolved\.value\.backdropColor \?\? undefined\)/)
   assert.match(present, /class="op-present-toast"/)
   assert.match(present, /isCompactViewport\(\)/)
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Fullscreen Presentation player for Spec 54 flows.
+// Fullscreen Presentation player for Spec 54/59 flows.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
@@ -11,6 +11,9 @@ import {
   type PrototypeInteraction,
 } from '../interactions'
 import { readNodeInteractions, readPagePrototypeData } from '../persist'
+import { resolvePresentation } from './defaults'
+import { findInvalidatedFrameIds } from './reload'
+import { protoError } from '../mcp/validate'
 import {
   closeTopOverlay,
   createPresentNavState,
@@ -27,6 +30,9 @@ import {
   registerPresentController,
   unregisterPresentController,
   type PresentController,
+  type PresentScreenshotOptions,
+  type PresentScreenshotResult,
+  type PresentTapResult,
 } from './controller'
 
 const props = defineProps<{
@@ -39,22 +45,26 @@ const emit = defineEmits<{
 }>()
 
 const rootEl = ref<HTMLElement | null>(null)
+const stageEl = ref<HTMLElement | null>(null)
+const stageSize = ref<{ w: number; h: number }>({ w: 0, h: 0 })
 const pageId = props.editor.state.currentPageId
-const pageData = readPagePrototypeData(props.editor.graph, pageId)
-const flows = pageData.flows
-const rawBg = pageData.settings.backgroundColor
-const backgroundColor = rawBg && rawBg.toUpperCase() !== '#FFFFFF' ? rawBg : undefined
+const graphRev = ref(0)
 
-const topFrames = props.editor.graph
-  .getChildren(pageId)
-  .filter((n) => FRAME_DEST_TYPES.has(n.type))
-const firstStartId = flows[0]?.startNodeId ?? topFrames[0]?.id ?? ''
-const noticeText = ref<string | null>(
-  flows.length === 0 && firstStartId ? 'No flow defined; starting at the first frame.' : null,
-)
+const pageData = computed(() => {
+  void graphRev.value
+  return readPagePrototypeData(props.editor.graph, pageId)
+})
+const flows = computed(() => pageData.value.flows)
+const topFrames = computed(() => {
+  void graphRev.value
+  return props.editor.graph
+    .getChildren(pageId)
+    .filter((n) => FRAME_DEST_TYPES.has(n.type))
+})
+const firstStartId = computed(() => flows.value[0]?.startNodeId ?? topFrames.value[0]?.id ?? '')
 
-const nav = ref<PresentNavState>(createPresentNavState(firstStartId))
-const selectedFlowId = ref(flows[0]?.id ?? '')
+const nav = ref<PresentNavState>(createPresentNavState(firstStartId.value))
+const selectedFlowId = ref(flows.value[0]?.id ?? '')
 const zoomMode = ref<'fit' | 'actual'>('fit')
 const chromeVisible = ref(true)
 const controlsAwake = ref(true)
@@ -67,16 +77,73 @@ const transitionStyle = ref<Record<string, string>>({})
 // Per-player variable mode overlay (Spec 58 G); reset on restart, never mutates document variables.
 const playerVariableModes = new Map<string, string>()
 
+const resolved = computed(() => {
+  void graphRev.value
+  return resolvePresentation(
+    props.editor.graph,
+    pageId,
+    pageData.value,
+    selectedFlowId.value || undefined,
+  )
+})
+const backgroundColor = computed(() => resolved.value.backdropColor ?? undefined)
+
+const noticeText = ref<string | null>(
+  flows.value.length === 0 && firstStartId.value ? 'No flow defined; starting at the first frame.' : null,
+)
+
 let fadeTimer: number | null = null
 let noticeTimer: number | null = null
 let hotspotTimer: number | null = null
 let delayTimers: number[] = []
 let animTimer: number | null = null
+let reloadTimer: number | null = null
+let resizeObserver: ResizeObserver | null = null
+const dirtyNodeIds = new Set<string>()
+let unsubEvents: Array<() => void> = []
 
-const currentFrame = computed(() => props.editor.graph.getNode(nav.value.currentFrameId) ?? null)
+function showNotice(text: string) {
+  noticeText.value = text
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => {
+    noticeText.value = null
+  }, 3000)
+}
+
+const currentFrame = computed(() => {
+  void graphRev.value
+  return props.editor.graph.getNode(nav.value.currentFrameId) ?? null
+})
+
+const viewport = computed(() => {
+  const d = resolved.value.device
+  if (typeof d.width === 'number' && d.width > 0 && typeof d.height === 'number' && d.height > 0) {
+    return { width: d.width, height: d.height }
+  }
+  return {
+    width: currentFrame.value?.width ?? 0,
+    height: currentFrame.value?.height ?? 0,
+  }
+})
+
+const hasDeviceViewport = computed(() => {
+  const d = resolved.value.device
+  return typeof d.width === 'number' && d.width > 0 && typeof d.height === 'number' && d.height > 0
+})
+
+const scale = computed(() => {
+  if (zoomMode.value === 'actual') return 1
+  const vp = viewport.value
+  if (vp.width <= 0 || vp.height <= 0) return 1
+  const availW = stageSize.value.w
+  const availH = stageSize.value.h
+  if (availW <= 0 || availH <= 0) return 1
+  return Math.min(1, availW / vp.width, availH / vp.height)
+})
 
 interface Hotspot {
   nodeId: string
+  name: string
   x: number
   y: number
   w: number
@@ -97,6 +164,7 @@ function collectHotspots(frameId: string): Hotspot[] {
       const pos = props.editor.graph.getAbsolutePosition(id)
       out.push({
         nodeId: id,
+        name: node.name,
         x: pos.x - origin.x,
         y: pos.y - origin.y,
         w: node.width,
@@ -110,24 +178,127 @@ function collectHotspots(frameId: string): Hotspot[] {
   return out.reverse() // top-most z-order first
 }
 
-const hotspots = computed(() => (currentFrame.value ? collectHotspots(currentFrame.value.id) : []))
+const hotspots = computed(() => {
+  void graphRev.value
+  return currentFrame.value ? collectHotspots(currentFrame.value.id) : []
+})
 
-async function ensureFrameImage(frameId: string) {
-  if (frameImages.value[frameId]) return
+const topOverlayId = computed(() =>
+  nav.value.overlays.length > 0 ? nav.value.overlays[nav.value.overlays.length - 1].frameId : null,
+)
+
+const topOverlayHotspots = computed(() => {
+  void graphRev.value
+  return topOverlayId.value ? collectHotspots(topOverlayId.value) : []
+})
+
+async function exportFrameBytes(frameId: string, exportScale: number): Promise<Uint8Array | null> {
+  const node = props.editor.graph.getNode(frameId)
+  if (!node || node.width <= 0 || node.height <= 0) return null
+  const ck = await getCanvasKit()
+  const res = await pngFormat.exportContent!(
+    { graph: props.editor.graph, target: { scope: 'node', nodeId: frameId } },
+    { scale: exportScale },
+    { canvasKit: ck, renderer: props.editor.renderer ?? undefined },
+  )
+  const bytes = typeof res.data === 'string' ? new TextEncoder().encode(res.data) : res.data
+  return bytes ?? null
+}
+
+async function ensureFrameImage(frameId: string, force = false) {
+  if (!force && frameImages.value[frameId]) return
   const node = props.editor.graph.getNode(frameId)
   if (!node) return
   try {
-    const ck = await getCanvasKit()
     const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
-    const res = await pngFormat.exportContent!({ graph: props.editor.graph, target: { scope: 'node', nodeId: frameId } }, { scale: dpr }, { canvasKit: ck, renderer: props.editor.renderer ?? undefined })
-    const bytes = typeof res.data === 'string' ? new TextEncoder().encode(res.data) : res.data
+    const bytes = await exportFrameBytes(frameId, dpr)
     if (bytes) {
-      const url = URL.createObjectURL(new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], { type: 'image/png' }))
-      frameImages.value = { ...frameImages.value, [frameId]: url }
+      const nextUrl = URL.createObjectURL(
+        new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+          type: 'image/png',
+        }),
+      )
+      const prevUrl = frameImages.value[frameId]
+      frameImages.value = { ...frameImages.value, [frameId]: nextUrl }
+      if (prevUrl && prevUrl !== nextUrl) {
+        URL.revokeObjectURL(prevUrl)
+      }
     }
   } catch (e) {
     console.error('[openpencil] present render failed', e)
   }
+}
+
+function flushLiveReload() {
+  const touched = Array.from(dirtyNodeIds)
+  dirtyNodeIds.clear()
+  graphRev.value++
+
+  // Structural check: selected flow removed
+  const currentFlows = flows.value
+  if (selectedFlowId.value && !currentFlows.some((f) => f.id === selectedFlowId.value)) {
+    const nextFlow = currentFlows[0]
+    selectedFlowId.value = nextFlow?.id ?? ''
+    nav.value = createPresentNavState(nextFlow?.startNodeId ?? firstStartId.value)
+    showNotice('Flow removed; switched to the first flow.')
+  } else if (nav.value.currentFrameId && !props.editor.graph.getNode(nav.value.currentFrameId)) {
+    // Structural check: current frame removed
+    const startId = currentFlows.find((f) => f.id === selectedFlowId.value)?.startNodeId ?? firstStartId.value
+    nav.value = createPresentNavState(startId)
+    showNotice('Frame removed; flow restarted.')
+  }
+
+  // Structural check: overlay frame removed -> pop it and everything above it
+  const firstMissingOv = nav.value.overlays.findIndex((o) => !props.editor.graph.getNode(o.frameId))
+  if (firstMissingOv !== -1) {
+    nav.value = { ...nav.value, overlays: nav.value.overlays.slice(0, firstMissingOv) }
+  }
+
+  // Invalidate cached frame images for touched frames/subtrees
+  const activeIds = new Set<string>()
+  if (nav.value.currentFrameId) activeIds.add(nav.value.currentFrameId)
+  for (const ov of nav.value.overlays) activeIds.add(ov.frameId)
+
+  const cachedIds = Object.keys(frameImages.value)
+  const nextCache = { ...frameImages.value }
+  let cacheChanged = false
+  const invalidated = new Set(findInvalidatedFrameIds(props.editor.graph, cachedIds, touched))
+  for (const frameId of cachedIds) {
+    if (!props.editor.graph.getNode(frameId)) {
+      URL.revokeObjectURL(nextCache[frameId])
+      delete nextCache[frameId]
+      cacheChanged = true
+      continue
+    }
+    if (!invalidated.has(frameId)) continue
+    if (activeIds.has(frameId)) {
+      // Keep old image on screen until replacement export finishes (no flicker)
+      void ensureFrameImage(frameId, true)
+    } else {
+      URL.revokeObjectURL(nextCache[frameId])
+      delete nextCache[frameId]
+      cacheChanged = true
+    }
+  }
+  if (cacheChanged) frameImages.value = nextCache
+
+  if (nav.value.currentFrameId && !frameImages.value[nav.value.currentFrameId]) {
+    void ensureFrameImage(nav.value.currentFrameId)
+  }
+  for (const ov of nav.value.overlays) {
+    if (!frameImages.value[ov.frameId]) void ensureFrameImage(ov.frameId)
+  }
+}
+
+function scheduleLiveReload(...nodeIds: Array<string | null | undefined>) {
+  for (const id of nodeIds) {
+    if (id) dirtyNodeIds.add(id)
+  }
+  if (reloadTimer !== null) window.clearTimeout(reloadTimer)
+  reloadTimer = window.setTimeout(() => {
+    reloadTimer = null
+    flushLiveReload()
+  }, 150)
 }
 
 function clearDelayTimers() {
@@ -147,49 +318,49 @@ function scheduleDelays(frameId: string) {
   }
 }
 
-function runInteraction(ix: PrototypeInteraction) {
+function runInteraction(ix: PrototypeInteraction, options?: { suppressWindowOpen?: boolean }): boolean {
   const act = ix.action
   const animType = effectiveAnimationType(ix.animation.type, ix.animation.durationMs)
-  if (animating.value && act.type !== 'CLOSE_OVERLAY') return
+  if (animating.value && act.type !== 'CLOSE_OVERLAY') return false
 
   if (act.type === 'BACK') {
     nav.value = goBack(nav.value)
-    return
+    return true
   }
   if (act.type === 'CLOSE_OVERLAY') {
     if (animTimer !== null) window.clearTimeout(animTimer)
     animating.value = false
     nav.value = closeTopOverlay(nav.value)
-    return
+    return true
   }
   if (act.type === 'OPEN_LINK') {
-    if (props.mobile) return
-    if (!isSafeLinkUrl(act.url)) return
-    if (confirmedLinks.has(act.url!)) {
+    if (props.mobile) return false
+    if (!isSafeLinkUrl(act.url)) return false
+    if (!options?.suppressWindowOpen && confirmedLinks.has(act.url!)) {
       window.open(act.url!, '_blank', 'noopener,noreferrer')
     } else {
       pendingLink.value = act.url!
     }
-    return
+    return true
   }
   if (act.type === 'SET_VARIABLE_MODE') {
     if (act.collectionId && act.modeId) {
       playerVariableModes.set(act.collectionId, act.modeId)
     }
-    return
+    return true
   }
-  if (!act.destinationId || !props.editor.graph.getNode(act.destinationId)) return
+  if (!act.destinationId || !props.editor.graph.getNode(act.destinationId)) return false
 
   void ensureFrameImage(act.destinationId)
   if (act.type === 'OPEN_OVERLAY') {
     const ov = act.overlay ?? DEFAULT_OVERLAY_OPTIONS
     nav.value = openOverlay(nav.value, { frameId: act.destinationId, ...ov })
-    return
+    return true
   }
   if (act.type === 'SWAP_OVERLAY') {
     const ov = act.overlay ?? DEFAULT_OVERLAY_OPTIONS
     nav.value = swapOverlay(nav.value, { frameId: act.destinationId, ...ov })
-    return
+    return true
   }
   if (act.type === 'NAVIGATE' || act.type === 'SCROLL_TO') {
     if (animType !== 'INSTANT') {
@@ -206,7 +377,9 @@ function runInteraction(ix: PrototypeInteraction) {
       }, ix.animation.durationMs)
     }
     nav.value = navigateTo(nav.value, act.destinationId)
+    return true
   }
+  return false
 }
 
 // Runs every matching interaction in array order (Spec 58 J).
@@ -250,7 +423,7 @@ function wakeControls() {
 }
 
 function switchFlow(flowId: string) {
-  const f = flows.find((x) => x.id === flowId)
+  const f = flows.value.find((x) => x.id === flowId)
   if (!f) return
   selectedFlowId.value = flowId
   playerVariableModes.clear()
@@ -258,7 +431,7 @@ function switchFlow(flowId: string) {
 }
 
 function restartFlow() {
-  const startId = flows.find((f) => f.id === selectedFlowId.value)?.startNodeId ?? firstStartId
+  const startId = flows.value.find((f) => f.id === selectedFlowId.value)?.startNodeId ?? firstStartId.value
   playerVariableModes.clear()
   nav.value = createPresentNavState(startId)
 }
@@ -321,10 +494,49 @@ watch(() => nav.value.currentFrameId, (id) => {
   scheduleDelays(id)
 }, { immediate: true })
 
+function updateStageSize() {
+  const el = stageEl.value
+  if (!el) return
+  const cs = window.getComputedStyle(el)
+  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+  const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+  stageSize.value = {
+    w: Math.max(0, el.clientWidth - padX),
+    h: Math.max(0, el.clientHeight - padY),
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+async function loadImageFromBytes(bytes: Uint8Array): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(
+    new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+      type: 'image/png',
+    }),
+  )
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = () => reject(new Error('failed to decode frame PNG'))
+      img.src = url
+    })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
 const controller: PresentController = {
   open(flowId?: string) {
     if (flowId) {
-      const f = flows.find((x) => x.id === flowId)
+      const f = flows.value.find((x) => x.id === flowId)
       if (f) {
         selectedFlowId.value = flowId
         nav.value = createPresentNavState(f.startNodeId)
@@ -364,13 +576,159 @@ const controller: PresentController = {
     return { visible: chromeVisible.value }
   },
   state() {
+    const activeFlow = flows.value.find((f) => f.id === selectedFlowId.value)
     return {
       running: true,
       flowId: selectedFlowId.value || undefined,
+      flowName: activeFlow?.name,
       currentFrameId: nav.value.currentFrameId || undefined,
+      currentFrameName: currentFrame.value?.name,
       overlayStack: nav.value.overlays.map((o) => o.frameId),
       canGoBack: nav.value.backStack.length > 0,
       canGoForward: nav.value.forwardStack.length > 0,
+      controlsVisible: chromeVisible.value,
+      device: resolved.value.device,
+      viewport: viewport.value,
+      scale: Number(scale.value.toFixed(4)),
+      zoomMode: zoomMode.value,
+      backdropColor: resolved.value.backdropColor,
+      pendingLink: pendingLink.value,
+      hotspots: hotspots.value.map((spot) => ({
+        nodeId: spot.nodeId,
+        name: spot.name,
+        x: spot.x,
+        y: spot.y,
+        w: spot.w,
+        h: spot.h,
+        triggers: Array.from(new Set(spot.interactions.map((ix) => ix.trigger.type))),
+      })),
+    }
+  },
+  tap(nodeId: string, trigger = 'ON_CLICK'): PresentTapResult {
+    const spot =
+      hotspots.value.find((s) => s.nodeId === nodeId) ??
+      topOverlayHotspots.value.find((s) => s.nodeId === nodeId)
+    if (!spot) {
+      protoError('NOT_IN_VIEW', `node "${nodeId}" is not a hotspot in the current frame or top overlay`)
+    }
+    const ix = spot.interactions.find((candidate) => candidate.trigger.type === trigger)
+    if (!ix) {
+      protoError('NO_INTERACTION', `node "${nodeId}" has no interaction for trigger "${trigger}"`)
+    }
+    flashHotspots()
+    if (animating.value && ix.action.type !== 'CLOSE_OVERLAY') {
+      return {
+        fired: false,
+        reason: 'ANIMATING',
+        interactionId: ix.id,
+        actionType: ix.action.type,
+        currentFrameId: nav.value.currentFrameId,
+        moved: false,
+        pendingLink: pendingLink.value,
+      }
+    }
+    if (props.mobile && ix.action.type === 'OPEN_LINK') {
+      return {
+        fired: false,
+        reason: 'LINK_NOT_ALLOWED',
+        interactionId: ix.id,
+        actionType: ix.action.type,
+        currentFrameId: nav.value.currentFrameId,
+        moved: false,
+        pendingLink: null,
+      }
+    }
+    const prevFrame = nav.value.currentFrameId
+    const prevOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
+    const fired = runInteraction(ix, { suppressWindowOpen: true })
+    const nextOverlays = nav.value.overlays.map((o) => o.frameId).join(',')
+    return {
+      fired,
+      interactionId: ix.id,
+      actionType: ix.action.type,
+      currentFrameId: nav.value.currentFrameId,
+      moved: nav.value.currentFrameId !== prevFrame || prevOverlays !== nextOverlays,
+      pendingLink: pendingLink.value,
+    }
+  },
+  async screenshot(options?: PresentScreenshotOptions): Promise<PresentScreenshotResult> {
+    const frame = currentFrame.value
+    if (!frame || frame.width <= 0 || frame.height <= 0) {
+      protoError('CAPTURE_FAILED', 'frame has no size')
+    }
+    const vp = viewport.value
+    const longest = Math.max(vp.width, vp.height)
+    let appliedScale = options?.scale ?? 1
+    while (appliedScale > 1 && longest * appliedScale > 4096) {
+      appliedScale--
+    }
+    const outW = Math.max(1, Math.round(vp.width * appliedScale))
+    const outH = Math.max(1, Math.round(vp.height * appliedScale))
+
+    try {
+      const frameBytes = await exportFrameBytes(frame.id, appliedScale)
+      if (!frameBytes || frameBytes.byteLength === 0) {
+        protoError('CAPTURE_FAILED', 'frame export produced no bytes')
+      }
+      const frameImg = await loadImageFromBytes(frameBytes)
+      const canvas = document.createElement('canvas')
+      canvas.width = outW
+      canvas.height = outH
+      const ctx = canvas.getContext('2d')
+      if (!ctx) protoError('CAPTURE_FAILED', 'could not acquire 2D canvas context')
+
+      const bg =
+        resolved.value.backdropColor ??
+        (document.body.classList.contains('theme-light') ? '#f5f5f5' : '#1e1e1e')
+      ctx.fillStyle = bg
+      ctx.fillRect(0, 0, outW, outH)
+
+      const drawW = frame.width * appliedScale
+      const drawH = frame.height * appliedScale
+      const drawX = Math.round((outW - drawW) / 2)
+      const drawY = Math.round((outH - drawH) / 2)
+      ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
+
+      const includeOverlays = options?.includeOverlays ?? true
+      if (includeOverlays && nav.value.overlays.length > 0) {
+        for (const ov of nav.value.overlays) {
+          ctx.save()
+          ctx.globalAlpha = Math.max(0, Math.min(1, ov.dimOpacity))
+          ctx.fillStyle = ov.dimColor || '#000000'
+          ctx.fillRect(0, 0, outW, outH)
+          ctx.restore()
+        }
+        const topOv = nav.value.overlays[nav.value.overlays.length - 1]
+        const ovNode = props.editor.graph.getNode(topOv.frameId)
+        if (ovNode && ovNode.width > 0 && ovNode.height > 0) {
+          const ovBytes = await exportFrameBytes(ovNode.id, appliedScale)
+          if (ovBytes && ovBytes.byteLength > 0) {
+            const ovImg = await loadImageFromBytes(ovBytes)
+            const ow = ovNode.width * appliedScale
+            const oh = ovNode.height * appliedScale
+            ctx.drawImage(ovImg, Math.round((outW - ow) / 2), Math.round((outH - oh) / 2), ow, oh)
+          }
+        }
+      }
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!blob) protoError('CAPTURE_FAILED', 'PNG encoding produced no bytes')
+      const pngBytes = new Uint8Array(await blob.arrayBuffer())
+      return {
+        __mcpImage: true,
+        data: bytesToBase64(pngBytes),
+        mimeType: 'image/png',
+        meta: {
+          width: outW,
+          height: outH,
+          scale: appliedScale,
+          currentFrameId: frame.id,
+          overlayStack: nav.value.overlays.map((o) => o.frameId),
+        },
+      }
+    } catch (err) {
+      if (err && typeof err === 'object' && 'code' in err) throw err
+      protoError('CAPTURE_FAILED', err instanceof Error ? err.message : String(err))
     }
   },
 }
@@ -380,6 +738,19 @@ onMounted(() => {
   registerPresentController(props.editor, controller)
   wakeControls()
   rootEl.value?.focus({ preventScroll: true })
+  updateStageSize()
+  if (stageEl.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(updateStageSize)
+    resizeObserver.observe(stageEl.value)
+  }
+  const emitter = props.editor.graph.emitter
+  unsubEvents = [
+    emitter.on('node:created', (node) => scheduleLiveReload(node.id, node.parentId)),
+    emitter.on('node:updated', (id) => scheduleLiveReload(id)),
+    emitter.on('node:deleted', (id, parentId) => scheduleLiveReload(id, parentId)),
+    emitter.on('node:reparented', (id, oldParentId, newParentId) => scheduleLiveReload(id, oldParentId, newParentId)),
+    emitter.on('node:reordered', (id, parentId, _index, previousParentId) => scheduleLiveReload(id, parentId, previousParentId)),
+  ]
   if (noticeText.value) {
     noticeTimer = window.setTimeout(() => {
       noticeText.value = null
@@ -390,11 +761,16 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown, { capture: true })
   unregisterPresentController(props.editor, controller)
+  for (const unsub of unsubEvents) unsub()
+  unsubEvents = []
+  resizeObserver?.disconnect()
+  resizeObserver = null
   clearDelayTimers()
   if (fadeTimer !== null) window.clearTimeout(fadeTimer)
   if (noticeTimer !== null) window.clearTimeout(noticeTimer)
   if (hotspotTimer !== null) window.clearTimeout(hotspotTimer)
   if (animTimer !== null) window.clearTimeout(animTimer)
+  if (reloadTimer !== null) window.clearTimeout(reloadTimer)
   for (const url of Object.values(frameImages.value)) URL.revokeObjectURL(url)
 })
 </script>
@@ -414,34 +790,44 @@ onUnmounted(() => {
     <div v-if="noticeText" class="op-present-toast" role="status" aria-live="polite" @click.stop="noticeText = null">
       {{ noticeText }}
     </div>
-    <div v-if="currentFrame" class="op-present-stage" :class="{ 'is-actual': zoomMode === 'actual' }">
+    <div ref="stageEl" v-if="currentFrame" class="op-present-stage" :class="{ 'is-actual': zoomMode === 'actual' }">
       <div
-        class="op-present-frame"
+        class="op-present-viewport"
+        :class="{ 'has-device': hasDeviceViewport }"
         :style="{
-          width: `${currentFrame.width}px`,
-          height: `${currentFrame.height}px`,
-          ...transitionStyle,
+          width: `${viewport.width}px`,
+          height: `${viewport.height}px`,
+          transform: zoomMode === 'fit' && scale < 1 ? `scale(${scale})` : undefined,
         }"
       >
-        <img v-if="frameImages[currentFrame.id]" :src="frameImages[currentFrame.id]" :alt="currentFrame.name" class="op-present-img" />
-        <button
-          v-for="spot in hotspots"
-          :key="spot.nodeId"
-          type="button"
-          class="op-present-hotspot"
-          :class="{ 'is-flashing': showHotspots }"
+        <div
+          class="op-present-frame"
           :style="{
-            left: `${spot.x}px`,
-            top: `${spot.y}px`,
-            width: `${spot.w}px`,
-            height: `${spot.h}px`,
+            width: `${currentFrame.width}px`,
+            height: `${currentFrame.height}px`,
+            ...transitionStyle,
           }"
-          @click.stop="triggerEvent(spot, 'ON_CLICK')"
-          @pointerenter="triggerEvent(spot, 'MOUSE_ENTER')"
-          @pointerleave="triggerEvent(spot, 'MOUSE_LEAVE')"
-          @pointerdown="triggerEvent(spot, 'MOUSE_DOWN')"
-          @pointerup="triggerEvent(spot, 'MOUSE_UP')"
-        />
+        >
+          <img v-if="frameImages[currentFrame.id]" :src="frameImages[currentFrame.id]" :alt="currentFrame.name" class="op-present-img" />
+          <button
+            v-for="spot in hotspots"
+            :key="spot.nodeId"
+            type="button"
+            class="op-present-hotspot"
+            :class="{ 'is-flashing': showHotspots }"
+            :style="{
+              left: `${spot.x}px`,
+              top: `${spot.y}px`,
+              width: `${spot.w}px`,
+              height: `${spot.h}px`,
+            }"
+            @click.stop="triggerEvent(spot, 'ON_CLICK')"
+            @pointerenter="triggerEvent(spot, 'MOUSE_ENTER')"
+            @pointerleave="triggerEvent(spot, 'MOUSE_LEAVE')"
+            @pointerdown="triggerEvent(spot, 'MOUSE_DOWN')"
+            @pointerup="triggerEvent(spot, 'MOUSE_UP')"
+          />
+        </div>
       </div>
     </div>
 

@@ -5,11 +5,19 @@ import * as v from 'valibot'
 import {
   ACTION_OPTIONS,
   ANIMATION_OPTIONS,
+  DEVICE_PRESETS,
   DIRECTION_OPTIONS,
   EASING_OPTIONS,
   OVERLAY_POSITION_OPTIONS,
   TRIGGER_OPTIONS,
 } from '../interactions.ts'
+
+const DEVICE_PRESET_ENUM = [
+  DEVICE_PRESETS[0].name,
+  ...DEVICE_PRESETS.slice(1).map((p) => p.name),
+  'Custom',
+] as [string, ...string[]]
+const TAP_TRIGGER_ENUM = ['ON_CLICK', 'MOUSE_DOWN', 'MOUSE_UP', 'MOUSE_ENTER', 'MOUSE_LEAVE'] as const
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -227,18 +235,37 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
     }),
   },
   {
+    name: 'prototype_list_device_presets',
+    description:
+      'List built-in Present device presets with name, width, and height, plus Custom device requirements. Read-only.',
+    schema: v.strictObject({ ...commonDocArgs }),
+  },
+  {
     name: 'prototype_get_presentation_settings',
     description:
-      'Read the presentation settings (device, width, height, backgroundColor) for a page. Read-only.',
+      'Read the resolved presentation settings (device, width, height, backgroundColor, source) for a page. Read-only.',
     schema: v.strictObject({ ...commonDocArgs }),
   },
   {
     name: 'prototype_set_presentation_settings',
     description:
-      'Update presentation settings for a page. device must be a built-in preset name or "Custom" with positive width and height. backgroundColor must be #RRGGBB or #RRGGBBAA. One undo step.',
+      'Update presentation settings for a page. device must be a built-in preset name or "Custom" with positive width and height. backgroundColor must be #RRGGBB, #RRGGBBAA, or "auto" to restore inference. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
-      device: v.optional(v.string()),
+      device: v.optional(v.picklist(DEVICE_PRESET_ENUM)),
+      width: v.optional(v.number()),
+      height: v.optional(v.number()),
+      backgroundColor: v.optional(v.string()),
+    }),
+  },
+  {
+    name: 'prototype_set_flow_presentation',
+    description:
+      'Update per-flow presentation overrides (device, width, height, backgroundColor). Use "auto" for backgroundColor to fall back to page/inferred backdrop. One undo step.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      flowId: v.string(),
+      device: v.optional(v.picklist(DEVICE_PRESET_ENUM)),
       width: v.optional(v.number()),
       height: v.optional(v.number()),
       backgroundColor: v.optional(v.string()),
@@ -247,7 +274,7 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_present_open',
     description:
-      'Open the fullscreen Present player on the requested flowId (or first flow, else first top-level frame). If already open, switches to the flow and restarts it. Playback uses a snapshot taken at open; edits made while running appear after restart.',
+      'Open the fullscreen Present player on the requested flowId (or first flow, else first top-level frame). If already open, switches to the flow and restarts it. Edits appear live; open restarts the flow.',
     schema: v.strictObject({
       ...commonDocArgs,
       flowId: v.optional(v.string()),
@@ -289,11 +316,41 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
       visible: v.boolean(),
     }),
   },
+  {
+    name: 'prototype_present_get_state',
+    description:
+      'Inspect the live Present player state (flow, current frame, overlay stack, viewport, scale, backdropColor, pendingLink, hotspots). Returns { running: false } when closed. Read-only.',
+    schema: v.strictObject({ ...commonDocArgs }),
+  },
+  {
+    name: 'prototype_present_tap',
+    description:
+      'Trigger a hotspot interaction in the open Present player using the same handler path as a real click. Allowed triggers: ON_CLICK (default), MOUSE_DOWN, MOUSE_UP, MOUSE_ENTER, MOUSE_LEAVE.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      nodeId: v.string(),
+      trigger: v.optional(v.picklist(TAP_TRIGGER_ENUM)),
+    }),
+  },
+  {
+    name: 'prototype_present_screenshot',
+    description:
+      'Capture the open Present player viewport (backdrop, frame, optional overlay dim/card; excludes controls, toast, hotspot flash, link dialog) as an MCP PNG image content block. Read-only.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      scale: v.optional(v.number()),
+      includeOverlays: v.optional(v.boolean()),
+    }),
+  },
 ]
+
+export type PrototypeToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
 
 export function registerPrototypeMcpTools(
   mcpServer: McpServer,
-  callDocTool: (command: string, args: Record<string, unknown>) => Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }>,
+  callDocTool: (command: string, args: Record<string, unknown>) => Promise<{ content: PrototypeToolContent[]; isError?: boolean }>,
 ): void {
   for (const tool of PROTOTYPE_MCP_TOOLS) {
     mcpServer.registerTool(

@@ -27,6 +27,9 @@ import {
   openOverlay,
   swapOverlay,
 } from '../src/editor/prototype/present/history.ts'
+import {
+  isValidStoredPageData,
+} from '../src/editor/prototype/mcp/validate.ts'
 import { EASING_CSS, effectiveAnimationType, matchSmartAnimateLayers } from '../src/editor/prototype/present/transitions.ts'
 
 test('interactions helpers validate URLs, durations, and flow names', () => {
@@ -151,4 +154,26 @@ test('Smart Animate matches by trimmed name + parent path in document order', ()
   assert.equal(effectiveAnimationType('PUSH', 0), 'INSTANT')
   assert.equal(EASING_CSS.GENTLE, 'cubic-bezier(0.25, 0.1, 0.25, 1)')
   assert.equal(EASING_CSS.BOUNCY, 'cubic-bezier(0.34, 1.56, 0.64, 1)')
+})
+
+test('isValidStoredPageData accepts missing keys and rejects invalid colors', () => {
+  assert.equal(isValidStoredPageData({ flows: [], settings: {} }), true)
+  assert.equal(isValidStoredPageData({ flows: [], settings: { devicePreset: 'iPhone 14' } }), true)
+  assert.equal(isValidStoredPageData({ flows: [], settings: { backgroundColor: '#FFFFFF' } }), true)
+  assert.equal(isValidStoredPageData({ flows: [], settings: { backgroundColor: 'auto' } }), false)
+  assert.equal(isValidStoredPageData({ flows: [], settings: { backgroundColor: 'red' } }), false)
+  assert.equal(
+    isValidStoredPageData({
+      flows: [{ id: 'f1', name: 'Flow 1', startNodeId: '1:1', device: 'iPhone 14', backgroundColor: '#1E1E1E' }],
+      settings: {},
+    }),
+    true,
+  )
+  assert.equal(
+    isValidStoredPageData({
+      flows: [{ id: 'f1', name: 'Flow 1', startNodeId: '1:1', backgroundColor: 'not-a-hex' }],
+      settings: {},
+    }),
+    false,
+  )
 })

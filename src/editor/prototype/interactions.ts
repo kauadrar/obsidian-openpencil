@@ -81,11 +81,15 @@ export interface PrototypeFlow {
   id: string
   name: string
   startNodeId: string
+  device?: string
+  width?: number
+  height?: number
+  backgroundColor?: string
 }
 
 export interface PresentationSettings {
-  devicePreset: string
-  backgroundColor: string
+  devicePreset?: string
+  backgroundColor?: string
   width?: number
   height?: number
 }
@@ -153,11 +157,6 @@ export const DEVICE_PRESETS: readonly { name: string; width?: number; height?: n
   { name: 'iPad Pro 11', width: 834, height: 1194 },
   { name: 'None (fit frame)' },
 ]
-
-export const DEFAULT_PRESENTATION_SETTINGS: PresentationSettings = {
-  devicePreset: 'Desktop 1440',
-  backgroundColor: '#FFFFFF',
-}
 
 export const DEFAULT_OVERLAY_OPTIONS: OverlayOptions = {
   position: 'CENTER',

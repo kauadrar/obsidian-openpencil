@@ -3,6 +3,7 @@
 import type { Editor } from '@open-pencil/core'
 import {
   DEFAULT_ANIMATION,
+  DEVICE_PRESETS,
   FRAME_DEST_TYPES,
   isSafeLinkUrl,
   makeId,
@@ -16,9 +17,11 @@ import {
   collectPageInteractions,
   readNodeInteractions,
   readPagePrototypeData,
+  resolvePresentationSettings,
   writeNodeInteractions,
   writePagePrototypeData,
 } from '../persist.ts'
+import { formatResolvedPresentation } from '../present/defaults.ts'
 import {
   getPresentController,
   getPresentOpener,
@@ -34,11 +37,12 @@ import {
   protoError,
   requireNodeOnPage,
   requireTopLevelFrame,
-  resolveDevicePresetDimensions,
   resolvePageId,
+  TAP_TRIGGERS,
   validateAction,
   validateAnimationWithIgnored,
   validateFlowName,
+  validateFlowPresentationPatch,
   validatePresentationPatch,
   validateTrigger,
 } from './validate.ts'
@@ -55,12 +59,14 @@ export const PROTOTYPE_WRITE_COMMANDS = new Set<string>([
   'prototype_remove_interaction',
   'prototype_clear_node_interactions',
   'prototype_set_presentation_settings',
+  'prototype_set_flow_presentation',
 ])
 
 export const PROTOTYPE_READ_COMMANDS = new Set<string>([
   'prototype_get_state',
   'prototype_list_frames',
   'prototype_audit',
+  'prototype_list_device_presets',
   'prototype_get_presentation_settings',
 ])
 
@@ -72,6 +78,9 @@ export const PROTOTYPE_PRESENT_COMMANDS = new Set<string>([
   'prototype_present_restart',
   'prototype_present_switch_flow',
   'prototype_present_set_controls',
+  'prototype_present_get_state',
+  'prototype_present_tap',
+  'prototype_present_screenshot',
 ])
 
 export function isPrototypeMcpCommand(command: string): boolean {
@@ -157,7 +166,7 @@ function buildPageState(editor: Editor, pageId: string) {
 
   return {
     page: { id: page.id, name: page.name },
-    presentation: resolveDevicePresetDimensions(pageData.settings),
+    presentation: formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId)),
     flows: pageData.flows.map((f) => ({
       id: f.id,
       name: f.name,
@@ -575,11 +584,26 @@ async function dispatchPrototypeCommand(
       }
     }
 
-    case 'prototype_get_presentation_settings': {
-      const pageData = readPagePrototypeData(editor.graph, pageId)
+    case 'prototype_list_device_presets':
       return {
         output: withDocPath(
-          { pageId, ...resolveDevicePresetDimensions(pageData.settings) },
+          {
+            presets: DEVICE_PRESETS.map((p) => ({
+              name: p.name,
+              width: typeof p.width === 'number' ? p.width : null,
+              height: typeof p.height === 'number' ? p.height : null,
+            })),
+            custom: { name: 'Custom', requires: ['width', 'height'] },
+          },
+          ctx.documentPath,
+        ),
+        mutates: false,
+      }
+
+    case 'prototype_get_presentation_settings': {
+      return {
+        output: withDocPath(
+          { pageId, ...formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId)) },
           ctx.documentPath,
         ),
         mutates: false,
@@ -1140,7 +1164,7 @@ async function dispatchPrototypeCommand(
       if (!changed) {
         return {
           output: withDocPath(
-            { pageId, changed: false, ...resolveDevicePresetDimensions(next) },
+            { pageId, changed: false, ...formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId)) },
             ctx.documentPath,
           ),
           mutates: false,
@@ -1151,7 +1175,53 @@ async function dispatchPrototypeCommand(
       })
       return {
         output: withDocPath(
-          { pageId, changed: true, ...resolveDevicePresetDimensions(next) },
+          { pageId, changed: true, ...formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId)) },
+          ctx.documentPath,
+        ),
+        mutates: true,
+      }
+    }
+
+    case 'prototype_set_flow_presentation': {
+      const flowId = args.flowId
+      const pageData = readPagePrototypeData(editor.graph, pageId)
+      const idx = pageData.flows.findIndex((f) => f.id === flowId)
+      if (idx === -1) {
+        protoError('FLOW_NOT_FOUND', `no flow with id "${String(flowId ?? '')}" on this page`)
+      }
+      const prev = pageData.flows[idx]
+      const { next, changed } = validateFlowPresentationPatch(prev, {
+        device: args.device,
+        width: args.width,
+        height: args.height,
+        backgroundColor: args.backgroundColor,
+      })
+      if (!changed) {
+        return {
+          output: withDocPath(
+            {
+              pageId,
+              flowId: prev.id,
+              changed: false,
+              ...formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId, prev.id)),
+            },
+            ctx.documentPath,
+          ),
+          mutates: false,
+        }
+      }
+      runProtoWrite(editor, { label: 'MCP: Update flow presentation settings', checkPageId: pageId }, () => {
+        const nextFlows = pageData.flows.map((f, i) => (i === idx ? next : f))
+        writePagePrototypeData(editor.graph, pageId, { ...pageData, flows: nextFlows })
+      })
+      return {
+        output: withDocPath(
+          {
+            pageId,
+            flowId: prev.id,
+            changed: true,
+            ...formatResolvedPresentation(resolvePresentationSettings(editor.graph, pageId, prev.id)),
+          },
           ctx.documentPath,
         ),
         mutates: true,
@@ -1234,6 +1304,35 @@ async function dispatchPrototypeCommand(
         protoError('BAD_ACTION', 'visible must be a boolean')
       }
       return { output: withDocPath(ctrl.setControlsVisible(args.visible), ctx.documentPath), mutates: false }
+    }
+
+    case 'prototype_present_get_state': {
+      return { output: withDocPath(getPresentSnapshot(editor), ctx.documentPath), mutates: false }
+    }
+
+    case 'prototype_present_tap': {
+      const ctrl = getPresentController(editor)
+      if (!ctrl || !ctrl.tap) protoError('PRESENT_NOT_OPEN', 'Present player is not open')
+      if (typeof args.nodeId !== 'string' || !args.nodeId) {
+        protoError('NOT_IN_VIEW', 'nodeId is required')
+      }
+      const trigger = args.trigger === undefined ? 'ON_CLICK' : args.trigger
+      if (typeof trigger !== 'string' || !TAP_TRIGGERS.has(trigger)) {
+        protoError('BAD_TRIGGER', `trigger "${String(trigger)}" is not tappable`)
+      }
+      return { output: withDocPath(ctrl.tap(args.nodeId, trigger), ctx.documentPath), mutates: false }
+    }
+
+    case 'prototype_present_screenshot': {
+      const ctrl = getPresentController(editor)
+      if (!ctrl || !ctrl.screenshot) protoError('PRESENT_NOT_OPEN', 'Present player is not open')
+      const rawScale = args.scale === undefined ? 1 : args.scale
+      if (typeof rawScale !== 'number' || !Number.isInteger(rawScale) || rawScale < 1 || rawScale > 3) {
+        protoError('CAPTURE_FAILED', 'scale must be an integer between 1 and 3')
+      }
+      const includeOverlays = args.includeOverlays === undefined ? true : Boolean(args.includeOverlays)
+      const shot = await ctrl.screenshot({ scale: rawScale, includeOverlays })
+      return { output: shot, mutates: false }
     }
 
     default:

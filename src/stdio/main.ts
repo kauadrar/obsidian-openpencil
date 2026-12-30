@@ -106,6 +106,15 @@ async function main(): Promise<void> {
       if (res.ok === false) {
         return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
       }
+      const r = res.result as { __mcpImage?: boolean; data?: string; mimeType?: string; meta?: unknown } | undefined
+      if (r && r.__mcpImage === true && typeof r.data === 'string' && typeof r.mimeType === 'string') {
+        return {
+          content: [
+            { type: 'image' as const, data: r.data, mimeType: r.mimeType },
+            { type: 'text' as const, text: JSON.stringify(r.meta ?? {}) },
+          ],
+        }
+      }
       return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
     } catch (err) {
       return {

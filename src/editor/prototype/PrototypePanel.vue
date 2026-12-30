@@ -25,6 +25,7 @@ import {
   writeNodeInteractions,
   writePagePrototypeData,
 } from './persist'
+import { resolvePresentation } from './present/defaults'
 
 const editor = useEditor()
 
@@ -113,6 +114,11 @@ function removeFlow(id: string) {
   }, 'Remove flow')
 }
 
+const resolvedPresentation = computed(() => {
+  editor.state.sceneVersion
+  return resolvePresentation(editor.graph, pageId.value, pageData.value)
+})
+
 const customDeviceLabel = computed(() => {
   const { width, height } = pageData.value.settings
   return typeof width === 'number' && typeof height === 'number'
@@ -122,13 +128,68 @@ const customDeviceLabel = computed(() => {
 
 function setDevicePreset(value: string) {
   if (value === 'Custom') return
+  const nextSettings = { ...pageData.value.settings }
+  delete nextSettings.width
+  delete nextSettings.height
+  if (value === 'auto') {
+    delete nextSettings.devicePreset
+  } else {
+    nextSettings.devicePreset = value
+  }
   savePageData({
     ...pageData.value,
-    settings: {
-      devicePreset: value,
-      backgroundColor: pageData.value.settings.backgroundColor,
-    },
+    settings: nextSettings,
   }, 'Change device preset')
+}
+
+function setBackground(raw: string) {
+  const trimmed = raw.trim()
+  const nextSettings = { ...pageData.value.settings }
+  if (!trimmed || trimmed.toLowerCase() === 'auto') {
+    delete nextSettings.backgroundColor
+  } else {
+    nextSettings.backgroundColor = trimmed.toUpperCase()
+  }
+  savePageData({
+    ...pageData.value,
+    settings: nextSettings,
+  }, 'Change presentation background')
+}
+
+function setFlowDevice(flowId: string, value: string) {
+  if (value === 'Custom') return
+  savePageData({
+    ...pageData.value,
+    flows: pageData.value.flows.map((f) => {
+      if (f.id !== flowId) return f
+      const next = { ...f }
+      delete next.width
+      delete next.height
+      if (!value || value === 'page') {
+        delete next.device
+      } else {
+        next.device = value
+      }
+      return next
+    }),
+  }, 'Change flow device preset')
+}
+
+function setFlowBackground(flowId: string, raw: string) {
+  const trimmed = raw.trim()
+  savePageData({
+    ...pageData.value,
+    flows: pageData.value.flows.map((f) => {
+      if (f.id !== flowId) return f
+      const next = { ...f }
+      if (!trimmed || trimmed.toLowerCase() === 'auto' || trimmed.toLowerCase() === 'page') {
+        delete next.backgroundColor
+      } else {
+        next.backgroundColor = trimmed.toUpperCase()
+      }
+      return next
+    }),
+  }, 'Change flow background')
 }
 </script>
 
@@ -284,35 +345,66 @@ function setDevicePreset(value: string) {
           <button type="button" class="op-icon-btn" title="Add flow" @click="addFlow">+</button>
         </div>
         <div v-if="pageData.flows.length === 0" class="op-prop-note">No flows on this page.</div>
-        <div v-for="flow in pageData.flows" :key="flow.id" class="op-proto-flow-row">
-          <input
-            type="text"
-            class="op-proto-flow-name"
-            :value="flow.name"
-            @change="(e) => renameFlow(flow.id, (e.target as HTMLInputElement).value)"
-          />
-          <button type="button" class="op-icon-btn" title="Remove flow" @click="removeFlow(flow.id)">×</button>
+        <div v-for="flow in pageData.flows" :key="flow.id" class="op-proto-card">
+          <div class="op-proto-flow-row">
+            <input
+              type="text"
+              class="op-proto-flow-name"
+              :value="flow.name"
+              @change="(e) => renameFlow(flow.id, (e.target as HTMLInputElement).value)"
+            />
+            <button type="button" class="op-icon-btn" title="Remove flow" @click="removeFlow(flow.id)">×</button>
+          </div>
+          <label class="op-proto-field">
+            <span>Device</span>
+            <select
+              :value="flow.device ?? 'page'"
+              @change="(e) => setFlowDevice(flow.id, (e.target as HTMLSelectElement).value)"
+            >
+              <option value="page">Page default</option>
+              <option v-for="d in DEVICE_PRESETS" :key="d.name" :value="d.name">{{ d.name }}</option>
+              <option v-if="flow.device === 'Custom'" value="Custom">
+                {{ typeof flow.width === 'number' && typeof flow.height === 'number' ? `Custom (${flow.width}×${flow.height})` : 'Custom' }}
+              </option>
+            </select>
+          </label>
+          <label class="op-proto-field">
+            <span>Background</span>
+            <input
+              type="text"
+              placeholder="auto (page default)"
+              :value="flow.backgroundColor ?? ''"
+              @change="(e) => setFlowBackground(flow.id, (e.target as HTMLInputElement).value)"
+            />
+          </label>
         </div>
       </section>
 
       <section class="op-prop">
         <div class="op-prop-head">Presentation</div>
         <label class="op-proto-field">
-          <span>Device</span>
+          <span>
+            Device
+            <span v-if="resolvedPresentation.source.device === 'inferred'" class="op-proto-auto">(auto)</span>
+          </span>
           <select
-            :value="pageData.settings.devicePreset"
+            :value="resolvedPresentation.device.name"
             @change="(e) => setDevicePreset((e.target as HTMLSelectElement).value)"
           >
             <option v-for="d in DEVICE_PRESETS" :key="d.name" :value="d.name">{{ d.name }}</option>
-            <option v-if="pageData.settings.devicePreset === 'Custom'" value="Custom">{{ customDeviceLabel }}</option>
+            <option v-if="resolvedPresentation.device.name === 'Custom'" value="Custom">{{ customDeviceLabel }}</option>
           </select>
         </label>
         <label class="op-proto-field">
-          <span>Background</span>
+          <span>
+            Background
+            <span v-if="resolvedPresentation.source.backdrop !== 'stored'" class="op-proto-auto">(auto)</span>
+          </span>
           <input
             type="text"
-            :value="pageData.settings.backgroundColor"
-            @change="(e) => savePageData({ ...pageData, settings: { ...pageData.settings, backgroundColor: (e.target as HTMLInputElement).value || '#FFFFFF' } }, 'Change presentation background')"
+            placeholder="auto"
+            :value="pageData.settings.backgroundColor ?? resolvedPresentation.backdropColor ?? 'auto'"
+            @change="(e) => setBackground((e.target as HTMLInputElement).value)"
           />
         </label>
       </section>
