@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.6.2-beta.8](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.7...0.6.2-beta.8) (2026-12-30)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Features
+
+* **prototype:** `prototype_audit` and wire/interaction tools for prototype flows (spec 58). Batch prototype edits, cross-page links, enum support, propagation and variable-mode support.
+* **present:** Present view with live reload, device presets and variable mode support (spec 59). MCP can drive the player.
+* **variables:** tokens, variables, modes and `batch_bind_variables` (spec 60).
+* **components:** components, variants, cross-file libraries and `NODE_ID_REPLACED` tracking across core and stdio tools (spec 61).
+* **layout:** frames, layout, typography, `query_nodes` XPath diagnostics, `find_nodes` glob and paging, `get_node` compact/fields with typo hints, `resize_reflow`, and `batch_update` with atomic validation and a glyph checker (spec 62).
+* **export:** export paths and roots boundary, `export_image` scale metadata and key handling, `export_frames` batch export, and `verify_screens` wired to the deterministic glyph checker (spec 63).
+
+### Bug Fixes
+
+* **mcp:** `rollback_transaction` records steps for the active transaction.
+* **mcp:** `save_document` accepts `path` on both the schema and the handler, over HTTP and stdio.
+* **mcp:** a read `TIMEOUT` is retried once.
+* **mcp:** `list_recent_documents` includes open tabs.
+* **mcp:** an offline `save_document` returns a no-op note.
+* **mcp:** `NODE_ID_REPLACED` is reported by `get_node` and `set_text`.
+* **mcp:** `spec62_*` tools dispatch correctly over stdio.
+* **export:** nested `update_settings` calls that change `exportRoots` are refused.
+* **export:** `verify_screens` glyph checks are deterministic (glyph checker runs through `prepareForExport`).
+
+### Known limits for this beta
+
+* Live QA ran on the test vault. Obsidian mobile device mode and the DevTools console were not checked.
+
+
 ## [0.6.2-beta.7](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.6...0.6.2-beta.7) (2026-12-30)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
