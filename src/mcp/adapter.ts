@@ -1,6 +1,7 @@
 import { mcpError } from './errors.ts'
 import type { SaveProof } from './save-proof.ts'
 import { buildTargetMetadata, resolveTarget, type TargetMetadata } from './target.ts'
+import { filterRecentDocuments } from './page-target.ts'
 
 export type RPCSender = (body: Record<string, unknown>) => Promise<unknown>
 
@@ -124,7 +125,7 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
       }
 
       case 'list_recent_documents':
-        result = { files: host.listRecentDocuments() }
+        result = { files: filterRecentDocuments(host.listRecentDocuments(), args) }
         break
 
       case 'undo': {
@@ -208,8 +209,11 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         const toolName = asString(args.name, 'name')
         const toolArgs =
           args.args && typeof args.args === 'object' && !Array.isArray(args.args)
-            ? (args.args as Record<string, unknown>)
+            ? { ...(args.args as Record<string, unknown>) }
             : {}
+        if (args.page_id !== undefined && toolArgs.page_id === undefined) {
+          toolArgs.page_id = args.page_id
+        }
         const resolved = resolveTarget(toolArgs, {
           extraDocumentId: args.document_id,
           extraPath: args.path,

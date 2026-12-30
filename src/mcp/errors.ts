@@ -7,6 +7,10 @@ export type McpErrorCode =
   | 'OBSIDIAN_NOT_RUNNING'
   | 'TIMEOUT'
   | 'TARGET_MISMATCH'
+  | 'DOCUMENT_MISMATCH'
+  | 'PAGE_NOT_FOUND'
+  | 'PAGE_MISMATCH'
+  | 'ARGUMENT_CONFLICT'
   | 'INVALID_ARGUMENT'
   | 'SAVE_FAILED'
   | 'TRANSACTION_NOT_FOUND'
@@ -32,6 +36,10 @@ const DEFAULT_RETRYABLE: Readonly<Record<McpErrorCode, boolean>> = {
   OBSIDIAN_NOT_RUNNING: false,
   TIMEOUT: false,
   TARGET_MISMATCH: false,
+  DOCUMENT_MISMATCH: false,
+  PAGE_NOT_FOUND: false,
+  PAGE_MISMATCH: false,
+  ARGUMENT_CONFLICT: false,
   INVALID_ARGUMENT: false,
   SAVE_FAILED: true,
   TRANSACTION_NOT_FOUND: false,

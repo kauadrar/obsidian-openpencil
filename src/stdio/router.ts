@@ -9,6 +9,7 @@ import type { RecentFile } from './vault-files'
 import { isRetryableReadError, isRetryableWriteError, mcpError, parseMcpErrorCode } from '../mcp/errors.ts'
 import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
 import { resolveTarget } from '../mcp/target.ts'
+import { filterRecentDocuments } from '../mcp/page-target.ts'
 
 // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
 const PEN_CREATE_REFUSAL = 'OpenPencil cannot create .pen files yet. Create a .fig file instead.'
@@ -90,23 +91,26 @@ function unwrap(body: Record<string, unknown>): {
   tool: string
   args: Record<string, unknown>
   document: unknown
-  pageId?: string
+  pageId?: unknown
 } {
   const command = typeof body.command === 'string' ? body.command : ''
   const outer = (body.args ?? {}) as Record<string, unknown>
   if (command === 'tool') {
-    const args = (outer.args ?? {}) as Record<string, unknown>
+    const rawArgs = (outer.args ?? {}) as Record<string, unknown>
+    const args = outer.page_id !== undefined && rawArgs.page_id === undefined
+      ? { ...rawArgs, page_id: outer.page_id }
+      : rawArgs
     const resolved = resolveTarget(args, { extraDocumentId: outer.document_id, extraPath: outer.path })
     return {
       command,
       tool: String(outer.name ?? ''),
       args,
       document: resolved.documentPath,
-      pageId: resolved.pageId,
+      pageId: args.page_id ?? resolved.pageId,
     }
   }
   const resolved = resolveTarget(outer)
-  return { command, tool: command, args: outer, document: resolved.documentPath, pageId: resolved.pageId }
+  return { command, tool: command, args: outer, document: resolved.documentPath, pageId: outer.page_id ?? resolved.pageId }
 }
 
 /**
@@ -240,18 +244,7 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
       }
     case 'list_recent_documents': {
       const files = vault.listRecentFiles()
-      const filter = args.document_id ?? args.path
-      if (typeof filter === 'string' && filter.trim()) {
-        const target = filter.trim()
-        const match = files.find((f) => f.path === target || f.name === target)
-        if (!match) {
-          throw new Error(
-            `NOT_FOUND: Recent document '${target}' not found. Call list_recent_documents with no arguments to see recent files.`,
-          )
-        }
-        return { files: [match] }
-      }
-      return { files }
+      return { files: filterRecentDocuments(files, args) }
     }
     case 'create_document': {
       const requested = String(args.path ?? args.name ?? args.file ?? '')

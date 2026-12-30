@@ -21,7 +21,6 @@ const TAP_TRIGGER_ENUM = ['ON_CLICK', 'MOUSE_DOWN', 'MOUSE_UP', 'MOUSE_ENTER', '
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
-  path: v.optional(v.string()),
   page_id: v.optional(v.string()),
 }
 
