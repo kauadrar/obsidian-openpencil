@@ -142,6 +142,60 @@ export function evaluateCondition(
   }
 }
 
+export interface FramePlacement {
+  x: number
+  y: number
+  anchorX: 'start' | 'center'
+  anchorY: 'start' | 'center'
+  overflowX: boolean
+  overflowY: boolean
+}
+
+/**
+ * Resolves effective overflow for a frame inside a Present viewport.
+ * Oversized frames fall back to scrolling along the overflowing axis even before
+ * an explicit `overflowDirection` is authored.
+ */
+export function resolveEffectiveOverflow(
+  authored: OverflowDirection,
+  frameW: number,
+  frameH: number,
+  viewportW: number,
+  viewportH: number,
+): OverflowDirection {
+  const needsX = viewportW > 0 && frameW > viewportW
+  const needsY = viewportH > 0 && frameH > viewportH
+  const canX = authored === 'HORIZONTAL' || authored === 'BOTH' || needsX
+  const canY = authored === 'VERTICAL' || authored === 'BOTH' || needsY
+  if (canX && canY) return 'BOTH'
+  if (canX) return 'HORIZONTAL'
+  if (canY) return 'VERTICAL'
+  return 'NONE'
+}
+
+/**
+ * Computes frame placement inside the Present viewport.
+ * When a frame exceeds the viewport on an axis, anchor at `0` (top/left) instead of
+ * centering so nothing is clipped negatively off-screen.
+ */
+export function computeFramePlacement(
+  frameW: number,
+  frameH: number,
+  viewportW: number,
+  viewportH: number,
+): FramePlacement {
+  const overflowX = viewportW > 0 && frameW > viewportW
+  const overflowY = viewportH > 0 && frameH > viewportH
+  return {
+    x: overflowX ? 0 : Math.round((viewportW - frameW) / 2),
+    y: overflowY ? 0 : Math.round((viewportH - frameH) / 2),
+    anchorX: overflowX ? 'start' : 'center',
+    anchorY: overflowY ? 'start' : 'center',
+    overflowX,
+    overflowY,
+  }
+}
+
 export function computeMaxScroll(
   graph: SceneGraph,
   frameId: string,

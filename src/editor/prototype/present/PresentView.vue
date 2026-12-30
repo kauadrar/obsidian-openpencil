@@ -33,11 +33,13 @@ import {
   type PresentNavState,
 } from './history'
 import {
+  computeFramePlacement,
   computeScrolledPosition,
   computeScrollToOffset,
   createPresentSessionState,
   detectOnScrollTriggers,
   evaluateCondition,
+  resolveEffectiveOverflow,
   setSessionVariableMode,
 } from './runtime'
 import { EASING_CSS, effectiveAnimationType } from './transitions'
@@ -61,6 +63,7 @@ const emit = defineEmits<{
 
 const rootEl = ref<HTMLElement | null>(null)
 const stageEl = ref<HTMLElement | null>(null)
+const viewportEl = ref<HTMLElement | null>(null)
 const stageSize = ref<{ w: number; h: number }>({ w: 0, h: 0 })
 const pageId = props.editor.state.currentPageId
 const graphRev = ref(0)
@@ -201,15 +204,42 @@ const hotspots = computed(() => {
   const scroll = nav.value.scroll[currentFrame.value.id] ?? { x: 0, y: 0 }
   return collectHotspots(currentFrame.value.id).map((spot) => {
     const behavior = readScrollBehavior(props.editor.graph, spot.nodeId)
-    const pos = computeScrolledPosition(spot.x, spot.y, scroll, behavior)
-    return { ...spot, x: pos.x, y: pos.y }
+    const screenPos = computeScrolledPosition(spot.x, spot.y, scroll, behavior)
+    // .op-present-frame sits inside natively scrolled .op-present-viewport, so convert screenPos -> frame-local offset.
+    return { ...spot, x: screenPos.x + scroll.x, y: screenPos.y + scroll.y }
   })
 })
 
 const currentOverflowDirection = computed(() => {
   void graphRev.value
-  return currentFrame.value ? readOverflowDirection(props.editor.graph, currentFrame.value.id) : 'NONE'
+  if (!currentFrame.value) return 'NONE'
+  return resolveEffectiveOverflow(
+    readOverflowDirection(props.editor.graph, currentFrame.value.id),
+    currentFrame.value.width,
+    currentFrame.value.height,
+    viewport.value.width,
+    viewport.value.height,
+  )
 })
+
+const framePlacement = computed(() => {
+  if (!currentFrame.value) {
+    return { x: 0, y: 0, anchorX: 'center' as const, anchorY: 'center' as const, overflowX: false, overflowY: false }
+  }
+  return computeFramePlacement(
+    currentFrame.value.width,
+    currentFrame.value.height,
+    viewport.value.width,
+    viewport.value.height,
+  )
+})
+
+const viewportOverflowsX = computed(
+  () => currentOverflowDirection.value === 'HORIZONTAL' || currentOverflowDirection.value === 'BOTH',
+)
+const viewportOverflowsY = computed(
+  () => currentOverflowDirection.value === 'VERTICAL' || currentOverflowDirection.value === 'BOTH',
+)
 
 const currentScrollOffset = computed(() =>
   currentFrame.value ? (nav.value.scroll[currentFrame.value.id] ?? { x: 0, y: 0 }) : { x: 0, y: 0 },
@@ -420,7 +450,16 @@ function executeAction(
   if (act.type === 'SCROLL_TO') {
     // Spec 64 §1: SCROLL_TO updates scroll offset only; never changes currentFrameId or nav stack.
     const frameId = nav.value.currentFrameId
-    const overflow = readOverflowDirection(props.editor.graph, frameId)
+    const frameNode = props.editor.graph.getNode(frameId)
+    const overflow = frameNode
+      ? resolveEffectiveOverflow(
+          readOverflowDirection(props.editor.graph, frameId),
+          frameNode.width,
+          frameNode.height,
+          viewport.value.width,
+          viewport.value.height,
+        )
+      : readOverflowDirection(props.editor.graph, frameId)
     const nextOffset = computeScrollToOffset(
       props.editor.graph,
       frameId,
@@ -431,6 +470,10 @@ function executeAction(
       nav.value.scroll[frameId] ?? { x: 0, y: 0 },
     )
     nav.value = setFrameScroll(nav.value, frameId, nextOffset)
+    if (viewportEl.value) {
+      viewportEl.value.scrollLeft = nextOffset.x
+      viewportEl.value.scrollTop = nextOffset.y
+    }
     handleScrollTriggers(frameId, nextOffset)
     return true
   }
@@ -692,6 +735,8 @@ const controller: PresentController = {
       backdropColor: resolved.value.backdropColor,
       pendingLink: pendingLink.value,
       scroll: currentScrollOffset.value,
+      overflowDirection: currentOverflowDirection.value,
+      framePlacement: framePlacement.value,
       presentVariables: { ...session.variables },
       presentModes: Object.fromEntries(session.scopedModes),
       instanceOverrides: Object.fromEntries(session.instanceOverrides),
@@ -787,8 +832,10 @@ const controller: PresentController = {
 
       const drawW = frame.width * appliedScale
       const drawH = frame.height * appliedScale
-      const drawX = Math.round((outW - drawW) / 2)
-      const drawY = Math.round((outH - drawH) / 2)
+      const placement = computeFramePlacement(frame.width, frame.height, vp.width, vp.height)
+      const scrollOff = nav.value.scroll[frame.id] ?? { x: 0, y: 0 }
+      const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
+      const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
       ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
 
       const includeOverlays = options?.includeOverlays ?? true
@@ -897,12 +944,25 @@ onUnmounted(() => {
     </div>
     <div ref="stageEl" v-if="currentFrame" class="op-present-stage" :class="{ 'is-actual': zoomMode === 'actual' }">
       <div
+        ref="viewportEl"
         class="op-present-viewport"
-        :class="{ 'has-device': hasDeviceViewport }"
+        :class="{
+          'has-device': hasDeviceViewport,
+          'overflows-x': viewportOverflowsX,
+          'overflows-y': viewportOverflowsY,
+        }"
         :style="{
           width: `${viewport.width}px`,
           height: `${viewport.height}px`,
           transform: zoomMode === 'fit' && scale < 1 ? `scale(${scale})` : undefined,
+        }"
+        @scroll="(e) => {
+          const el = e.currentTarget as HTMLElement
+          const nextOffset = { x: el.scrollLeft, y: el.scrollTop }
+          if (currentFrame) {
+            nav = setFrameScroll(nav, currentFrame.id, nextOffset)
+            handleScrollTriggers(currentFrame.id, nextOffset)
+          }
         }"
       >
         <div
@@ -910,17 +970,7 @@ onUnmounted(() => {
           :style="{
             width: `${currentFrame.width}px`,
             height: `${currentFrame.height}px`,
-            overflowX: currentOverflowDirection === 'HORIZONTAL' || currentOverflowDirection === 'BOTH' ? 'auto' : 'hidden',
-            overflowY: currentOverflowDirection === 'VERTICAL' || currentOverflowDirection === 'BOTH' ? 'auto' : 'hidden',
             ...transitionStyle,
-          }"
-          @scroll="(e) => {
-            const el = e.currentTarget as HTMLElement
-            const nextOffset = { x: el.scrollLeft, y: el.scrollTop }
-            if (currentFrame) {
-              nav = setFrameScroll(nav, currentFrame.id, nextOffset)
-              handleScrollTriggers(currentFrame.id, nextOffset)
-            }
           }"
         >
           <img
@@ -928,11 +978,6 @@ onUnmounted(() => {
             :src="frameImages[currentFrame.id]"
             :alt="currentFrame.name"
             class="op-present-img"
-            :style="{
-              transform: currentScrollOffset.x || currentScrollOffset.y
-                ? `translate(${-currentScrollOffset.x}px, ${-currentScrollOffset.y}px)`
-                : undefined,
-            }"
           />
           <button
             v-for="spot in hotspots"

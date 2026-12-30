@@ -29,6 +29,15 @@ export interface PresentStateSnapshot {
   backdropColor?: string | null
   pendingLink?: string | null
   scroll?: { x: number; y: number }
+  overflowDirection?: string
+  framePlacement?: {
+    x: number
+    y: number
+    anchorX: 'start' | 'center'
+    anchorY: 'start' | 'center'
+    overflowX: boolean
+    overflowY: boolean
+  }
   presentVariables?: Record<string, string | number | boolean>
   presentModes?: Record<string, string>
   instanceOverrides?: Record<string, string>

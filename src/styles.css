@@ -3083,6 +3083,14 @@
 .op-shell .op-present-viewport.has-device {
   overflow: hidden;
 }
+.op-shell .op-present-viewport.overflows-x {
+  justify-content: flex-start;
+  overflow-x: auto;
+}
+.op-shell .op-present-viewport.overflows-y {
+  align-items: flex-start;
+  overflow-y: auto;
+}
 .op-shell .op-present-frame {
   position: relative;
   flex: none;

@@ -50,12 +50,15 @@ import {
   installSpec64NodeScrollPatches,
 } from '../src/editor/prototype/mcp/node-scroll.ts'
 import {
+  computeFramePlacement,
+  computeMaxScroll,
   computeScrolledPosition,
   computeScrollToOffset,
   createPresentSessionState,
   detectOnScrollTriggers,
   evaluateCondition,
   resolveBoundFillColorHex,
+  resolveEffectiveOverflow,
   setSessionVariableMode,
 } from '../src/editor/prototype/present/runtime.ts'
 import {
@@ -642,4 +645,67 @@ test('AC-64-09: screenshot scale accepts decimals 1..3 and rejects out-of-range/
   } finally {
     unregisterPresentController(editor, mockCtrl)
   }
+})
+
+// ---------------------------------------------------------------------------
+// Addendum: Oversized frames in Present anchor top-left & scroll natively
+// ---------------------------------------------------------------------------
+test('Spec 64 addendum: oversized frame anchors top-left (0,0) with scroll bounds and SCROLL_TO clamping', () => {
+  const { graph, page } = makeFixture()
+  // Repro fixture: iPhone 14 viewport (390x844), Perfil frame (390x1546), no explicit overflowDirection authored
+  const perfil = graph.createNode('FRAME', page.id, { name: 'Own profile, one column', x: 0, y: 0, width: 390, height: 1546 })
+  const footer = graph.createNode('RECTANGLE', perfil.id, { name: 'Footer', x: 0, y: 1400, width: 390, height: 100 })
+  const topBtn = graph.createNode('RECTANGLE', perfil.id, { name: 'TopHeader', x: 0, y: 0, width: 390, height: 60 })
+
+  const vpW = 390
+  const vpH = 844
+
+  // Anchored at top-left (y=0), NOT centered (-351)
+  const placement = computeFramePlacement(perfil.width, perfil.height, vpW, vpH)
+  assert.deepEqual(placement, {
+    x: 0,
+    y: 0,
+    anchorX: 'center',
+    anchorY: 'start',
+    overflowX: false,
+    overflowY: true,
+  })
+
+  // Fitting frame stays centered
+  const fitPlacement = computeFramePlacement(320, 480, vpW, vpH)
+  assert.deepEqual(fitPlacement, {
+    x: 35,
+    y: 182,
+    anchorX: 'center',
+    anchorY: 'center',
+    overflowX: false,
+    overflowY: false,
+  })
+
+  // Effective overflow falls back to VERTICAL even when authored overflowDirection is NONE
+  const effective = resolveEffectiveOverflow('NONE', perfil.width, perfil.height, vpW, vpH)
+  assert.equal(effective, 'VERTICAL')
+
+  // Max scroll is exactly 1546 - 844 = 702
+  const maxScroll = computeMaxScroll(graph, perfil.id, vpW, vpH, effective)
+  assert.deepEqual(maxScroll, { x: 0, y: 702 })
+
+  // SCROLL_TO footer clamps to 702 and keeps currentFrameId on parent frame
+  const footerOffset = computeScrollToOffset(graph, perfil.id, footer.id, vpW, vpH, effective)
+  assert.deepEqual(footerOffset, { x: 0, y: 702 })
+
+  // SCROLL_TO top returns to 0
+  const topOffset = computeScrollToOffset(graph, perfil.id, topBtn.id, vpW, vpH, effective, footerOffset)
+  assert.deepEqual(topOffset, { x: 0, y: 0 })
+
+  let nav = createPresentNavState(perfil.id)
+  nav = setFrameScroll(nav, perfil.id, footerOffset)
+  assert.equal(nav.currentFrameId, perfil.id)
+  assert.deepEqual(nav.scroll[perfil.id], { x: 0, y: 702 })
+
+  // Oversized width + height anchors at (0,0) with BOTH overflow
+  const wideTall = computeFramePlacement(800, 1200, vpW, vpH)
+  assert.equal(wideTall.x, 0)
+  assert.equal(wideTall.y, 0)
+  assert.equal(resolveEffectiveOverflow('NONE', 800, 1200, vpW, vpH), 'BOTH')
 })
