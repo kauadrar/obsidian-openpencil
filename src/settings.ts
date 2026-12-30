@@ -8,7 +8,7 @@ export interface OpenPencilSettings {
   mcpPort: number
   /** Whether to show an animated highlight around nodes while an MCP agent edits them. */
   agentEditAnimationEnabled: boolean
-  /** Custom `#rrggbb` color for the MCP agent edit highlight, or `''` for the theme default dark magenta. */
+  /** Custom `#rrggbb` color for the MCP agent edit highlight, or `''` for the theme default terracotta. */
   agentEditHighlightColor: string
 }
 

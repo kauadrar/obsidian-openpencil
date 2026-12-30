@@ -1124,10 +1124,10 @@ class OpenPencilSettingTab extends PluginSettingTab {
         }),
       )
 
-    const defaultHighlightHex = document.body.classList.contains('theme-light') ? '#9d174d' : '#c0267a'
+    const defaultHighlightHex = document.body.classList.contains('theme-light') ? '#c45d3a' : '#d97757'
     const highlightSetting = new Setting(containerEl)
       .setName('MCP agent highlight color')
-      .setDesc('Color of the outline, glow, and sparkle icon for MCP edits. Leave default for dark magenta.')
+      .setDesc('Color of the outline, glow, and sparkle icon for MCP edits. Leave default for terracotta.')
     let pickerRef: { setValue(value: string): unknown } | null = null
     highlightSetting.addColorPicker((picker) => {
       pickerRef = picker
@@ -1140,7 +1140,7 @@ class OpenPencilSettingTab extends PluginSettingTab {
     highlightSetting.addExtraButton((btn) =>
       btn
         .setIcon('reset')
-        .setTooltip('Reset to default dark magenta')
+        .setTooltip('Reset to default terracotta')
         .onClick(() => {
           void this.plugin.updateSettings({ agentEditHighlightColor: '' }).then(() => {
             pickerRef?.setValue(defaultHighlightHex)

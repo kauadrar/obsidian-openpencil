@@ -81,13 +81,13 @@ export function buildAgentEditColorVars(hex: string): Record<string, string> {
   const b = Number.parseInt(trimmed.slice(5, 7), 16)
   return {
     '--op-agent-accent': trimmed,
-    '--op-agent-accent-2': `rgb(${mixChannel(r, 0, 0.22)}, ${mixChannel(g, 0, 0.22)}, ${mixChannel(b, 0, 0.22)})`,
+    '--op-agent-accent-2': `rgb(${mixChannel(r, 0, 0.18)}, ${mixChannel(g, 0, 0.18)}, ${mixChannel(b, 0, 0.18)})`,
     '--op-agent-accent-3': `rgb(${mixChannel(r, 255, 0.14)}, ${mixChannel(g, 255, 0.14)}, ${mixChannel(b, 255, 0.14)})`,
-    '--op-agent-accent-4': `rgb(${mixChannel(r, 255, 0.24)}, ${mixChannel(g, 255, 0.24)}, ${mixChannel(b, 255, 0.24)})`,
-    '--op-agent-accent-light': `rgba(${r}, ${g}, ${b}, 0.22)`,
-    '--op-agent-halo': `rgba(${r}, ${g}, ${b}, 0.30)`,
-    '--op-agent-ring-core': `rgba(${mixChannel(r, 255, 0.86)}, ${mixChannel(g, 255, 0.86)}, ${mixChannel(b, 255, 0.86)}, 0.92)`,
-    '--op-agent-shimmer-b': `rgba(${r}, ${g}, ${b}, 0.24)`,
+    '--op-agent-accent-4': `rgb(${mixChannel(r, 0, 0.10)}, ${mixChannel(g, 0, 0.10)}, ${mixChannel(b, 0, 0.10)})`,
+    '--op-agent-accent-light': `rgba(${r}, ${g}, ${b}, 0.14)`,
+    '--op-agent-halo': `rgba(${r}, ${g}, ${b}, 0.20)`,
+    '--op-agent-ring-core': `rgba(${mixChannel(r, 255, 0.72)}, ${mixChannel(g, 255, 0.72)}, ${mixChannel(b, 255, 0.72)}, 0.74)`,
+    '--op-agent-shimmer-b': `rgba(${r}, ${g}, ${b}, 0.12)`,
   }
 }
 

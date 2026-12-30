@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Visual feedback overlay for nodes edited by an MCP agent (spec 56 v3).
+// Visual feedback overlay for nodes edited by an MCP agent (spec 56 v4).
 // GPU-only animations (transform, opacity, @property angle), zero cost when idle (v-if unmounted),
-// pointer-events: none, dark-magenta orbiting border ring, dual shimmer waves, and bare 14px sparkle.
+// pointer-events: none, subtle Claude terracotta orbiting border, soft dual sheen, and bare 2-star sparkle.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import type { ViewportTransform } from '@open-pencil/core/geometry'
@@ -183,8 +183,9 @@ function markerStyle(m: RenderedMarker) {
         <div class="op-agent-shimmer op-agent-shimmer-b" />
       </div>
       <span class="op-agent-sparkle" aria-hidden="true">
-        <svg class="op-agent-sparkle-main" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-          <path d="M8 0.5C8.5 4.8 11.2 7.5 15.5 8C11.2 8.5 8.5 11.2 8 15.5C7.5 11.2 4.8 8.5 0.5 8C4.8 7.5 7.5 4.8 8 0.5Z" />
+        <svg class="op-agent-sparkle-main" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M9.2 6.8C9.7 6.8 10.1 7.1 10.2 7.6C10.9 10.9 13.1 13.1 16.4 13.8C16.9 13.9 17.2 14.3 17.2 14.8C17.2 15.3 16.9 15.7 16.4 15.8C13.1 16.5 10.9 18.7 10.2 22C10.1 22.5 9.7 22.8 9.2 22.8C8.7 22.8 8.3 22.5 8.2 22C7.5 18.7 5.3 16.5 2 15.8C1.5 15.7 1.2 15.3 1.2 14.8C1.2 14.3 1.5 13.9 2 13.8C5.3 13.1 7.5 10.9 8.2 7.6C8.3 7.1 8.7 6.8 9.2 6.8Z" />
+          <path d="M18.6 1.5C18.9 1.5 19.2 1.7 19.3 2.1C19.7 3.8 20.8 4.9 22.5 5.3C22.9 5.4 23.1 5.7 23.1 6C23.1 6.3 22.9 6.6 22.5 6.7C20.8 7.1 19.7 8.2 19.3 9.9C19.2 10.3 18.9 10.5 18.6 10.5C18.3 10.5 18 10.3 17.9 9.9C17.5 8.2 16.4 7.1 14.7 6.7C14.3 6.6 14.1 6.3 14.1 6C14.1 5.7 14.3 5.4 14.7 5.3C16.4 4.9 17.5 3.8 17.9 2.1C18 1.7 18.3 1.5 18.6 1.5Z" />
         </svg>
       </span>
     </div>

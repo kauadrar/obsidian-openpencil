@@ -3112,7 +3112,7 @@
 .op-shell .op-present-controls button:hover, .op-shell .op-present-controls select:hover { background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }
 .op-shell .op-present-controls button:focus-visible, .op-shell .op-present-controls select:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }
 
-/* Agent edit marker (spec 56 v3 — deep magenta orbiting ring + dual shimmer waves + bare 14px sparkle) */
+/* Agent edit marker (spec 56 v4 — discreet Claude terracotta orbiting ring + soft sheen + bare 2-star sparkle) */
 @property --op-agent-angle {
   syntax: '<angle>';
   initial-value: 0deg;
@@ -3120,26 +3120,34 @@
 }
 
 .op-shell {
-  --op-agent-accent: #c0267a;
-  --op-agent-accent-2: #9d1763;
-  --op-agent-accent-3: #db2777;
-  --op-agent-accent-4: #e11d74;
-  --op-agent-accent-light: rgba(192, 38, 122, 0.22);
-  --op-agent-halo: rgba(192, 38, 122, 0.30);
-  --op-agent-ring-core: rgba(255, 232, 244, 0.90);
-  --op-agent-shimmer-a: rgba(255, 255, 255, 0.56);
-  --op-agent-shimmer-b: rgba(192, 38, 122, 0.24);
+  --op-agent-accent: #d97757;
+  --op-agent-accent-2: #b85a3a;
+  --op-agent-accent-3: #e69578;
+  --op-agent-accent-4: #c46242;
+  --op-agent-accent-light: rgba(217, 119, 87, 0.14);
+  --op-agent-halo: rgba(217, 119, 87, 0.22);
+  --op-agent-ring-core: rgba(246, 214, 200, 0.72);
+  --op-agent-shimmer-a: rgba(255, 244, 238, 0.30);
+  --op-agent-shimmer-b: rgba(217, 119, 87, 0.12);
+  --op-agent-halo-min: 0.06;
+  --op-agent-halo-max: 0.16;
+  --op-agent-glow-min: 0.06;
+  --op-agent-glow-max: 0.14;
 }
 .theme-light .op-shell {
-  --op-agent-accent: #9d174d;
-  --op-agent-accent-2: #831843;
-  --op-agent-accent-3: #be185d;
-  --op-agent-accent-4: #a21caf;
-  --op-agent-accent-light: rgba(157, 23, 77, 0.16);
-  --op-agent-halo: rgba(157, 23, 77, 0.22);
-  --op-agent-ring-core: rgba(255, 240, 246, 0.92);
-  --op-agent-shimmer-a: rgba(255, 255, 255, 0.84);
-  --op-agent-shimmer-b: rgba(157, 23, 77, 0.20);
+  --op-agent-accent: #c45d3a;
+  --op-agent-accent-2: #9f4629;
+  --op-agent-accent-3: #d97757;
+  --op-agent-accent-4: #b05032;
+  --op-agent-accent-light: rgba(196, 93, 58, 0.12);
+  --op-agent-halo: rgba(196, 93, 58, 0.18);
+  --op-agent-ring-core: rgba(250, 224, 214, 0.75);
+  --op-agent-shimmer-a: rgba(255, 250, 246, 0.48);
+  --op-agent-shimmer-b: rgba(196, 93, 58, 0.10);
+  --op-agent-halo-min: 0.07;
+  --op-agent-halo-max: 0.18;
+  --op-agent-glow-min: 0.06;
+  --op-agent-glow-max: 0.14;
 }
 
 .op-shell .op-agent-edit-layer {
@@ -3161,11 +3169,11 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  border: 2px solid var(--op-agent-accent);
+  border: 1.5px solid var(--op-agent-accent);
   pointer-events: none;
   box-sizing: border-box;
 }
-/* Ambient breathing magenta halo (opacity-only, zero animated box-shadow loops) */
+/* Subtle ambient breathing halo (opacity-only, zero animated box-shadow loops) */
 .op-shell .op-agent-outline::before {
   content: '';
   position: absolute;
@@ -3173,10 +3181,10 @@
   border-radius: inherit;
   background: var(--op-agent-halo);
   filter: blur(8px);
-  opacity: 0.16;
+  opacity: var(--op-agent-halo-min);
   pointer-events: none;
   z-index: -1;
-  animation: op-agent-halo-breathe 2.0s ease-in-out infinite;
+  animation: op-agent-halo-breathe 2.8s ease-in-out infinite;
 }
 @supports (background: conic-gradient(from 0deg, red, blue)) and ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
   .op-shell .op-agent-outline {
@@ -3187,15 +3195,15 @@
     position: absolute;
     inset: -1px;
     border-radius: inherit;
-    padding: 2px;
+    padding: 1.5px;
     background: conic-gradient(
       from var(--op-agent-angle),
       var(--op-agent-accent-2) 0deg,
-      var(--op-agent-accent) 70deg,
-      var(--op-agent-accent-3) 115deg,
-      var(--op-agent-ring-core) 145deg,
-      var(--op-agent-accent-4) 185deg,
-      var(--op-agent-accent) 260deg,
+      var(--op-agent-accent) 75deg,
+      var(--op-agent-accent-3) 120deg,
+      var(--op-agent-ring-core) 148deg,
+      var(--op-agent-accent-4) 190deg,
+      var(--op-agent-accent) 265deg,
       var(--op-agent-accent-2) 360deg
     );
     -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
@@ -3203,7 +3211,7 @@
     mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
     mask-composite: exclude;
     pointer-events: none;
-    animation: op-agent-ring-spin 2.2s linear infinite;
+    animation: op-agent-ring-spin 3.2s linear infinite;
   }
 }
 .op-shell .op-agent-clip {
@@ -3217,10 +3225,10 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(circle at 50% 50%, transparent 40%, var(--op-agent-accent-light) 100%);
-  opacity: 0.22;
+  background: radial-gradient(circle at 50% 50%, transparent 42%, var(--op-agent-accent-light) 100%);
+  opacity: var(--op-agent-glow-min);
   pointer-events: none;
-  animation: op-agent-glow-breathe 2.0s ease-in-out infinite;
+  animation: op-agent-glow-breathe 2.8s ease-in-out infinite;
 }
 .op-shell .op-agent-shimmer {
   position: absolute;
@@ -3229,11 +3237,11 @@
   left: 0;
   pointer-events: none;
   transform: translate3d(-160%, 0, 0) rotate(28deg);
-  animation: op-agent-shimmer-sweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: op-agent-shimmer-sweep 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
-/* Wave A: crisp bright frosted-white leading highlight band */
+/* Wave A: calm leading warm sheen */
 .op-shell .op-agent-shimmer-a {
-  width: 44%;
+  width: 46%;
   background: linear-gradient(
     90deg,
     transparent 0%,
@@ -3242,21 +3250,21 @@
     var(--op-agent-shimmer-b) 76%,
     transparent 100%
   );
-  opacity: 0.95;
+  opacity: 0.55;
 }
-/* Wave B: softer, wider trailing rose-white sheen (~0.45s behind) */
+/* Wave B: softer trailing warm sheen (~0.7s behind) */
 .op-shell .op-agent-shimmer-b {
   width: 68%;
   background: linear-gradient(
     90deg,
     transparent 0%,
     var(--op-agent-shimmer-b) 35%,
-    rgba(255, 255, 255, 0.38) 52%,
+    rgba(255, 248, 244, 0.22) 52%,
     var(--op-agent-shimmer-b) 68%,
     transparent 100%
   );
-  opacity: 0.72;
-  animation-delay: 0.45s;
+  opacity: 0.42;
+  animation-delay: 0.7s;
 }
 .theme-light .op-shell .op-agent-shimmer-a {
   background: linear-gradient(
@@ -3267,18 +3275,18 @@
     var(--op-agent-shimmer-b) 78%,
     transparent 100%
   );
-  opacity: 0.95;
+  opacity: 0.62;
 }
 .theme-light .op-shell .op-agent-shimmer-b {
   background: linear-gradient(
     90deg,
     transparent 0%,
     var(--op-agent-shimmer-b) 32%,
-    rgba(255, 255, 255, 0.68) 50%,
+    rgba(255, 250, 246, 0.34) 50%,
     var(--op-agent-shimmer-b) 68%,
     transparent 100%
   );
-  opacity: 0.8;
+  opacity: 0.48;
 }
 .op-shell .op-agent-marker.is-active .op-agent-glow,
 .op-shell .op-agent-marker.is-active .op-agent-shimmer,
@@ -3292,13 +3300,13 @@
 .op-shell .op-agent-marker.is-fading-out .op-agent-sparkle-main {
   will-change: auto;
 }
-/* Bare 14px dark-magenta sparkle floating outside top-right edge (flips below when m.y < 24) */
+/* Bare 17px 2-star AI sparkle floating outside top-right edge (flips below when m.y < 24) */
 .op-shell .op-agent-sparkle {
   position: absolute;
-  top: -18px;
+  top: -19px;
   right: 0;
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3307,39 +3315,39 @@
 }
 .op-shell .op-agent-marker.is-badge-below .op-agent-sparkle {
   top: auto;
-  bottom: -18px;
+  bottom: -19px;
 }
 .op-shell .op-agent-sparkle-main {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
   transform-origin: center;
-  animation: op-agent-sparkle-pulse 1.3s ease-in-out infinite;
+  animation: op-agent-sparkle-pulse 1.9s ease-in-out infinite;
 }
 
 @keyframes op-agent-ring-spin {
   to { --op-agent-angle: 360deg; }
 }
 @keyframes op-agent-halo-breathe {
-  0%, 100% { opacity: 0.16; }
-  50% { opacity: 0.38; }
+  0%, 100% { opacity: var(--op-agent-halo-min); }
+  50% { opacity: var(--op-agent-halo-max); }
 }
 @keyframes op-agent-shimmer-sweep {
   0% { transform: translate3d(-160%, 0, 0) rotate(28deg); }
   100% { transform: translate3d(290%, 0, 0) rotate(28deg); }
 }
 @keyframes op-agent-glow-breathe {
-  0%, 100% { opacity: 0.12; }
-  50% { opacity: 0.28; }
+  0%, 100% { opacity: var(--op-agent-glow-min); }
+  50% { opacity: var(--op-agent-glow-max); }
 }
 @keyframes op-agent-sparkle-pulse {
-  0%, 100% { transform: scale(0.86); opacity: 0.7; }
-  50% { transform: scale(1.18); opacity: 1; }
+  0%, 100% { transform: scale(0.92); opacity: 0.78; }
+  50% { transform: scale(1.06); opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .op-shell .op-agent-outline {
-    border: 2px solid var(--op-agent-accent);
+    border: 1.5px solid var(--op-agent-accent);
   }
   .op-shell .op-agent-outline::before,
   .op-shell .op-agent-outline::after,
