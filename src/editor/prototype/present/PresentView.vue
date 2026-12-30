@@ -15,8 +15,15 @@ import {
   readNodeInteractions,
   readOverflowDirection,
   readPagePrototypeData,
-  readScrollBehavior,
 } from '../persist'
+import {
+  frameLayerGraph,
+  frameLayers,
+  nodeShift,
+  pinnedChildren,
+  pinShift,
+  type PinnedNode,
+} from './layers'
 import { resolvePresentation } from './defaults'
 import { findInvalidatedFrameIds } from './reload'
 import { protoError } from '../mcp/validate'
@@ -35,7 +42,6 @@ import {
 } from './history'
 import {
   computeFramePlacement,
-  computeScrolledPosition,
   computeScrollToOffset,
   createPresentSessionState,
   detectOnScrollTriggers,
@@ -91,6 +97,8 @@ const showHotspots = ref(false)
 const pendingLink = ref<string | null>(null)
 const confirmedLinks = new Set<string>()
 const frameImages = ref<Record<string, string>>({})
+// Extra images for frames with FIXED / STICKY_SCROLLS children, keyed by frame id.
+const frameParts = ref<Record<string, { base: string; pins: Record<string, string> }>>({})
 const animating = ref(false)
 const transitionStyle = ref<Record<string, string>>({})
 // Per-player variable & mode session state (Spec 64 §3/§7); reset on restart, never mutates document.
@@ -198,18 +206,51 @@ function collectHotspots(frameId: string): Hotspot[] {
   return out.reverse() // top-most z-order first
 }
 
+const pins = computed(() => {
+  void graphRev.value
+  return currentFrame.value ? pinnedChildren(props.editor.graph, currentFrame.value.id) : []
+})
+
+const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value))
+
+// Falls back to the whole-frame image until every layer of the split has been drawn.
+const layerImages = computed(() => {
+  const id = currentFrame.value?.id
+  if (!id || !frameImages.value[id]) return []
+  const flat = [{ key: id, url: frameImages.value[id], x: 0, y: 0 }]
+  const parts = frameParts.value[id]
+  if (!layering.value.split || !parts) return flat
+  const images = layering.value.layers.map(({ nodeId, x, y }) => ({
+    key: nodeId ?? id,
+    url: nodeId ? parts.pins[nodeId] : parts.base,
+    x,
+    y,
+  }))
+  return images.every((image) => image.url) ? images : flat
+})
+
+// A hotspot on or inside a pinned node follows it; `pinned` marks one that has moved.
 const hotspots = computed(() => {
   void graphRev.value
   void sessionRev.value
   if (!currentFrame.value) return []
-  const scroll = nav.value.scroll[currentFrame.value.id] ?? { x: 0, y: 0 }
   return collectHotspots(currentFrame.value.id).map((spot) => {
-    const behavior = readScrollBehavior(props.editor.graph, spot.nodeId)
-    const screenPos = computeScrolledPosition(spot.x, spot.y, scroll, behavior)
-    // .op-present-frame sits inside natively scrolled .op-present-viewport, so convert screenPos -> frame-local offset.
-    return { ...spot, x: screenPos.x + scroll.x, y: screenPos.y + scroll.y }
+    const shift = nodeShift(props.editor.graph, pins.value, spot.nodeId, currentScrollOffset.value)
+    return { ...spot, x: spot.x + shift.x, y: spot.y + shift.y, pinned: shift.x !== 0 || shift.y !== 0 }
   })
 })
+
+// A pinned node covers what scrolled under it, so those hotspots must not take its clicks.
+const pinBlockers = computed(() =>
+  pins.value.flatMap((pin) => {
+    const shift = pinShift(pin, currentScrollOffset.value)
+    const node = props.editor.graph.getNode(pin.nodeId)
+    // Only a painted node covers anything; a bare container lets clicks through.
+    const painted = node?.fills.some((fill) => fill.visible)
+    if (!node || !painted || (shift.x === 0 && shift.y === 0)) return []
+    return [{ key: pin.nodeId, x: pin.x + shift.x, y: pin.y + shift.y, w: node.width, h: node.height }]
+  }),
+)
 
 const currentOverflowDirection = computed(() => {
   void graphRev.value
@@ -255,17 +296,59 @@ const topOverlayHotspots = computed(() => {
   return topOverlayId.value ? collectHotspots(topOverlayId.value) : []
 })
 
-async function exportFrameBytes(frameId: string, exportScale: number): Promise<Uint8Array | null> {
-  const node = props.editor.graph.getNode(frameId)
+async function exportFrameBytes(
+  frameId: string,
+  exportScale: number,
+  graph = props.editor.graph,
+): Promise<Uint8Array | null> {
+  const node = graph.getNode(frameId)
   if (!node || node.width <= 0 || node.height <= 0) return null
   const ck = await getCanvasKit()
   const res = await pngFormat.exportContent!(
-    { graph: props.editor.graph, target: { scope: 'node', nodeId: frameId } },
+    { graph, target: { scope: 'node', nodeId: frameId } },
     { scale: exportScale },
     { canvasKit: ck, renderer: props.editor.renderer ?? undefined },
   )
   const bytes = typeof res.data === 'string' ? new TextEncoder().encode(res.data) : res.data
   return bytes ?? null
+}
+
+function exportLayerBytes(frameId: string, exportScale: number, pinned: PinnedNode[], only: string | null) {
+  return exportFrameBytes(frameId, exportScale, frameLayerGraph(props.editor.graph, frameId, pinned, only))
+}
+
+function pngUrl(bytes: Uint8Array): string {
+  return URL.createObjectURL(
+    new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+      type: 'image/png',
+    }),
+  )
+}
+
+function revokeParts(parts: { base: string; pins: Record<string, string> } | undefined) {
+  if (!parts) return
+  for (const url of [parts.base, ...Object.values(parts.pins)]) URL.revokeObjectURL(url)
+}
+
+function setFrameParts(frameId: string, parts: { base: string; pins: Record<string, string> } | undefined) {
+  revokeParts(frameParts.value[frameId])
+  const next = { ...frameParts.value }
+  if (parts) next[frameId] = parts
+  else delete next[frameId]
+  frameParts.value = next
+}
+
+async function renderFrameParts(frameId: string, exportScale: number) {
+  const pinned = pinnedChildren(props.editor.graph, frameId)
+  if (pinned.length === 0) return undefined
+  const base = await exportLayerBytes(frameId, exportScale, pinned, null)
+  if (!base) return undefined
+  const pins: Record<string, string> = {}
+  for (const { nodeId } of pinned) {
+    const bytes = await exportLayerBytes(frameId, exportScale, pinned, nodeId)
+    if (bytes) pins[nodeId] = pngUrl(bytes)
+  }
+  return { base: pngUrl(base), pins }
 }
 
 async function ensureFrameImage(frameId: string, force = false) {
@@ -276,12 +359,10 @@ async function ensureFrameImage(frameId: string, force = false) {
     const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
     const bytes = await exportFrameBytes(frameId, dpr)
     if (bytes) {
-      const nextUrl = URL.createObjectURL(
-        new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
-          type: 'image/png',
-        }),
-      )
+      const parts = await renderFrameParts(frameId, dpr)
+      const nextUrl = pngUrl(bytes)
       const prevUrl = frameImages.value[frameId]
+      setFrameParts(frameId, parts)
       frameImages.value = { ...frameImages.value, [frameId]: nextUrl }
       if (prevUrl && prevUrl !== nextUrl) {
         URL.revokeObjectURL(prevUrl)
@@ -330,6 +411,7 @@ function flushLiveReload() {
     if (!props.editor.graph.getNode(frameId)) {
       URL.revokeObjectURL(nextCache[frameId])
       delete nextCache[frameId]
+      setFrameParts(frameId, undefined)
       cacheChanged = true
       continue
     }
@@ -340,6 +422,7 @@ function flushLiveReload() {
     } else {
       URL.revokeObjectURL(nextCache[frameId])
       delete nextCache[frameId]
+      setFrameParts(frameId, undefined)
       cacheChanged = true
     }
   }
@@ -835,7 +918,25 @@ const controller: PresentController = {
       const scrollOff = nav.value.scroll[frame.id] ?? { x: 0, y: 0 }
       const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
       const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
-      ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
+      const pinned = pinnedChildren(props.editor.graph, frame.id)
+      const { split, layers } = frameLayers(pinned, scrollOff)
+      if (!split) {
+        ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
+      } else {
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(drawX, drawY, drawW, drawH)
+        ctx.clip()
+        for (const layer of layers) {
+          const bytes = await exportLayerBytes(frame.id, appliedScale, pinned, layer.nodeId)
+          if (!bytes) protoError('CAPTURE_FAILED', 'layer export produced no bytes')
+          const img = await loadImageFromBytes(bytes)
+          const x = drawX + Math.round(layer.x * appliedScale)
+          const y = drawY + Math.round(layer.y * appliedScale)
+          ctx.drawImage(img, x, y, drawW, drawH)
+        }
+        ctx.restore()
+      }
 
       const includeOverlays = options?.includeOverlays ?? true
       if (includeOverlays && nav.value.overlays.length > 0) {
@@ -923,6 +1024,7 @@ onUnmounted(() => {
   if (animTimer !== null) window.clearTimeout(animTimer)
   if (reloadTimer !== null) window.clearTimeout(reloadTimer)
   for (const url of Object.values(frameImages.value)) URL.revokeObjectURL(url)
+  for (const parts of Object.values(frameParts.value)) revokeParts(parts)
 })
 </script>
 
@@ -973,17 +1075,30 @@ onUnmounted(() => {
           }"
         >
           <img
-            v-if="frameImages[currentFrame.id]"
-            :src="frameImages[currentFrame.id]"
-            :alt="currentFrame.name"
+            v-for="(image, i) in layerImages"
+            :key="image.key"
+            :src="image.url"
+            :alt="i === 0 ? currentFrame.name : ''"
             class="op-present-img"
+            :style="{ left: `${image.x}px`, top: `${image.y}px` }"
+          />
+          <div
+            v-for="blocker in pinBlockers"
+            :key="blocker.key"
+            class="op-present-pin-blocker"
+            :style="{
+              left: `${blocker.x}px`,
+              top: `${blocker.y}px`,
+              width: `${blocker.w}px`,
+              height: `${blocker.h}px`,
+            }"
           />
           <button
             v-for="spot in hotspots"
             :key="spot.nodeId"
             type="button"
             class="op-present-hotspot"
-            :class="{ 'is-flashing': showHotspots }"
+            :class="{ 'is-flashing': showHotspots, 'is-pinned': spot.pinned }"
             :style="{
               left: `${spot.x}px`,
               top: `${spot.y}px`,

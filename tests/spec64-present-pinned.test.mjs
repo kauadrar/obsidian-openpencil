@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createEditor } from '@open-pencil/core'
+import { getCanvasKit } from '@open-pencil/core/canvaskit'
+import { pngFormat } from '@open-pencil/core/io'
+import { writeNodeScrollSettings } from '../src/editor/prototype/persist.ts'
+import {
+  frameLayerGraph,
+  frameLayers,
+  nodeShift,
+  pinnedChildren,
+} from '../src/editor/prototype/present/layers.ts'
+
+const solid = (r, g, b) => [{ type: 'SOLID', color: { r, g, b, a: 1 }, opacity: 1, visible: true }]
+const RED = [255, 0, 0]
+const GREEN = [0, 255, 0]
+const BLUE = [0, 0, 255]
+const WHITE = [255, 255, 255]
+const VIEWPORT = { width: 100, height: 200 }
+
+// A 100x600 scrolling frame: sticky cover at y=40, fixed bar at y=150 with a button inside,
+// and blue content at y=300 that scrolls up underneath the cover.
+function scene() {
+  const graph = createEditor().graph
+  const page = graph.getPages()[0].id
+  const rect = (type, parent, name, x, y, width, height, fills) =>
+    graph.createNode(type, parent, { name, x, y, width, height, fills })
+  const frame = rect('FRAME', page, 'Screen', 30, 70, 100, 600, solid(1, 1, 1))
+  const cover = rect('RECTANGLE', frame.id, 'Cover', 0, 40, 100, 30, solid(1, 0, 0))
+  const bar = rect('FRAME', frame.id, 'Bar', 0, 150, 100, 40, solid(0, 1, 0))
+  const go = rect('RECTANGLE', bar.id, 'Go', 10, 10, 20, 20, solid(0, 1, 0))
+  rect('RECTANGLE', frame.id, 'Content', 0, 300, 100, 120, solid(0, 0, 1))
+  writeNodeScrollSettings(graph, cover.id, { scrollBehavior: 'STICKY_SCROLLS' })
+  writeNodeScrollSettings(graph, bar.id, { scrollBehavior: 'FIXED' })
+  return { graph, frame, cover, bar, go }
+}
+
+/** The pixels Present puts on screen at `scroll`: its layer images, composited as it stacks them. */
+async function renderScreen({ graph, frame }, scroll) {
+  const ck = await getCanvasKit()
+  const pins = pinnedChildren(graph, frame.id)
+  const { split, layers } = frameLayers(pins, scroll)
+  const surface = ck.MakeSurface(VIEWPORT.width, VIEWPORT.height)
+  const canvas = surface.getCanvas()
+  canvas.clear(ck.TRANSPARENT)
+  const paint = new ck.Paint()
+  for (const layer of layers) {
+    const source = split ? frameLayerGraph(graph, frame.id, pins, layer.nodeId) : graph
+    const { data } = await pngFormat.exportContent(
+      { graph: source, target: { scope: 'node', nodeId: frame.id } },
+      { scale: 1 },
+    )
+    const image = ck.MakeImageFromEncoded(data)
+    assert.equal(image.width(), frame.width)
+    assert.equal(image.height(), frame.height)
+    canvas.drawImage(image, layer.x - scroll.x, layer.y - scroll.y, paint)
+    image.delete()
+  }
+  const snapshot = surface.makeImageSnapshot()
+  const pixels = snapshot.readPixels(0, 0, {
+    ...VIEWPORT,
+    colorType: ck.ColorType.RGBA_8888,
+    alphaType: ck.AlphaType.Unpremul,
+    colorSpace: ck.ColorSpace.SRGB,
+  })
+  snapshot.delete()
+  surface.delete()
+  paint.delete()
+  return (x, y) => Array.from(pixels.slice((y * VIEWPORT.width + x) * 4, (y * VIEWPORT.width + x) * 4 + 3))
+}
+
+test('AC-64-05c/d: sticky and fixed children stay on screen, above what scrolls under them', async () => {
+  const s = scene()
+
+  const atTop = await renderScreen(s, { x: 0, y: 0 })
+  assert.deepEqual(atTop(50, 50), RED)
+  assert.deepEqual(atTop(50, 170), GREEN)
+
+  const scrolled = await renderScreen(s, { x: 0, y: 300 })
+  assert.deepEqual(scrolled(50, 5), RED, 'sticky cover is at the top edge')
+  assert.deepEqual(scrolled(50, 60), BLUE, 'content scrolls below the cover')
+  assert.deepEqual(scrolled(50, 130), WHITE)
+  assert.deepEqual(scrolled(50, 170), GREEN, 'fixed bar keeps its screen position')
+
+  // Both layers have left their scrolled places.
+  const short = await renderScreen(s, { x: 0, y: 100 })
+  assert.deepEqual(short(50, 5), RED)
+  assert.deepEqual(short(50, 50), WHITE, 'the bar does not ride up with the content')
+  assert.deepEqual(short(50, 170), GREEN)
+
+  assert.equal(s.graph.getNode(s.cover.id).visible, true, 'the document is not changed')
+  assert.equal(s.graph.getNode(s.bar.id).visible, true)
+  assert.equal(s.graph.getNode(s.frame.id).fills.length, 1)
+})
+
+test('a hotspot inside a pinned node follows it on screen', () => {
+  const { graph, frame, go, bar } = scene()
+  const pins = pinnedChildren(graph, frame.id)
+  const scroll = { x: 0, y: 300 }
+  for (const id of [bar.id, go.id]) {
+    assert.deepEqual(nodeShift(graph, pins, id, scroll), { x: 0, y: 300 })
+  }
+  // Screen position = stored position in the frame + shift - scroll.
+  assert.equal(bar.y + go.y + nodeShift(graph, pins, go.id, scroll).y - scroll.y, 160)
+  assert.deepEqual(nodeShift(graph, pins, frame.id, scroll), { x: 0, y: 0 })
+})
+
+test('until pinning moves a node the frame stays one image in design order', () => {
+  const { graph, frame, bar, cover } = scene()
+  writeNodeScrollSettings(graph, cover.id, { scrollBehavior: 'SCROLLS' })
+  writeNodeScrollSettings(graph, bar.id, { scrollBehavior: 'STICKY_SCROLLS' })
+  const pins = pinnedChildren(graph, frame.id)
+  assert.equal(frameLayers(pins, { x: 0, y: 150 }).split, false)
+  assert.equal(frameLayers(pins, { x: 0, y: 151 }).split, true)
+})

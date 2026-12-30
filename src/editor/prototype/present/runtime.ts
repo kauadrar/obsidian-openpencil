@@ -267,8 +267,9 @@ export function computeScrolledPosition(
   }
   if (behavior === 'STICKY_SCROLLS') {
     return {
-      x: Math.max(0, baseX - scroll.x),
-      y: Math.max(0, baseY - scroll.y),
+      // A node stored past the leading edge is already there, so scrolling does not move it.
+      x: Math.max(Math.min(0, baseX), baseX - scroll.x),
+      y: Math.max(Math.min(0, baseY), baseY - scroll.y),
     }
   }
   return {

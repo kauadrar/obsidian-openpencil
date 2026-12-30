@@ -3094,6 +3094,8 @@
 .op-shell .op-present-frame {
   position: relative;
   flex: none;
+  /* A pinned layer or hotspot moved down with the scroll must not lengthen the scroll area. */
+  overflow: hidden;
 }
 .op-shell .op-proto-auto {
   color: var(--op-text-muted);
@@ -3102,6 +3104,7 @@
 }
 .op-shell .op-present-img {
   display: block;
+  position: absolute;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -3113,6 +3116,13 @@
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+.op-shell .op-present-pin-blocker {
+  position: absolute;
+  z-index: 1;
+}
+.op-shell .op-present-hotspot.is-pinned {
+  z-index: 2;
 }
 .op-shell .op-present-hotspot.is-flashing {
   background: rgba(13, 153, 255, 0.25);

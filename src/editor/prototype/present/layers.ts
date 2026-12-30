@@ -1,0 +1,93 @@
+// Spec 64 §5: FIXED / STICKY_SCROLLS children of a scrolled Present frame.
+// The frame is drawn as images, so a pinned child needs its own image to stay on screen.
+// No Vue or CanvasKit imports so tests run directly in Node.
+import { extractExportGraph } from '@open-pencil/core/io'
+import type { SceneGraph } from '@open-pencil/scene-graph'
+import type { ScrollBehavior } from '../interactions.ts'
+import { readScrollBehavior } from '../persist.ts'
+import type { ScrollOffset } from './history.ts'
+import { computeScrolledPosition } from './runtime.ts'
+
+export interface PinnedNode {
+  nodeId: string
+  /** Stored position, relative to the frame. */
+  x: number
+  y: number
+  behavior: ScrollBehavior
+}
+
+/** Visible direct children of the frame that do not simply scroll, in paint order. */
+export function pinnedChildren(graph: SceneGraph, frameId: string): PinnedNode[] {
+  return graph.getChildren(frameId).flatMap((node) => {
+    const behavior = readScrollBehavior(graph, node.id)
+    if (!node.visible || behavior === 'SCROLLS') return []
+    return [{ nodeId: node.id, x: node.x, y: node.y, behavior }]
+  })
+}
+
+/** How far pinning moves a node from its stored place inside the scrolled frame. */
+export function pinShift(pin: PinnedNode, scroll: ScrollOffset): { x: number; y: number } {
+  const screen = computeScrolledPosition(pin.x, pin.y, scroll, pin.behavior)
+  return { x: screen.x + scroll.x - pin.x, y: screen.y + scroll.y - pin.y }
+}
+
+/** The shift of `nodeId`: that of the pinned node it is, or sits inside. */
+export function nodeShift(
+  graph: SceneGraph,
+  pins: readonly PinnedNode[],
+  nodeId: string,
+  scroll: ScrollOffset,
+): { x: number; y: number } {
+  for (let node = graph.getNode(nodeId); node; node = node.parentId ? graph.getNode(node.parentId) : undefined) {
+    const id = node.id
+    const pin = pins.find((candidate) => candidate.nodeId === id)
+    if (pin) return pinShift(pin, scroll)
+  }
+  return { x: 0, y: 0 }
+}
+
+export interface FrameLayer {
+  /** null is the frame itself; otherwise a pinned node's own layer. */
+  nodeId: string | null
+  /** Offset of the frame-sized layer image inside the scrolled frame. */
+  x: number
+  y: number
+}
+
+/**
+ * The images to stack for a frame at `scroll`, bottom first. Until pinning moves something the
+ * frame is one image in its design paint order; after that the pinned nodes paint on top.
+ */
+export function frameLayers(
+  pins: readonly PinnedNode[],
+  scroll: ScrollOffset,
+): { split: boolean; layers: FrameLayer[] } {
+  const shifted = pins.map((pin) => ({ nodeId: pin.nodeId, ...pinShift(pin, scroll) }))
+  const split = shifted.some((layer) => layer.x !== 0 || layer.y !== 0)
+  return { split, layers: [{ nodeId: null, x: 0, y: 0 }, ...(split ? shifted : [])] }
+}
+
+/**
+ * A throwaway copy of the frame that draws one layer: with `only` null, everything but the pinned
+ * nodes; otherwise that pinned node alone, on a transparent frame of the same size. The source
+ * graph is not changed.
+ */
+export function frameLayerGraph(
+  source: SceneGraph,
+  frameId: string,
+  pins: readonly PinnedNode[],
+  only: string | null,
+): SceneGraph {
+  const { graph } = extractExportGraph(source, { scope: 'node', nodeId: frameId }, { shareNodes: true })
+  const pinned = new Set(pins.map((pin) => pin.nodeId))
+  for (const child of graph.getChildren(frameId)) {
+    const hide = only === null ? pinned.has(child.id) : child.id !== only
+    // Replace the entry: layers may be shared with the live document.
+    if (hide) graph.nodes.set(child.id, { ...child, visible: false })
+  }
+  const frame = graph.getNode(frameId)
+  if (frame && only !== null) {
+    graph.nodes.set(frameId, { ...frame, fills: [], strokes: [], effects: [], clipsContent: true })
+  }
+  return graph
+}
