@@ -24,6 +24,7 @@ import {
   assertPlanTokenMatches,
   componentError,
   computePlanToken,
+  fnv1aHex,
   recordReplacedIds,
   type ReplacedIdDocKey,
 } from './errors.ts'
@@ -33,6 +34,8 @@ import { COMPONENT_MCP_TOOL_NAMES } from './tools.ts'
 export interface ComponentMcpContext {
   readLibraryFile?: LibraryFileReader
   documentName?: string
+  /** Vault-relative document path used for deterministic libraryId derivation. */
+  documentPath?: string
   /** Key for per-document session stale-ID tracking. Defaults to `graph`. */
   docKey?: ReplacedIdDocKey
   /** Optional hook indicating whether Spec 58 wire remapping is available for create mode. */
@@ -162,8 +165,14 @@ function formatVariantName(values: Record<string, string>, axisOrder: readonly s
   return axisOrder.map((axis) => `${axis}=${values[axis]}`).join(', ')
 }
 
-function generateLibraryId(): string {
-  return `lib-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+function normalizeDocumentPath(path: string): string {
+  return path.replace(/\\/g, '/').replace(/^\/+/, '').trim()
+}
+
+function resolveDeterministicLibraryId(ctx: ComponentMcpContext): string {
+  const normalizedPath = ctx.documentPath ? normalizeDocumentPath(ctx.documentPath) : ''
+  const identity = normalizedPath || (ctx.documentName?.trim() || '') || 'Design Library'
+  return `lib-${fnv1aHex(identity)}`
 }
 
 // --- Wrapped existing tools ---
@@ -394,6 +403,29 @@ function handleCombineAsVariants(
 
 // --- New Spec 61 tools ---
 
+function previewAssetKey(node: SceneNode, taken: Set<string>): string {
+  const existing = node.componentKey ?? node.sourceLibraryKey ?? node.publishId ?? node.source?.id
+  if (existing) {
+    taken.add(existing)
+    return existing
+  }
+  const base =
+    node.name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._:/-]+/g, '-')
+      .replace(/^[^a-z0-9]+|-+$/g, '')
+      .slice(0, 240) || 'component'
+  let key = base
+  let suffix = 2
+  while (taken.has(key)) {
+    key = `${base}-${suffix}`
+    suffix++
+  }
+  taken.add(key)
+  return key
+}
+
 async function handlePublishLibrary(
   graph: SceneGraph,
   args: Record<string, unknown>,
@@ -404,40 +436,51 @@ async function handlePublishLibrary(
   const libraryId =
     typeof args.library_id === 'string' && args.library_id.trim()
       ? args.library_id.trim()
-      : kept?.libraryId ?? generateLibraryId()
+      : kept?.libraryId ?? resolveDeterministicLibraryId(ctx)
   const name =
     typeof args.name === 'string' && args.name.trim()
       ? args.name.trim()
       : kept?.name ?? ctx.documentName ?? 'Design Library'
   const description = typeof args.description === 'string' ? args.description : undefined
-  const assetIds = Array.isArray(args.asset_ids) ? args.asset_ids.map(String) : undefined
+  const rawAssetIds = Array.isArray(args.asset_ids) ? args.asset_ids.map(String) : undefined
 
-  if (assetIds) {
-    const missing = assetIds.filter((id) => !graph.getNode(id))
+  if (rawAssetIds) {
+    const missing = rawAssetIds.filter((id) => !graph.getNode(id))
     if (missing.length > 0) {
       componentError('LIBRARY_ASSET_MISSING', `Asset nodes not found: ${missing.join(', ')}`)
     }
   }
 
   const previousRevisionId = kept?.libraryId === libraryId ? kept.revisionId : null
-  const previewAssets = [...graph.getAllNodes()]
+  const assetIdFilter = rawAssetIds ? new Set(rawAssetIds) : null
+  const seenIds = new Set<string>()
+  const eligibleNodes = [...graph.getAllNodes()]
     .filter((n) => {
-      if (assetIds && !assetIds.includes(n.id)) return false
-      if (n.type === 'COMPONENT_SET') return true
-      if (n.type === 'COMPONENT') {
-        const parent = n.parentId ? graph.getNode(n.parentId) : undefined
-        return parent?.type !== 'COMPONENT_SET'
-      }
-      return false
+      if (seenIds.has(n.id)) return false
+      if (assetIdFilter && !assetIdFilter.has(n.id)) return false
+      const eligible =
+        n.type === 'COMPONENT_SET' ||
+        (n.type === 'COMPONENT' &&
+          (n.parentId ? graph.getNode(n.parentId)?.type : undefined) !== 'COMPONENT_SET')
+      if (!eligible) return false
+      seenIds.add(n.id)
+      return true
     })
-    .map((n) => ({
-      id: n.id,
-      key: n.componentKey ?? n.publishId ?? n.id,
-      name: n.name,
-      type: n.type,
-    }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const takenKeys = new Set<string>()
+  for (const n of graph.getAllNodes()) {
+    const existing = n.componentKey ?? n.sourceLibraryKey ?? n.publishId ?? n.source?.id
+    if (existing) takenKeys.add(existing)
+  }
+  const previewAssets = eligibleNodes.map((n) => ({
+    id: n.id,
+    key: previewAssetKey(n, takenKeys),
+    name: n.name,
+    type: n.type,
+  }))
+  const resolvedAssetIds = previewAssets.map((a) => a.id)
 
-  const token = computePlanToken(graph, 'publish', { libraryId, name, previousRevisionId, assetIds })
+  const token = computePlanToken(graph, 'publish', { libraryId, name, previousRevisionId, resolvedAssetIds })
 
   if (dryRun) {
     return {
@@ -458,20 +501,40 @@ async function handlePublishLibrary(
     assertPlanTokenMatches(token, typeof args.plan_token === 'string' ? args.plan_token : undefined, 'publish_library')
   }
 
+  if (resolvedAssetIds.length === 0) {
+    componentError('LIBRARY_NO_ASSETS', 'No eligible component or component set assets to publish')
+  }
+
+  const root = graph.getNode(graph.rootId)
+  const prevRootPluginData = root?.pluginData ? [...root.pluginData] : undefined
+
   try {
     const revision = await publishLibraryInDocument(graph, {
       libraryId,
       name,
       ...(description !== undefined ? { description } : {}),
-      ...(assetIds !== undefined ? { assetIds } : {}),
+      assetIds: resolvedAssetIds,
     })
+    if (revision.manifest.assets.length !== resolvedAssetIds.length) {
+      if (root && prevRootPluginData !== undefined) {
+        graph.updateNode(root.id, { pluginData: prevRootPluginData } as Partial<SceneNode>)
+      }
+      componentError(
+        'PLAN_STALE',
+        `Published asset count (${revision.manifest.assets.length}) does not match planned count (${resolvedAssetIds.length})`,
+      )
+    }
+    const orderIndex = new Map(resolvedAssetIds.map((id, i) => [id, i]))
+    const orderedAssets = [...revision.manifest.assets].sort(
+      (a, b) => (orderIndex.get(a.sourceId) ?? 0) - (orderIndex.get(b.sourceId) ?? 0),
+    )
     return {
       output: {
         libraryId: revision.manifest.libraryId,
         revisionId: revision.manifest.revisionId,
         previousRevisionId: revision.manifest.previousRevisionId,
-        assetCount: revision.manifest.assets.length,
-        assets: revision.manifest.assets.map((a) => ({ key: a.key, name: a.name, type: a.type })),
+        assetCount: orderedAssets.length,
+        assets: orderedAssets.map((a) => ({ key: a.key, name: a.name, type: a.type })),
         applied: true,
       },
       mutates: true,
@@ -1101,7 +1164,7 @@ function handleLayoutComponentSets(
   const sortMode = args.sort === 'current' ? 'current' : 'name'
   const dryRun = args.dry_run !== false
 
-  const targetPage = resolveTargetPage(graph, args) ?? graph.getPages()[0]
+  let targetPage = resolveTargetPage(graph, args) ?? graph.getPages()[0]
   if (!targetPage) componentError('PAGE_NOT_FOUND', 'Document has no pages')
 
   let sets: SceneNode[]
@@ -1118,6 +1181,14 @@ function handleLayoutComponentSets(
         `layout_component_sets requires COMPONENT_SET nodes; got ${bad.map((n) => `${n.id} (${n.type})`).join(', ')}`,
       )
     }
+    const owningPages = nodes.map((n) => findOwningPage(graph, n.id)).filter((p): p is SceneNode => p !== null)
+    const uniquePageIds = new Set(owningPages.map((p) => p.id))
+    if (uniquePageIds.size > 1) {
+      componentError('INVALID_ARGUMENT', 'layout_component_sets ids must be on one page')
+    }
+    if (owningPages.length > 0 && !args.page_id && !args.page) {
+      targetPage = owningPages[0]
+    }
     sets = nodes
   } else {
     sets = getAllDescendants(graph, targetPage.id).filter((n) => n.type === 'COMPONENT_SET')
@@ -1128,15 +1199,26 @@ function handleLayoutComponentSets(
   }
 
   if (sets.length === 0) {
-    return { output: { placed: [], applied: false, columns, rows: 0 }, mutates: false }
+    return { output: { page_id: targetPage.id, placed: [], applied: false, columns, rows: 0 }, mutates: false }
   }
 
   const titleOffsetY = titleMode === 'name' ? 32 : 0
   const originBounds = sets.map(getAxisAlignedBounds)
   const startX = Math.min(...originBounds.map((b) => b.x))
-  const startY = Math.min(...originBounds.map((b) => b.y))
+  const startY = Math.min(
+    ...sets.map((s, idx) => {
+      const b = originBounds[idx]
+      if (titleMode !== 'name') return b.y
+      const titleName = `${s.name} / title`
+      const parentId = s.parentId ?? targetPage.id
+      const hasTitle = graph
+        .getChildren(parentId)
+        .some((c) => c.type === 'TEXT' && c.name === titleName)
+      return hasTitle ? b.y - titleOffsetY : b.y
+    }),
+  )
 
-  // Widest column in each column slot so sets never overlap (E11).
+  // Widest column in each column slot (including title width when enabled) so sets and titles never overlap.
   const rowCount = Math.ceil(sets.length / columns)
   const colWidths = new Array<number>(columns).fill(0)
   const rowHeights = new Array<number>(rowCount).fill(0)
@@ -1145,7 +1227,8 @@ function handleLayoutComponentSets(
     const row = Math.floor(idx / columns)
     const col = idx % columns
     const b = getAxisAlignedBounds(s)
-    colWidths[col] = Math.max(colWidths[col], b.width)
+    const cellWidth = titleMode === 'name' ? Math.max(120, b.width) : b.width
+    colWidths[col] = Math.max(colWidths[col], cellWidth)
     rowHeights[row] = Math.max(rowHeights[row], b.height + titleOffsetY)
   })
 
@@ -1190,7 +1273,13 @@ function handleLayoutComponentSets(
         .getChildren(parentId)
         .find((c) => c.type === 'TEXT' && c.name === titleName)
       if (existing) {
-        graph.updateNode(existing.id, { x: p.x, y: p.y - 28, text: p.name })
+        graph.updateNode(existing.id, {
+          x: p.x,
+          y: p.y - 28,
+          width: Math.max(120, p.width),
+          height: 20,
+          text: p.name,
+        })
       } else {
         graph.createNode('TEXT', parentId, {
           name: titleName,

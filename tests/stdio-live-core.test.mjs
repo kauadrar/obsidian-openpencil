@@ -91,7 +91,7 @@ function placeholderFor(prop) {
   if (prop.enum) return prop.enum[0]
   if (prop.type === 'number') return prop.minimum ?? 1
   if (prop.type === 'boolean') return false
-  if (prop.type === 'array') return ['1:1']
+  if (prop.type === 'array') return Array.from({ length: Math.max(1, prop.minItems ?? 1) }, () => '1:1')
   if (prop.type === 'object' || prop.properties) {
     const inner = {}
     for (const key of prop.required ?? []) inner[key] = placeholderFor(prop.properties[key])

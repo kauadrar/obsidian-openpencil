@@ -182,3 +182,169 @@ test('enable_library, list_libraries, disable, missing file, and sync_library li
   )
   assert.equal(listedMissing.output.libraries[0].status, 'missing')
 })
+
+// --- Spec 67 P1-A1 to P1-A9 ---
+
+test('P1-A1 & P1-A2: deterministic libraryId and dry-run -> apply succeeds without PLAN_STALE', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    g.createNode('COMPONENT', p.id, { name: 'Button', width: 100, height: 40 })
+  })
+  const ctx = { documentPath: 'Design/System.fig', documentName: 'System' }
+
+  const dry1 = await executeComponentMcpCommand(graph, figma, 'publish_library', {}, ctx)
+  const dry2 = await executeComponentMcpCommand(graph, figma, 'publish_library', {}, ctx)
+  assert.equal(dry1.output.libraryId, dry2.output.libraryId)
+  assert.equal(dry1.output.planToken, dry2.output.planToken)
+  assert.match(dry1.output.libraryId, /^lib-[0-9a-f]+$/)
+
+  const applied = await executeComponentMcpCommand(
+    graph,
+    figma,
+    'publish_library',
+    { dry_run: false, plan_token: dry1.output.planToken },
+    ctx,
+  )
+  assert.equal(applied.output.applied, true)
+  assert.equal(applied.output.libraryId, dry1.output.libraryId)
+  assert.equal(applied.output.assetCount, dry1.output.assetCount)
+})
+
+test('P1-A3: 2 COMPONENT_SETs + 2 standalone COMPONENTs across 2 pages match exactly between dry run and apply', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    const p2 = g.addPage('Icons')
+    const f = new FigmaAPI(g)
+    const s1a = g.createNode('COMPONENT', p.id, { name: 'State=A', width: 80, height: 32 })
+    const s1b = g.createNode('COMPONENT', p.id, { name: 'State=B', width: 80, height: 32 })
+    f.combineAsVariants([f.getNodeById(s1a.id), f.getNodeById(s1b.id)], f.getNodeById(p.id)).name = 'Button'
+
+    const s2a = g.createNode('COMPONENT', p.id, { name: 'State=On', width: 40, height: 24 })
+    const s2b = g.createNode('COMPONENT', p.id, { name: 'State=Off', width: 40, height: 24 })
+    f.combineAsVariants([f.getNodeById(s2a.id), f.getNodeById(s2b.id)], f.getNodeById(p.id)).name = 'Toggle'
+
+    g.createNode('COMPONENT', p.id, { name: 'Badge', width: 60, height: 20 })
+    g.createNode('COMPONENT', p2.id, { name: 'IconStar', width: 24, height: 24 })
+  })
+  const ctx = { documentPath: 'ui/kit.fig' }
+
+  const dry = await executeComponentMcpCommand(graph, figma, 'publish_library', {}, ctx)
+  assert.equal(dry.output.assetCount, 4)
+
+  const applied = await executeComponentMcpCommand(
+    graph,
+    figma,
+    'publish_library',
+    { dry_run: false, plan_token: dry.output.planToken },
+    ctx,
+  )
+  assert.equal(applied.output.assetCount, 4)
+  assert.deepEqual(
+    applied.output.assets.map((a) => a.key),
+    dry.output.assets.map((a) => a.key),
+  )
+})
+
+test('P1-A4: 0 eligible nodes returns assetCount 0 on dry run and LIBRARY_NO_ASSETS on apply', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    g.createNode('FRAME', p.id, { name: 'NotAComponent', width: 100, height: 100 })
+  })
+  const rootBefore = JSON.stringify(graph.getNode(graph.rootId)?.pluginData ?? [])
+
+  const dry = await executeComponentMcpCommand(graph, figma, 'publish_library', {}, { documentPath: 'empty.fig' })
+  assert.equal(dry.output.assetCount, 0)
+  assert.equal(dry.output.applied, false)
+
+  await assert.rejects(
+    () =>
+      executeComponentMcpCommand(
+        graph,
+        figma,
+        'publish_library',
+        { dry_run: false, plan_token: dry.output.planToken },
+        { documentPath: 'empty.fig' },
+      ),
+    /LIBRARY_NO_ASSETS/,
+  )
+  assert.equal(JSON.stringify(graph.getNode(graph.rootId)?.pluginData ?? []), rootBefore)
+})
+
+test('P1-A5: different doc paths produce different deterministic lib-<hex> IDs', async () => {
+  const make = () =>
+    makeLibraryFile((g, p) => {
+      g.createNode('COMPONENT', p.id, { name: 'Card', width: 100, height: 100 })
+    })
+  const a = await make()
+  const b = await make()
+  const dryA = await executeComponentMcpCommand(a.graph, a.figma, 'publish_library', {}, { documentPath: 'A.fig' })
+  const dryB = await executeComponentMcpCommand(b.graph, b.figma, 'publish_library', {}, { documentPath: 'B.fig' })
+  assert.match(dryA.output.libraryId, /^lib-[0-9a-f]+$/)
+  assert.match(dryB.output.libraryId, /^lib-[0-9a-f]+$/)
+  assert.notEqual(dryA.output.libraryId, dryB.output.libraryId)
+})
+
+test('P1-A6: renaming document after first publish keeps stored libraryId and chains previousRevisionId', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    g.createNode('COMPONENT', p.id, { name: 'Chip', width: 64, height: 24 })
+  })
+  const pub1 = await executeComponentMcpCommand(
+    graph,
+    figma,
+    'publish_library',
+    { dry_run: false },
+    { documentPath: 'old-name.fig', documentName: 'old-name' },
+  )
+  const pub2 = await executeComponentMcpCommand(
+    graph,
+    figma,
+    'publish_library',
+    { dry_run: false },
+    { documentPath: 'new-name.fig', documentName: 'new-name' },
+  )
+  assert.equal(pub2.output.libraryId, pub1.output.libraryId)
+  assert.equal(pub2.output.previousRevisionId, pub1.output.revisionId)
+})
+
+test('P1-A7: adding a COMPONENT_SET after dry run causes apply to fail with PLAN_STALE and leaves doc unchanged', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    g.createNode('COMPONENT', p.id, { name: 'Button', width: 100, height: 40 })
+  })
+  const dry = await executeComponentMcpCommand(graph, figma, 'publish_library', {}, { documentPath: 'stale.fig' })
+  const c1 = graph.createNode('COMPONENT', page.id, { name: 'State=A', width: 50, height: 20 })
+  const c2 = graph.createNode('COMPONENT', page.id, { name: 'State=B', width: 50, height: 20 })
+  figma.combineAsVariants([figma.getNodeById(c1.id), figma.getNodeById(c2.id)], figma.getNodeById(page.id))
+
+  const rootBefore = JSON.stringify(graph.getNode(graph.rootId)?.pluginData ?? [])
+  const countBefore = graph.getAllNodes().length
+
+  await assert.rejects(
+    () =>
+      executeComponentMcpCommand(
+        graph,
+        figma,
+        'publish_library',
+        { dry_run: false, plan_token: dry.output.planToken },
+        { documentPath: 'stale.fig' },
+      ),
+    /PLAN_STALE/,
+  )
+  assert.equal(JSON.stringify(graph.getNode(graph.rootId)?.pluginData ?? []), rootBefore)
+  assert.equal(graph.getAllNodes().length, countBefore)
+})
+
+test('P1-A8 & P1-A9: explicit library_id is preserved and unknown asset_ids throws LIBRARY_ASSET_MISSING', async () => {
+  const { graph, page, figma } = await makeLibraryFile((g, p) => {
+    g.createNode('COMPONENT', p.id, { name: 'Button', width: 100, height: 40 })
+  })
+  const dry = await executeComponentMcpCommand(graph, figma, 'publish_library', { library_id: 'ui-kit' })
+  assert.equal(dry.output.libraryId, 'ui-kit')
+  const applied = await executeComponentMcpCommand(graph, figma, 'publish_library', {
+    library_id: 'ui-kit',
+    dry_run: false,
+    plan_token: dry.output.planToken,
+  })
+  assert.equal(applied.output.libraryId, 'ui-kit')
+
+  await assert.rejects(
+    () => executeComponentMcpCommand(graph, figma, 'publish_library', { asset_ids: ['does-not-exist'] }),
+    /LIBRARY_ASSET_MISSING/,
+  )
+})

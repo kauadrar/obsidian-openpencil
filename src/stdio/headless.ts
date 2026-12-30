@@ -143,6 +143,7 @@ export async function executeHeadlessTool(
         : graph
     const res = await executeComponentMcpCommand(graph, figma, command, args, {
       docKey,
+      documentPath: options?.documentPath,
       readLibraryFile,
     })
     if (res.handled) {

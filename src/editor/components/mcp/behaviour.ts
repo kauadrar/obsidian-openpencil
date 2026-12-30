@@ -95,10 +95,45 @@ function listedIds(items: readonly string[]): string {
   return items.length > 0 ? items.map((id) => `"${id}"`).join(', ') : 'none'
 }
 
+const STATE_AXIS_NAMES = new Set(['state', 'states', 'status'])
+const STATE_VALUES = new Set([
+  'default',
+  'normal',
+  'rest',
+  'hover',
+  'pressed',
+  'active',
+  'focus',
+  'focused',
+  'disabled',
+  'selected',
+  'checked',
+  'unchecked',
+  'on',
+  'off',
+  'open',
+  'closed',
+  'error',
+  'loading',
+  'enabled',
+  'empty',
+  'filled',
+])
+
 export interface AutoBindGuess {
   slot: string
   property: string
   reason: string
+}
+
+export interface AutoBindUnresolved {
+  slot: string
+  reason: string
+}
+
+export interface AutoBindScaffolded {
+  part: string
+  property: string
 }
 
 /**
@@ -147,12 +182,70 @@ function validateSpecIds(spec: BehaviourSpec): void {
 }
 
 /**
- * Attempts to auto-bind required values/parts that have exactly one matching candidate property (R6.3).
+ * Tiered case-insensitive State variant axis detection (Spec 67 3a):
+ * - Tier 1 (Rule N): axis name trimmed & lowercased is in STATE_AXIS_NAMES.
+ * - Tier 2 (Rule V): at least 2 distinct variantOptions trimmed & lowercased are in STATE_VALUES.
+ * Note: `@open-pencil/scene-graph@0.19.0` stores interaction states on `spec.states`
+ * (no behaviourContract kind defines a `values.state` ID).
+ */
+function detectStateAxis(
+  owner: SceneNode,
+  properties: readonly ComponentPropertyDefinition[],
+): { prop: ComponentPropertyDefinition; reason: string } | null {
+  const variantAxes = properties.filter((p) => p.type === 'VARIANT')
+  const tier1 = variantAxes.filter((p) => STATE_AXIS_NAMES.has(p.name.trim().toLowerCase()))
+  const tier2 = variantAxes.filter((p) => {
+    if (tier1.includes(p)) return false
+    const matched = new Set(
+      (p.variantOptions ?? [])
+        .map((opt) => opt.trim().toLowerCase())
+        .filter((opt) => STATE_VALUES.has(opt)),
+    )
+    return matched.size >= 2
+  })
+  const chosen = tier1.length > 0 ? tier1 : tier2
+  const reason = tier1.length > 0 ? 'state axis: name rule' : 'state axis: value rule'
+  if (chosen.length === 0) return null
+  if (chosen.length > 1) {
+    const names = chosen.map((c) => `"${c.name}"`).join(', ')
+    componentError(
+      'BEHAVIOUR_STATE_AMBIGUOUS',
+      `Multiple State axes match on ${owner.name}: ${names}. Set the state value explicitly.`,
+    )
+  }
+  return { prop: chosen[0], reason }
+}
+
+/**
+ * Finds the main COMPONENT node under `owner` that can hold a newly scaffolded slot frame.
+ */
+function resolveSlotHostComponent(graph: SceneGraph, owner: SceneNode): SceneNode | undefined {
+  if (owner.type === 'COMPONENT') return owner
+  if (owner.type === 'COMPONENT_SET') {
+    for (const childId of owner.childIds) {
+      const child = graph.getNode(childId)
+      if (child?.type === 'COMPONENT') return child
+    }
+  }
+  return undefined
+}
+
+/**
+ * Attempts to auto-bind required values/parts, detect the State variant axis,
+ * and scaffold missing required slots via `OpenPencilAPI.createSlot` (core `create_slot`).
  */
 function applyAutoBind(
+  graph: SceneGraph,
+  openpencil: OpenPencilAPI,
+  owner: SceneNode,
   spec: BehaviourSpec,
   properties: readonly ComponentPropertyDefinition[],
-): { spec: BehaviourSpec; guessed: AutoBindGuess[] } {
+): {
+  spec: BehaviourSpec
+  guessed: AutoBindGuess[]
+  unresolved: AutoBindUnresolved[]
+  scaffolded: AutoBindScaffolded[]
+} {
   const contract = behaviourContract(spec.kind)
   const next: BehaviourSpec = {
     ...spec,
@@ -160,6 +253,19 @@ function applyAutoBind(
     parts: spec.parts ? { ...spec.parts } : {},
   }
   const guessed: AutoBindGuess[] = []
+  const unresolved: AutoBindUnresolved[] = []
+  const scaffolded: AutoBindScaffolded[] = []
+
+  // Tiered State variant axis detection (skip if explicit `states` is already specified).
+  if (next.states === undefined) {
+    const detected = detectStateAxis(owner, properties)
+    if (detected) {
+      next.states = detected.prop.name
+      guessed.push({ slot: 'state', property: detected.prop.name, reason: detected.reason })
+    } else {
+      unresolved.push({ slot: 'state', reason: 'NO_STATE_AXIS' })
+    }
+  }
 
   for (const val of contract.values) {
     if (!val.required || (val.type !== 'boolean' && val.type !== 'text')) continue
@@ -195,18 +301,32 @@ function applyAutoBind(
     if (next.parts && next.parts[part.id] !== undefined) continue
     const slots = properties.filter((p) => p.type === 'SLOT')
     const exact = slots.filter((p) => p.name.trim().toLowerCase() === part.id.toLowerCase())
-    if (exact.length === 1) {
+    if (exact.length >= 1) {
       next.parts![part.id] = exact[0].name
       guessed.push({ slot: part.id, property: exact[0].name, reason: 'exact slot name match' })
-    } else if (exact.length === 0 && slots.length === 1) {
-      next.parts![part.id] = slots[0].name
-      guessed.push({ slot: part.id, property: slots[0].name, reason: 'single candidate slot' })
+      continue
+    }
+    const hostComponent = resolveSlotHostComponent(graph, owner)
+    if (!hostComponent) {
+      componentError(
+        'BEHAVIOUR_SCAFFOLD_FAILED',
+        `Cannot scaffold slot "${part.id}" on "${owner.name}": no main COMPONENT node found`,
+      )
+    }
+    try {
+      const frame = graph.createNode('FRAME', hostComponent.id, { name: part.id })
+      const slotName = openpencil.createSlot(frame.id)
+      next.parts![part.id] = slotName
+      scaffolded.push({ part: part.id, property: slotName })
+    } catch (err) {
+      const cause = err instanceof Error ? err.message : String(err)
+      componentError('BEHAVIOUR_SCAFFOLD_FAILED', `Failed to scaffold slot "${part.id}": ${cause}`)
     }
   }
 
   if (next.values && Object.keys(next.values).length === 0) delete next.values
   if (next.parts && Object.keys(next.parts).length === 0) delete next.parts
-  return { spec: next, guessed }
+  return { spec: next, guessed, unresolved, scaffolded }
 }
 
 /**
@@ -246,16 +366,20 @@ export function executeSetBehaviour(
   const openpencil = new OpenPencilAPI(figma)
   if (args.behaviour === null) {
     openpencil.getBehaviour(args.id)?.remove()
-    return { ok: true, missing: [], recommended: [], guessed: [] }
+    return { ok: true, missing: [], recommended: [], guessed: [], unresolved: [], scaffolded: [] }
   }
   validateSpecIds(args.behaviour)
   let spec = args.behaviour
   let guessed: AutoBindGuess[] = []
+  let unresolved: AutoBindUnresolved[] = []
+  let scaffolded: AutoBindScaffolded[] = []
   if (args.auto_bind) {
     const properties = behaviourProperties(graph, owner)
-    const bound = applyAutoBind(spec, properties)
+    const bound = applyAutoBind(graph, openpencil, owner, spec, properties)
     spec = bound.spec
     guessed = bound.guessed
+    unresolved = bound.unresolved
+    scaffolded = bound.scaffolded
   }
   try {
     const handle = openpencil.setBehaviour(args.id, spec)
@@ -266,9 +390,18 @@ export function executeSetBehaviour(
       missing: report.missing,
       recommended: report.recommended,
       guessed,
+      unresolved,
+      scaffolded,
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
+    if (scaffolded.length > 0) {
+      const created = scaffolded.map((s) => `${s.part} -> ${s.property}`).join(', ')
+      componentError(
+        'BEHAVIOUR_SCAFFOLD_FAILED',
+        `setBehaviour failed after scaffolding slots (${created}): ${message}`,
+      )
+    }
     if (message.includes('has no boolean or text value')) {
       componentError('BEHAVIOUR_VALUE_UNKNOWN', message)
     }

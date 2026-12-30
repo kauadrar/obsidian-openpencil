@@ -1,7 +1,9 @@
 // MCP tool definitions and Valibot schemas for new Spec 61 component/library tools.
-// Existing core tools (`convert_to_components`, `list_components`, `combine_as_variants`,
+// Existing core tools (`convert_to_components`, `list_components`,
 // `set_behaviour`, `get_behaviour`, `list_libraries`, `insert_library_component`) are intercepted
 // in executeEditorTool/executeHeadlessTool so we do not duplicate their registered MCP names.
+// Core tools listed in `ENHANCED_CORE_COMPONENT_TOOLS` are disabled in core registration and
+// re-registered with plugin-owned schemas here (`combine_as_variants`).
 import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
@@ -18,7 +20,26 @@ export interface ComponentMcpToolDef {
   schema: ReturnType<typeof v.strictObject>
 }
 
+/**
+ * Core tools whose schemas are owned by this plugin instead of `@open-pencil/core`.
+ * Pass to `registerTools(..., { policy: { disabledTools } })` in both HTTP and stdio servers
+ * so `tools/list` exposes the plugin schema with no duplicate registration.
+ */
+export const ENHANCED_CORE_COMPONENT_TOOLS: readonly string[] = [
+  'combine_as_variants',
+]
+
 export const COMPONENT_MCP_TOOLS: readonly ComponentMcpToolDef[] = [
+  {
+    name: 'combine_as_variants',
+    description:
+      'Combine two or more COMPONENT nodes that share a parent into one COMPONENT_SET. Optional name sets the COMPONENT_SET name.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      ids: v.pipe(v.array(v.string()), v.minLength(2)),
+      name: v.optional(v.pipe(v.string(), v.maxLength(100))),
+    }),
+  },
   {
     name: 'publish_library',
     description:
