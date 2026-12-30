@@ -20,6 +20,8 @@ export const DEFAULT_RETRY_DELAYS_MS = [200, 500, 1000, 2000]
 export const MAX_TIMEOUT_READ_RETRIES = 1
 
 export interface VaultOps {
+  /** Optional scope prefix (e.g. vault root path) for cross-call document lock keying. */
+  lockScope?: string
   listDesignFiles: () => string[]
   listRecentFiles: () => RecentFile[]
   createDocumentFile: (name: string, bytes: Uint8Array) => string
@@ -84,28 +86,33 @@ export const OPEN_CLOSED_MESSAGE =
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Per-VaultOps, per-document promise chains so concurrent disk read-modify-write calls never lose updates. */
-const diskLocksByVault = new WeakMap<VaultOps, Map<string, Promise<void>>>()
+/** Module-level per-document promise chains keyed by normalized path (survives fresh routerDeps/vault per RPC). */
+const diskLocks = new Map<string, Promise<void>>()
 
-async function withDocumentLock<T>(vault: VaultOps, key: string, fn: () => Promise<T>): Promise<T> {
-  let queues = diskLocksByVault.get(vault)
-  if (!queues) {
-    queues = new Map()
-    diskLocksByVault.set(vault, queues)
-  }
-  const prev = queues.get(key) ?? Promise.resolve()
+function normalizeLockKey(raw: string): string {
+  return raw.trim().replace(/\\/g, '/').replace(/\/+/g, '/')
+}
+
+function documentLockKey(vault: VaultOps, document: unknown): string {
+  const doc = typeof document === 'string' && document.trim() ? normalizeLockKey(document) : '__default__'
+  return vault.lockScope ? `${normalizeLockKey(vault.lockScope)}\0${doc}` : doc
+}
+
+async function withDocumentLock<T>(vault: VaultOps, document: unknown, fn: () => Promise<T>): Promise<T> {
+  const key = documentLockKey(vault, document)
+  const prev = diskLocks.get(key) ?? Promise.resolve()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
   const tail = prev.then(() => gate)
-  queues.set(key, tail)
+  diskLocks.set(key, tail)
   await prev
   try {
     return await fn()
   } finally {
     release()
-    if (queues.get(key) === tail) queues.delete(key)
+    if (diskLocks.get(key) === tail) diskLocks.delete(key)
   }
 }
 
@@ -352,8 +359,7 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
       return { ok: true, result: appResult(reply) }
     }
     if (command === 'save_document') {
-      const lockKey = typeof document === 'string' && document.trim() ? document.trim() : '__default__'
-      return await withDocumentLock(deps.vault, lockKey, async () => ({
+      return await withDocumentLock(deps.vault, document, async () => ({
         ok: true,
         result: await documentCommand(deps, command, args, document),
       }))
@@ -371,9 +377,8 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   if (route.kind === 'unavailable') throw new Error(route.message)
 
   // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
-  // Serialize per-document read-modify-write operations so parallel calls sharing this vault never lose updates.
-  const lockKey = typeof document === 'string' && document.trim() ? document.trim() : '__default__'
-  return await withDocumentLock(deps.vault, lockKey, async () => {
+  // Serialize per-document read-modify-write operations by normalized path so parallel calls never lose updates.
+  return await withDocumentLock(deps.vault, document, async () => {
     const { file, data } = deps.vault.readDocumentFile(document)
     const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
     const result = await deps.executeTool(data, ext, tool, args, file)

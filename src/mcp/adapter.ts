@@ -115,15 +115,14 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         const path = asString(resolved.documentPath, 'path')
         const proof = await host.saveDocument(path)
         const target = buildTargetMetadata(path, resolved.pageId, 'named')
-        if (proof && typeof proof === 'object') {
-          result = {
-            ...proof,
-            ok: true,
-            saved_at: proof.saved_at ?? proof.savedAt,
-            target,
-          }
-        } else {
-          result = { saved: true, path, document_id: path, target }
+        if (!proof || typeof proof !== 'object' || typeof proof.sha256 !== 'string' || typeof proof.bytes !== 'number') {
+          throw mcpError('SAVE_FAILED', `save_document for "${path}" did not return a save proof (sha256/bytes)`)
+        }
+        result = {
+          ...proof,
+          ok: true,
+          saved_at: proof.saved_at ?? proof.savedAt,
+          target,
         }
         break
       }

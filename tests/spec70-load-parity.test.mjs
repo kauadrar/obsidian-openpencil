@@ -420,3 +420,71 @@ test('Spec 70 R3: schema-vs-runtime parity check across registered stdio MCP too
     fs.rmSync(vault, { recursive: true, force: true })
   }
 })
+
+test('Spec 70 regression: fresh routerDeps/vault per RPC still serializes concurrent calls on the same document', async () => {
+  const docPath = 'Design/fresh-deps-lock.fig'
+  const lockScope = '/tmp/spec70-fresh-deps-vault'
+  let active = 0
+  let maxConcurrent = 0
+  let writes = 0
+
+  const makeFreshDeps = () => ({
+    blankDocument: async () => new Uint8Array([1]),
+    liveReachable: async () => false,
+    routeTool: () => ({ kind: 'disk' }),
+    callLive: async () => {
+      throw new Error('unexpected live call')
+    },
+    liveness: createLiveStateTracker(),
+    vault: {
+      lockScope,
+      listDesignFiles: () => [docPath],
+      listRecentFiles: () => [],
+      createDocumentFile: () => docPath,
+      readDocumentFile: () => ({ file: docPath, data: new Uint8Array([writes]) }),
+      writeDocumentFile: () => {
+        writes += 1
+      },
+    },
+    executeTool: async () => {
+      active += 1
+      if (active > maxConcurrent) maxConcurrent = active
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      active -= 1
+      return { output: { ok: true }, updatedBytes: new Uint8Array([writes + 1]) }
+    },
+  })
+
+  // Each call passes a brand-new routerDeps and vault object literal (matching src/stdio/main.ts)
+  await Promise.all([
+    routeRpc(makeFreshDeps(), 0, { command: 'tool', args: { name: 'update_node', document_id: docPath, args: { id: '1:1' } } }),
+    routeRpc(makeFreshDeps(), 0, { command: 'tool', args: { name: 'update_node', document_id: docPath, args: { id: '1:2' } } }),
+    routeRpc(makeFreshDeps(), 0, { command: 'save_document', args: { document_id: docPath } }),
+    routeRpc(makeFreshDeps(), 0, { command: 'tool', args: { name: 'update_node', document_id: docPath, args: { id: '1:3' } } }),
+  ])
+
+  assert.equal(maxConcurrent, 1, `expected strict per-document serialization (maxConcurrent === 1), got ${maxConcurrent}`)
+  assert.equal(writes, 3, 'all 3 mutating calls must write sequentially without dropping updates')
+})
+
+test('Spec 70 regression: adapter save_document rejects missing/partial save proof instead of returning incomplete result', async () => {
+  const sendRPC = createMcpRpcSender({
+    listDocuments: () => [],
+    openDocument: async (p) => ({ path: p, name: p, open: true, active: true, dirty: false }),
+    closeDocument: async () => {},
+    activateDocument: async () => {},
+    createDocument: async (p) => ({ path: p, name: p, open: true, active: true, dirty: false }),
+    saveDocument: async () => undefined,
+    listRecentDocuments: () => [],
+    undo: async () => false,
+    redo: async () => false,
+    getSettings: () => ({}),
+    updateSettings: async (p) => p,
+    getCodegenPrompt: async () => '',
+    executeCoreTool: async () => ({}),
+  })
+  await assert.rejects(
+    sendRPC({ command: 'save_document', args: { document_id: 'a.fig' } }),
+    /SAVE_FAILED|did not return a save proof/,
+  )
+})

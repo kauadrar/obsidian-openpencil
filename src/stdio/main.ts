@@ -62,6 +62,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
     isToolMutating: (tool) => MUTATING_TOOLS.has(tool),
     parseCounts,
     vault: {
+      lockScope: vaultRoot,
       listDesignFiles: () => listDesignFiles(vaultRoot),
       listRecentFiles: () => listRecentDesignFiles(vaultRoot),
       createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
