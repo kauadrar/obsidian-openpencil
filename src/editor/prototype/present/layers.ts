@@ -78,33 +78,56 @@ export interface FrameLayer {
 }
 
 /**
- * The images to stack for a frame at `scroll`, bottom first. Until pinning moves something the
- * frame is one image in its design paint order; after that the pinned nodes paint on top.
+ * The images to stack for a frame at `scroll`, bottom first. Only the nodes that pinning is holding
+ * (`lifted`) paint on top; everything else stays in the frame image, in design paint order.
  */
 export function frameLayers(
   pins: readonly PinnedNode[],
   scroll: ScrollOffset,
-): { split: boolean; layers: FrameLayer[] } {
-  const shifted = pins.map((pin) => ({ nodeId: pin.nodeId, ...pinShift(pin, scroll) }))
-  const split = shifted.some((layer) => layer.x !== 0 || layer.y !== 0)
-  return { split, layers: [{ nodeId: null, x: 0, y: 0 }, ...(split ? shifted : [])] }
+): { split: boolean; lifted: string[]; layers: FrameLayer[] } {
+  const moved = pins.flatMap((pin) => {
+    const shift = pinShift(pin, scroll)
+    // A FIXED node stays on top for the whole scroll, also where docking brings it back to its stored place.
+    const held = pin.behavior === 'FIXED' && (scroll.x !== 0 || scroll.y !== 0)
+    return held || shift.x !== 0 || shift.y !== 0 ? [{ nodeId: pin.nodeId, ...shift }] : []
+  })
+  return {
+    split: moved.length > 0,
+    lifted: moved.map((layer) => layer.nodeId),
+    layers: [{ nodeId: null, x: 0, y: 0 }, ...moved],
+  }
+}
+
+/** Every set of nodes that scrolling can lift, so each one's frame image can be drawn ahead of time. */
+export function liftableSets(pins: readonly PinnedNode[]): string[][] {
+  // Just past the start, and just past each place where a sticky node begins to move.
+  const past = (edges: number[]) => [0, ...[0, ...edges].map((edge) => Math.max(0, edge) + 0.001)]
+  const sticky = pins.filter((pin) => pin.behavior === 'STICKY_SCROLLS')
+  const sets = new Map<string, string[]>()
+  for (const x of past(sticky.map((pin) => pin.x))) {
+    for (const y of past(sticky.map((pin) => pin.y))) {
+      const { lifted } = frameLayers(pins, { x, y })
+      if (lifted.length > 0) sets.set(lifted.join(' '), lifted)
+    }
+  }
+  return [...sets.values()]
 }
 
 /**
- * A throwaway copy of the frame that draws one layer: with `only` null, everything but the pinned
+ * A throwaway copy of the frame that draws one layer: with `only` null, everything but the `lifted`
  * nodes; otherwise that pinned node alone, on a transparent frame of the same size. The source
  * graph is not changed.
  */
 export function frameLayerGraph(
   source: SceneGraph,
   frameId: string,
-  pins: readonly PinnedNode[],
+  lifted: readonly string[],
   only: string | null,
 ): SceneGraph {
   const { graph } = extractExportGraph(source, { scope: 'node', nodeId: frameId }, { shareNodes: true })
-  const pinned = new Set(pins.map((pin) => pin.nodeId))
+  const hidden = new Set(lifted)
   for (const child of graph.getChildren(frameId)) {
-    const hide = only === null ? pinned.has(child.id) : child.id !== only
+    const hide = only === null ? hidden.has(child.id) : child.id !== only
     // Replace the entry: layers may be shared with the live document.
     if (hide) graph.nodes.set(child.id, { ...child, visible: false })
   }

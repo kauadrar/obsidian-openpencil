@@ -10,6 +10,8 @@ import { compactNodeResult } from './compact.ts'
 import { findNodesEnhanced, type FindNodesEnhancedArgs } from './find.ts'
 import { resizeNodeWithReflow, type ResizeReflowArgs } from './reflow.ts'
 import { graphOf } from '@open-pencil/core/figma-api'
+import { FRAME_DEST_TYPES } from '../../editor/prototype/interactions.ts'
+import { readOverflowDirection, readScrollBehavior } from '../../editor/prototype/persist.ts'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { checkGlyphs, missingGlyphsToSpec62Response } from './glyphs.ts'
 
@@ -146,6 +148,14 @@ export function isSpec62MutatingCommand(command: string): boolean {
   return SPEC62_TOOL_MAP.get(canonical)?.mutates ?? false
 }
 
+/** `scrollBehavior`, and `overflowDirection` on frames, as `update_node` writes them. */
+function scrollSettings(graph: SceneGraph, node: { id: string; type: string }) {
+  return {
+    scrollBehavior: readScrollBehavior(graph, node.id),
+    ...(FRAME_DEST_TYPES.has(node.type) ? { overflowDirection: readOverflowDirection(graph, node.id) } : {}),
+  }
+}
+
 export async function executeSpec62Command(
   figma: unknown,
   command: string,
@@ -203,6 +213,8 @@ export async function executeSpec62Command(
         type: node.type,
         // The core serializer leaves these out; set_constraints writes them.
         constraints: node.constraints,
+        // Spec 64 settings live in plugin data, which the serializer does not read either.
+        ...(options?.graph ? scrollSettings(options.graph, node) : {}),
         parent: parent && parent.type !== 'DOCUMENT' ? { id: parent.id, name: parent.name, type: parent.type } : null,
       }
       return compactNodeResult(full, {

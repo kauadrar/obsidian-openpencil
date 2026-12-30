@@ -115,7 +115,7 @@ export function computeScaleInfo(
 function pageForDocument(figma: { currentPage: { id: string; name: string; children: unknown[] }; root: { children: Array<{ id: string; name: string; type: string; children: unknown[] }> } }, pageId?: string) {
   if (!pageId) return figma.currentPage
   const found = figma.root.children.find((p) => p.id === pageId)
-  if (!found) throw new ExportError('NODE_NOT_FOUND', `Page "${pageId}" not found`, { page_id: pageId })
+  if (!found) throw new ExportError('PAGE_NOT_FOUND', `Page "${pageId}" not found`, { page_id: pageId })
   return found
 }
 

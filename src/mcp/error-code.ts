@@ -1,14 +1,17 @@
-// A tool error worded 'CODE: message' also states its code as a field, on the live and stdio servers: a JSON reply
-// gains `code`, and a bare text reply becomes {error: text, code}. Pure module, shared by both.
+// A tool error worded 'CODE: message', or a result over the size limit, states its code as a field on the live and
+// stdio servers: a JSON reply gains `code`, and a bare text reply becomes {error: text, code}. Shared by both.
 import type { McpServer } from '@modelcontextprotocol/server'
 
 type Reply = { content?: Array<{ type: string; text?: string }>; isError?: boolean }
 type Callback = (...args: unknown[]) => Promise<Reply>
 
 const CODED_MESSAGE = /^([A-Z][A-Z0-9_]+):/
+// The SDK's size limit refusal (`resultTooLargeMessage`) has no code of its own.
+const TOO_LARGE_MESSAGE = / is too large \(\d+KB, limit \d+KB\)\./
 
 function codeOf(message: unknown): string | undefined {
-  return typeof message === 'string' ? CODED_MESSAGE.exec(message)?.[1] : undefined
+  if (typeof message !== 'string') return undefined
+  return CODED_MESSAGE.exec(message)?.[1] ?? (TOO_LARGE_MESSAGE.test(message) ? 'RESULT_TOO_LARGE' : undefined)
 }
 
 function parseObject(text: string): { error?: unknown; code?: unknown } | null {

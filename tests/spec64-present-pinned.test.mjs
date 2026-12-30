@@ -7,6 +7,7 @@ import { writeNodeScrollSettings } from '../src/editor/prototype/persist.ts'
 import {
   frameLayerGraph,
   frameLayers,
+  liftableSets,
   nodeShift,
   pinnedChildren,
 } from '../src/editor/prototype/present/layers.ts'
@@ -39,13 +40,13 @@ function scene() {
 async function renderScreen({ graph, frame }, scroll) {
   const ck = await getCanvasKit()
   const pins = pinnedChildren(graph, frame.id, VIEWPORT)
-  const { split, layers } = frameLayers(pins, scroll)
+  const { split, lifted, layers } = frameLayers(pins, scroll)
   const surface = ck.MakeSurface(VIEWPORT.width, VIEWPORT.height)
   const canvas = surface.getCanvas()
   canvas.clear(ck.TRANSPARENT)
   const paint = new ck.Paint()
   for (const layer of layers) {
-    const source = split ? frameLayerGraph(graph, frame.id, pins, layer.nodeId) : graph
+    const source = split ? frameLayerGraph(graph, frame.id, lifted, layer.nodeId) : graph
     const { data } = await pngFormat.exportContent(
       { graph: source, target: { scope: 'node', nodeId: frame.id } },
       { scale: 1 },
@@ -149,4 +150,25 @@ test('a STICKY node does not dock by its constraint', () => {
   graph.updateNode(cover.id, { verticalConstraint: 'MAX', horizontalConstraint: 'MAX' })
   const pins = pinnedChildren(graph, frame.id, { width: 50, height: 200 })
   assert.deepEqual(nodeShift(graph, pins, cover.id, { x: 0, y: 0 }), { x: 0, y: 0 })
+})
+
+test('a pinned node that has not moved keeps its design paint order beside one that has', async () => {
+  const s = scene()
+  const { graph, frame, cover, bar } = s
+  // As a profile screen: a sticky cover at the top with an avatar over its lower edge, and a docked bottom bar.
+  graph.updateNode(cover.id, { y: 0 })
+  graph.updateNode(bar.id, { y: 560, verticalConstraint: 'MAX' })
+  graph.createNode('RECTANGLE', frame.id, { name: 'Avatar', x: 10, y: 10, width: 40, height: 40, fills: solid(0, 0, 1) })
+
+  for (const y of [0, 5, 0]) {
+    const screen = await renderScreen(s, { x: 0, y })
+    assert.deepEqual(screen(20, 20), y === 0 ? BLUE : RED, `avatar against cover at scroll ${y}`)
+    assert.deepEqual(screen(20, 170), GREEN, 'the bar is docked')
+  }
+
+  const pins = pinnedChildren(graph, frame.id, VIEWPORT)
+  const sets = liftableSets(pins).map((set) => set.join(' '))
+  for (const y of [0, 0.5, 5, 400]) {
+    assert.ok(sets.includes(frameLayers(pins, { x: 0, y }).lifted.join(' ')), `a frame image for scroll ${y}`)
+  }
 })

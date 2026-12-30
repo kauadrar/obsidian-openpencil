@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createDocumentGraph } from '@open-pencil/core'
 import { exportFigFile } from '@open-pencil/core/io/formats/fig'
+import { writeNodeScrollSettings } from '../src/editor/prototype/persist.ts'
 import { startLiveServer } from './support/live-server.mjs'
 import { freePort, pluginVault, repo, startBin } from './support/stdio-vault.mjs'
 
@@ -17,7 +18,9 @@ async function fixture() {
   fs.mkdirSync(path.join(vault, 'Design'))
   const graph = createDocumentGraph()
   const frame = graph.createNode('FRAME', graph.getPages()[0].id, { name: 'Screen', width: 100, height: 200 })
-  graph.createNode('RECTANGLE', frame.id, { name: 'Bar', width: 100, height: 20 })
+  const bar = graph.createNode('RECTANGLE', frame.id, { name: 'Bar', width: 100, height: 20 })
+  writeNodeScrollSettings(graph, frame.id, { overflowDirection: 'VERTICAL' })
+  writeNodeScrollSettings(graph, bar.id, { scrollBehavior: 'FIXED' })
   fs.writeFileSync(path.join(vault, FILE), await exportFigFile(graph, { documentName: 'one' }))
   return { vault, bin }
 }
@@ -41,6 +44,16 @@ async function roundTrip(writer, readers) {
       const node = json(await reader.tool('get_node', { ...d, id, ...options }))
       assert.deepEqual(node.constraints, expected, JSON.stringify(options))
     }
+    const fields = ['scrollBehavior', 'overflowDirection']
+    for (const options of [{}, { compact: true }]) {
+      const bar = json(await reader.tool('get_node', { ...d, id, ...options }))
+      assert.equal(bar.scrollBehavior, 'FIXED')
+      assert.equal('overflowDirection' in bar, false, 'frames only')
+      const screen = json(await reader.tool('get_node', { ...d, id: frame.id, ...options }))
+      assert.deepEqual([screen.scrollBehavior, screen.overflowDirection], ['SCROLLS', 'VERTICAL'])
+    }
+    const only = json(await reader.tool('get_node', { ...d, id: frame.id, fields }))
+    assert.deepEqual([only.scrollBehavior, only.overflowDirection], ['SCROLLS', 'VERTICAL'])
   }
 }
 

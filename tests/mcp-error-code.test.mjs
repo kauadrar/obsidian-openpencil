@@ -84,3 +84,33 @@ test('live exports of a document with no tab run on the requested page', { skip 
     await server.stop()
   }
 })
+
+test('export_frames names an unknown page, and a result over the size limit has a code', { skip }, async () => {
+  const { vault, bin } = await fixture()
+  const big = createDocumentGraph()
+  const page = big.getPages()[0].id
+  for (let i = 0; i < 4000; i++) big.createNode('RECTANGLE', page, { name: `Layer ${i} ${'x'.repeat(300)}`, width: 10, height: 10 })
+  fs.writeFileSync(path.join(vault, 'Design/big.fig'), await exportFigFile(big, { documentName: 'big' }))
+  const server = await startLiveServer({ vault, activePath: FILE, name: 'page-and-size' })
+  const live = startBin(bin, server.port)
+  const disk = startBin(bin, await freePort())
+  try {
+    await live.initialize()
+    await disk.initialize()
+    for (const client of [server, live, disk]) {
+      const exported = await client.tool('export_frames', { document_id: FILE, page_id: '9:9', output_dir: 'out' })
+      assert.equal(exported.isError, true, exported.text)
+      assert.equal(JSON.parse(exported.text).code, 'PAGE_NOT_FOUND', exported.text)
+
+      const tree = await client.tool('get_page_tree', { document_id: 'Design/big.fig' })
+      assert.equal(tree.isError, true, tree.text.slice(0, 200))
+      const body = JSON.parse(tree.text)
+      assert.equal(body.code, 'RESULT_TOO_LARGE', tree.text)
+      assert.match(body.error, /^Result from "get_page_tree" is too large/)
+    }
+  } finally {
+    live.stop()
+    disk.stop()
+    await server.stop()
+  }
+})

@@ -19,6 +19,7 @@ import {
 import {
   frameLayerGraph,
   frameLayers,
+  liftableSets,
   nodeShift,
   pinnedChildren,
   pinShift,
@@ -98,7 +99,9 @@ const pendingLink = ref<string | null>(null)
 const confirmedLinks = new Set<string>()
 const frameImages = ref<Record<string, string>>({})
 // Extra images for frames with FIXED / STICKY_SCROLLS children, keyed by frame id.
-const frameParts = ref<Record<string, { base: string; pins: Record<string, string> }>>({})
+/** A frame's images when it has pinned children: one base per set of lifted nodes, keyed by their ids. */
+type FrameParts = { bases: Record<string, string>; pins: Record<string, string> }
+const frameParts = ref<Record<string, FrameParts>>({})
 const animating = ref(false)
 const transitionStyle = ref<Record<string, string>>({})
 // Per-player variable & mode session state (Spec 64 §3/§7); reset on restart, never mutates document.
@@ -222,7 +225,7 @@ const layerImages = computed(() => {
   if (!layering.value.split || !parts) return flat
   const images = layering.value.layers.map(({ nodeId, x, y }) => ({
     key: nodeId ?? id,
-    url: nodeId ? parts.pins[nodeId] : parts.base,
+    url: nodeId ? parts.pins[nodeId] : parts.bases[layering.value.lifted.join(' ')],
     x,
     y,
   }))
@@ -313,8 +316,8 @@ async function exportFrameBytes(
   return bytes ?? null
 }
 
-function exportLayerBytes(frameId: string, exportScale: number, pinned: PinnedNode[], only: string | null) {
-  return exportFrameBytes(frameId, exportScale, frameLayerGraph(props.editor.graph, frameId, pinned, only))
+function exportLayerBytes(frameId: string, exportScale: number, lifted: string[], only: string | null) {
+  return exportFrameBytes(frameId, exportScale, frameLayerGraph(props.editor.graph, frameId, lifted, only))
 }
 
 function pngUrl(bytes: Uint8Array): string {
@@ -325,12 +328,12 @@ function pngUrl(bytes: Uint8Array): string {
   )
 }
 
-function revokeParts(parts: { base: string; pins: Record<string, string> } | undefined) {
+function revokeParts(parts: FrameParts | undefined) {
   if (!parts) return
-  for (const url of [parts.base, ...Object.values(parts.pins)]) URL.revokeObjectURL(url)
+  for (const url of [...Object.values(parts.bases), ...Object.values(parts.pins)]) URL.revokeObjectURL(url)
 }
 
-function setFrameParts(frameId: string, parts: { base: string; pins: Record<string, string> } | undefined) {
+function setFrameParts(frameId: string, parts: FrameParts | undefined) {
   revokeParts(frameParts.value[frameId])
   const next = { ...frameParts.value }
   if (parts) next[frameId] = parts
@@ -341,14 +344,17 @@ function setFrameParts(frameId: string, parts: { base: string; pins: Record<stri
 async function renderFrameParts(frameId: string, exportScale: number) {
   const pinned = pinnedChildren(props.editor.graph, frameId, viewport.value)
   if (pinned.length === 0) return undefined
-  const base = await exportLayerBytes(frameId, exportScale, pinned, null)
-  if (!base) return undefined
+  const bases: Record<string, string> = {}
+  for (const lifted of liftableSets(pinned)) {
+    const bytes = await exportLayerBytes(frameId, exportScale, lifted, null)
+    if (bytes) bases[lifted.join(' ')] = pngUrl(bytes)
+  }
   const pins: Record<string, string> = {}
   for (const { nodeId } of pinned) {
-    const bytes = await exportLayerBytes(frameId, exportScale, pinned, nodeId)
+    const bytes = await exportLayerBytes(frameId, exportScale, [], nodeId)
     if (bytes) pins[nodeId] = pngUrl(bytes)
   }
-  return { base: pngUrl(base), pins }
+  return { bases, pins }
 }
 
 async function ensureFrameImage(frameId: string, force = false) {
@@ -919,7 +925,7 @@ const controller: PresentController = {
       const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
       const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
       const pinned = pinnedChildren(props.editor.graph, frame.id, vp)
-      const { split, layers } = frameLayers(pinned, scrollOff)
+      const { split, lifted, layers } = frameLayers(pinned, scrollOff)
       if (!split) {
         ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
       } else {
@@ -928,7 +934,7 @@ const controller: PresentController = {
         ctx.rect(drawX, drawY, drawW, drawH)
         ctx.clip()
         for (const layer of layers) {
-          const bytes = await exportLayerBytes(frame.id, appliedScale, pinned, layer.nodeId)
+          const bytes = await exportLayerBytes(frame.id, appliedScale, lifted, layer.nodeId)
           if (!bytes) protoError('CAPTURE_FAILED', 'layer export produced no bytes')
           const img = await loadImageFromBytes(bytes)
           const x = drawX + Math.round(layer.x * appliedScale)
