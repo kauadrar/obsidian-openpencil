@@ -201,6 +201,8 @@ export async function executeSpec62Command(
         id: node.id,
         name: node.name,
         type: node.type,
+        // The core serializer leaves these out; set_constraints writes them.
+        constraints: node.constraints,
         parent: parent && parent.type !== 'DOCUMENT' ? { id: parent.id, name: parent.name, type: parent.type } : null,
       }
       return compactNodeResult(full, {
