@@ -230,3 +230,20 @@ test('findInvalidatedFrameIds invalidates owning frame when a direct or nested c
 
   unsub()
 })
+
+test('a frame taller than a preset of its width infers that device, so Present can scroll it', () => {
+  for (const [width, height, device] of [
+    [390, 1400, { name: 'iPhone 14', width: 390, height: 844 }],
+    [1440, 3000, { name: 'Desktop 1440', width: 1440, height: 900 }],
+  ]) {
+    const g = createDocumentGraph()
+    const page = g.getPages()[0]
+    g.createNode('FRAME', page.id, { name: 'Long', width, height })
+    assert.deepEqual(resolvePresentationSettings(g, page.id).device, device)
+  }
+  // A width no preset has stays fitted to the frame.
+  const g = createDocumentGraph()
+  const page = g.getPages()[0]
+  g.createNode('FRAME', page.id, { name: 'Odd', width: 500, height: 1400 })
+  assert.equal(resolvePresentationSettings(g, page.id).device.name, FIT_FRAME_PRESET)
+})

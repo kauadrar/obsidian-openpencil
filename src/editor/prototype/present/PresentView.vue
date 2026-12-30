@@ -50,6 +50,7 @@ import {
   resolveEffectiveOverflow,
   setSessionVariableMode,
 } from './runtime'
+import { projectSessionGraph } from './session-graph'
 import { EASING_CSS, effectiveAnimationType } from './transitions'
 import {
   registerPresentController,
@@ -141,9 +142,21 @@ function showNotice(text: string) {
   }, 3000)
 }
 
+// A string, so that scrolling (which also replaces `nav`) does not rebuild the view graph.
+const shownFrameIds = computed(() =>
+  [nav.value.currentFrameId, ...nav.value.overlays.map((o) => o.frameId)].join(' '),
+)
+
+/** The document as the session shows it: the document itself until a variable, mode or variant changes. */
+const viewGraph = computed(() => {
+  void graphRev.value
+  void sessionRev.value
+  return projectSessionGraph(props.editor.graph, shownFrameIds.value.split(' '), session)
+})
+
 const currentFrame = computed(() => {
   void graphRev.value
-  return props.editor.graph.getNode(nav.value.currentFrameId) ?? null
+  return viewGraph.value.getNode(nav.value.currentFrameId) ?? null
 })
 
 const viewport = computed(() => {
@@ -183,16 +196,17 @@ interface Hotspot {
 }
 
 function collectHotspots(frameId: string): Hotspot[] {
-  const frame = props.editor.graph.getNode(frameId)
+  const graph = viewGraph.value
+  const frame = graph.getNode(frameId)
   if (!frame) return []
-  const origin = props.editor.graph.getAbsolutePosition(frameId)
+  const origin = graph.getAbsolutePosition(frameId)
   const out: Hotspot[] = []
   const walk = (id: string) => {
-    const node = props.editor.graph.getNode(id)
+    const node = graph.getNode(id)
     if (!node || !node.visible) return
-    const list = readNodeInteractions(props.editor.graph, id)
+    const list = readNodeInteractions(graph, id)
     if (list.length > 0) {
-      const pos = props.editor.graph.getAbsolutePosition(id)
+      const pos = graph.getAbsolutePosition(id)
       out.push({
         nodeId: id,
         name: node.name,
@@ -211,7 +225,7 @@ function collectHotspots(frameId: string): Hotspot[] {
 
 const pins = computed(() => {
   void graphRev.value
-  return currentFrame.value ? pinnedChildren(props.editor.graph, currentFrame.value.id, viewport.value) : []
+  return currentFrame.value ? pinnedChildren(viewGraph.value, currentFrame.value.id, viewport.value) : []
 })
 
 const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value))
@@ -238,7 +252,7 @@ const hotspots = computed(() => {
   void sessionRev.value
   if (!currentFrame.value) return []
   return collectHotspots(currentFrame.value.id).map((spot) => {
-    const shift = nodeShift(props.editor.graph, pins.value, spot.nodeId, currentScrollOffset.value)
+    const shift = nodeShift(viewGraph.value, pins.value, spot.nodeId, currentScrollOffset.value)
     return { ...spot, x: spot.x + shift.x, y: spot.y + shift.y, pinned: shift.x !== 0 || shift.y !== 0 }
   })
 })
@@ -247,7 +261,7 @@ const hotspots = computed(() => {
 const pinBlockers = computed(() =>
   pins.value.flatMap((pin) => {
     const shift = pinShift(pin, currentScrollOffset.value)
-    const node = props.editor.graph.getNode(pin.nodeId)
+    const node = viewGraph.value.getNode(pin.nodeId)
     // Only a painted node covers anything; a bare container lets clicks through.
     const painted = node?.fills.some((fill) => fill.visible)
     if (!node || !painted || (shift.x === 0 && shift.y === 0)) return []
@@ -259,7 +273,7 @@ const currentOverflowDirection = computed(() => {
   void graphRev.value
   if (!currentFrame.value) return 'NONE'
   return resolveEffectiveOverflow(
-    readOverflowDirection(props.editor.graph, currentFrame.value.id),
+    readOverflowDirection(viewGraph.value, currentFrame.value.id),
     currentFrame.value.width,
     currentFrame.value.height,
     viewport.value.width,
@@ -316,8 +330,14 @@ async function exportFrameBytes(
   return bytes ?? null
 }
 
-function exportLayerBytes(frameId: string, exportScale: number, lifted: string[], only: string | null) {
-  return exportFrameBytes(frameId, exportScale, frameLayerGraph(props.editor.graph, frameId, lifted, only))
+function exportLayerBytes(
+  graph: typeof props.editor.graph,
+  frameId: string,
+  exportScale: number,
+  lifted: string[],
+  only: string | null,
+) {
+  return exportFrameBytes(frameId, exportScale, frameLayerGraph(graph, frameId, lifted, only))
 }
 
 function pngUrl(bytes: Uint8Array): string {
@@ -341,31 +361,43 @@ function setFrameParts(frameId: string, parts: FrameParts | undefined) {
   frameParts.value = next
 }
 
-async function renderFrameParts(frameId: string, exportScale: number) {
-  const pinned = pinnedChildren(props.editor.graph, frameId, viewport.value)
+async function renderFrameParts(graph: typeof props.editor.graph, frameId: string, exportScale: number) {
+  const pinned = pinnedChildren(graph, frameId, viewport.value)
   if (pinned.length === 0) return undefined
   const bases: Record<string, string> = {}
   for (const lifted of liftableSets(pinned)) {
-    const bytes = await exportLayerBytes(frameId, exportScale, lifted, null)
+    const bytes = await exportLayerBytes(graph, frameId, exportScale, lifted, null)
     if (bytes) bases[lifted.join(' ')] = pngUrl(bytes)
   }
   const pins: Record<string, string> = {}
   for (const { nodeId } of pinned) {
-    const bytes = await exportLayerBytes(frameId, exportScale, [], nodeId)
+    const bytes = await exportLayerBytes(graph, frameId, exportScale, [], nodeId)
     if (bytes) pins[nodeId] = pngUrl(bytes)
   }
   return { bases, pins }
 }
 
+// The newest render of each frame wins: an older one may show a session state that is gone.
+const renderSeq = new Map<string, number>()
+
 async function ensureFrameImage(frameId: string, force = false) {
   if (!force && frameImages.value[frameId]) return
-  const node = props.editor.graph.getNode(frameId)
-  if (!node) return
+  if (!props.editor.graph.getNode(frameId)) return
+  const seq = (renderSeq.get(frameId) ?? 0) + 1
+  renderSeq.set(frameId, seq)
+  const rev = sessionRev.value
   try {
+    const graph = projectSessionGraph(props.editor.graph, [frameId], session)
     const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1))
-    const bytes = await exportFrameBytes(frameId, dpr)
+    const bytes = await exportFrameBytes(frameId, dpr, graph)
     if (bytes) {
-      const parts = await renderFrameParts(frameId, dpr)
+      const parts = await renderFrameParts(graph, frameId, dpr)
+      if (renderSeq.get(frameId) !== seq || sessionRev.value !== rev) {
+        revokeParts(parts)
+        // Nothing newer is drawing this frame, so draw it again as the session is now.
+        if (renderSeq.get(frameId) === seq) void ensureFrameImage(frameId, true)
+        return
+      }
       const nextUrl = pngUrl(bytes)
       const prevUrl = frameImages.value[frameId]
       setFrameParts(frameId, parts)
@@ -378,6 +410,20 @@ async function ensureFrameImage(frameId: string, force = false) {
     console.error('[openpencil] present render failed', e)
   }
 }
+
+// A session change can repaint any frame: redraw the ones on screen and forget the rest.
+watch(sessionRev, () => {
+  const shown = new Set(shownFrameIds.value.split(' '))
+  const next = { ...frameImages.value }
+  for (const frameId of Object.keys(next)) {
+    if (shown.has(frameId)) continue
+    URL.revokeObjectURL(next[frameId])
+    delete next[frameId]
+    setFrameParts(frameId, undefined)
+  }
+  frameImages.value = next
+  for (const frameId of shown) void ensureFrameImage(frameId, true)
+})
 
 function flushLiveReload() {
   const touched = Array.from(dirtyNodeIds)
@@ -504,15 +550,14 @@ function executeAction(
       const scopeFrameId = act.scopeFrameId ?? nav.value.currentFrameId
       setSessionVariableMode(session, act.collectionId, act.modeId, scopeFrameId)
       sessionRev.value++
-      if (scopeFrameId) void ensureFrameImage(scopeFrameId, true)
     }
     return true
   }
   if (act.type === 'SET_VARIABLE') {
     if (act.variable) {
       session.variables[act.variable.variableId] = act.variable.value
+      session.assignedVariables.add(act.variable.variableId)
       sessionRev.value++
-      if (nav.value.currentFrameId) void ensureFrameImage(nav.value.currentFrameId, true)
     }
     return true
   }
@@ -520,7 +565,6 @@ function executeAction(
     if (act.componentId && sourceNodeId) {
       session.instanceOverrides.set(sourceNodeId, act.componentId)
       sessionRev.value++
-      if (nav.value.currentFrameId) void ensureFrameImage(nav.value.currentFrameId, true)
     }
     return true
   }
@@ -540,18 +584,18 @@ function executeAction(
   if (act.type === 'SCROLL_TO') {
     // Spec 64 §1: SCROLL_TO updates scroll offset only; never changes currentFrameId or nav stack.
     const frameId = nav.value.currentFrameId
-    const frameNode = props.editor.graph.getNode(frameId)
+    const frameNode = viewGraph.value.getNode(frameId)
     const overflow = frameNode
       ? resolveEffectiveOverflow(
-          readOverflowDirection(props.editor.graph, frameId),
+          readOverflowDirection(viewGraph.value, frameId),
           frameNode.width,
           frameNode.height,
           viewport.value.width,
           viewport.value.height,
         )
-      : readOverflowDirection(props.editor.graph, frameId)
+      : readOverflowDirection(viewGraph.value, frameId)
     const nextOffset = computeScrollToOffset(
-      props.editor.graph,
+      viewGraph.value,
       frameId,
       act.destinationId,
       viewport.value.width,
@@ -901,7 +945,8 @@ const controller: PresentController = {
     const outH = Math.max(1, Math.round(vp.height * appliedScale))
 
     try {
-      const frameBytes = await exportFrameBytes(frame.id, appliedScale)
+      const graph = viewGraph.value
+      const frameBytes = await exportFrameBytes(frame.id, appliedScale, graph)
       if (!frameBytes || frameBytes.byteLength === 0) {
         protoError('CAPTURE_FAILED', 'frame export produced no bytes')
       }
@@ -924,7 +969,7 @@ const controller: PresentController = {
       const scrollOff = nav.value.scroll[frame.id] ?? { x: 0, y: 0 }
       const drawX = Math.round((placement.x - scrollOff.x) * appliedScale)
       const drawY = Math.round((placement.y - scrollOff.y) * appliedScale)
-      const pinned = pinnedChildren(props.editor.graph, frame.id, vp)
+      const pinned = pinnedChildren(graph, frame.id, vp)
       const { split, lifted, layers } = frameLayers(pinned, scrollOff)
       if (!split) {
         ctx.drawImage(frameImg, drawX, drawY, drawW, drawH)
@@ -934,7 +979,7 @@ const controller: PresentController = {
         ctx.rect(drawX, drawY, drawW, drawH)
         ctx.clip()
         for (const layer of layers) {
-          const bytes = await exportLayerBytes(frame.id, appliedScale, lifted, layer.nodeId)
+          const bytes = await exportLayerBytes(graph, frame.id, appliedScale, lifted, layer.nodeId)
           if (!bytes) protoError('CAPTURE_FAILED', 'layer export produced no bytes')
           const img = await loadImageFromBytes(bytes)
           const x = drawX + Math.round(layer.x * appliedScale)
@@ -954,9 +999,9 @@ const controller: PresentController = {
           ctx.restore()
         }
         const topOv = nav.value.overlays[nav.value.overlays.length - 1]
-        const ovNode = props.editor.graph.getNode(topOv.frameId)
+        const ovNode = graph.getNode(topOv.frameId)
         if (ovNode && ovNode.width > 0 && ovNode.height > 0) {
-          const ovBytes = await exportFrameBytes(ovNode.id, appliedScale)
+          const ovBytes = await exportFrameBytes(ovNode.id, appliedScale, graph)
           if (ovBytes && ovBytes.byteLength > 0) {
             const ovImg = await loadImageFromBytes(ovBytes)
             const ow = ovNode.width * appliedScale

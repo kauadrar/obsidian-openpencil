@@ -14,6 +14,8 @@ export type VariablePrimitive = string | number | boolean
 
 export interface PresentSessionState {
   variables: Record<string, VariablePrimitive>
+  /** Variables SET_VARIABLE has written this session. */
+  assignedVariables: Set<string>
   /** Maps `${scopeFrameId}:${collectionId}` -> modeId (use '*' for global fallback). */
   scopedModes: Map<string, string>
   /** Maps instance nodeId -> overridden componentId for CHANGE_TO (session-only). */
@@ -39,6 +41,7 @@ export function createPresentSessionState(graph: SceneGraph): PresentSessionStat
   }
   return {
     variables,
+    assignedVariables: new Set(),
     scopedModes: new Map(),
     instanceOverrides: new Map(),
     firedScrollInteractions: new Set(),

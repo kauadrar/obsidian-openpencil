@@ -328,6 +328,8 @@ export function validateUrl(raw: unknown): string {
   return trimmed
 }
 
+const TRIGGER_FIELDS = new Set(['type', 'delayMs', 'key', 'scrollAxis', 'scrollThresholdPx'])
+
 export function validateTrigger(raw: unknown): PrototypeTrigger {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_TRIGGER', 'trigger must be an object with a type field')
@@ -342,6 +344,13 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
   }
   if (!TRIGGER_TYPES.has(type)) {
     protoError('BAD_TRIGGER', `unknown trigger type "${obj.type}"; expected one of: ${TRIGGER_LIST.join(', ')}`)
+  }
+  const unknown = Object.keys(obj).filter((field) => !TRIGGER_FIELDS.has(field))
+  if (unknown.length > 0) {
+    protoError(
+      'BAD_TRIGGER',
+      `unknown trigger field ${unknown.map((field) => `"${field}"`).join(', ')}; expected one of: ${[...TRIGGER_FIELDS].join(', ')}`,
+    )
   }
   const trigger: PrototypeTrigger = { type: type as TriggerType }
   if (type === 'AFTER_DELAY') {

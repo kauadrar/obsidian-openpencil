@@ -138,3 +138,39 @@ test('AC-64-06: prototype_audit is DOC_NOT_OPEN with a hint when closed; live an
     }
   }
 })
+
+test('a misspelled ON_SCROLL trigger field is refused, not dropped, on every route', async (t) => {
+  const { vault, bin } = pluginVault()
+  const graph = createDocumentGraph()
+  const page = graph.getPages()[0].id
+  graph.createNode('FRAME', page, { name: 'Start', width: 390, height: 844 })
+  graph.createNode('FRAME', page, { name: 'Next', x: 500, width: 390, height: 844 })
+  fs.writeFileSync(path.join(vault, 'a.fig'), await exportFigFile(graph, { documentName: 'a' }))
+
+  const check = async (tool) => {
+    const json = async (name, args) => JSON.parse((await tool(name, { ...d, ...args })).text)
+    const ids = Object.fromEntries((await json('find_nodes', {})).matches.map((m) => [m.name, m.id]))
+    const add = (trigger) => tool('prototype_add_interaction', {
+      ...d,
+      sourceNodeId: ids.Start,
+      trigger,
+      action: { type: 'NAVIGATE', destinationId: ids.Next },
+    })
+    const refused = await add({ type: 'ON_SCROLL', threshold: 100 })
+    assert.equal(refused.isError, true, refused.text)
+    assert.match(refused.text, /unknown trigger field \\?"threshold\\?".*scrollThresholdPx/)
+    const added = await add({ type: 'ON_SCROLL', scrollThresholdPx: 100 })
+    assert.notEqual(added.isError, true, added.text)
+    assert.match(added.text, /"scrollThresholdPx":\s*100/)
+  }
+
+  const server = await startLiveServer({ vault, activePath: 'a.fig', openTab: true, name: 'beta9-trigger' })
+  t.after(() => server.stop())
+  await check(server.tool)
+  if (!fs.existsSync(path.join(repo, 'bin', 'openpencil-mcp.mjs'))) return t.skip('run npm run build:stdio first')
+  // Prototype tools need Obsidian, so stdio reaches them through the running server.
+  const stdio = startBin(bin, server.port, ['--vault', vault])
+  t.after(() => stdio.stop())
+  await stdio.initialize()
+  await check(stdio.tool)
+})

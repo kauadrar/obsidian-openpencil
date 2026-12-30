@@ -43,7 +43,8 @@ const overflowDirectionPicklist = v.picklist([...OVERFLOW_DIRECTION_OPTIONS] as 
 const scrollBehaviorPicklist = v.picklist([...SCROLL_BEHAVIOR_OPTIONS] as [string, ...string[]])
 const propagateMatchByPicklist = v.picklist(['NAME', 'TYPE', 'name', 'type', 'nodeId'] as const)
 
-const triggerSchema = v.object({
+// Loose, so that validateTrigger sees a misspelled field and can refuse it instead of it being stripped.
+const triggerSchema = v.looseObject({
   type: triggerPicklist,
   delayMs: v.optional(v.number()),
   key: v.optional(v.string()),

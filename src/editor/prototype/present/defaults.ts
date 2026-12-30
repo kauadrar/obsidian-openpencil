@@ -77,6 +77,20 @@ export function matchDevicePreset(width: number, height: number): { name: string
   return null
 }
 
+/**
+ * A frame as wide as a preset and taller than it is a scrolling screen of that device. Fitting the
+ * viewport to the whole frame instead would leave nothing to scroll.
+ */
+function matchScrollingPreset(width: number, height: number): { name: string; width: number; height: number } | null {
+  for (const preset of DEVICE_PRESETS) {
+    if (typeof preset.width !== 'number' || typeof preset.height !== 'number') continue
+    if (Math.abs(width - preset.width) <= PRESET_TOLERANCE_PX && height > preset.height) {
+      return { name: preset.name, width: preset.width, height: preset.height }
+    }
+  }
+  return null
+}
+
 function inferDevice(candidates: readonly SceneNode[]): { name: string; width: number | null; height: number | null } {
   if (candidates.length === 0) {
     return { name: FIT_FRAME_PRESET, width: null, height: null }
@@ -102,7 +116,7 @@ function inferDevice(candidates: readonly SceneNode[]): { name: string; width: n
   }
   if (!best) return { name: FIT_FRAME_PRESET, width: null, height: null }
 
-  const match = matchDevicePreset(best.width, best.height)
+  const match = matchDevicePreset(best.width, best.height) ?? matchScrollingPreset(best.width, best.height)
   if (match) return match
   return { name: FIT_FRAME_PRESET, width: null, height: null }
 }
