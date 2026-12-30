@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { LIVE_ONLY_TOOLS, routeTool } from '../src/stdio/route.ts'
+import { PROTOTYPE_MCP_TOOLS } from '../src/editor/prototype/mcp/tools.ts'
 
 test('when the plugin answers, every call goes live', () => {
   assert.deepEqual(routeTool('get_node', true), { kind: 'live' })
@@ -28,5 +29,14 @@ test('the live-only list covers selection, viewport, switching, undo and eval', 
 test('document commands are not live-only: they work on the vault files with Obsidian closed', () => {
   for (const t of ['create_document', 'open_document', 'save_document', 'close_document', 'list_documents']) {
     assert.equal(LIVE_ONLY_TOOLS.has(t), false, t)
+  }
+})
+
+test('all 18 Spec 55 prototype_* tools are registered as live-only', () => {
+  assert.equal(PROTOTYPE_MCP_TOOLS.length, 18)
+  for (const tool of PROTOTYPE_MCP_TOOLS) {
+    assert.equal(LIVE_ONLY_TOOLS.has(tool.name), true, tool.name)
+    assert.deepEqual(routeTool(tool.name, true), { kind: 'live' }, tool.name)
+    assert.equal(routeTool(tool.name, false).kind, 'unavailable', tool.name)
   }
 })

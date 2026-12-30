@@ -3120,10 +3120,36 @@
   --op-agent-shimmer: rgba(255, 255, 255, 0.42);
 }
 .theme-light .op-shell {
-  --op-agent-accent: #7c3aed;
-  --op-agent-accent-light: rgba(124, 58, 237, 0.24);
-  --op-agent-inner-stroke: rgba(124, 58, 237, 0.28);
-  --op-agent-shimmer: rgba(255, 255, 255, 0.55);
+  --op-agent-accent: #6d28d9;
+  --op-agent-accent-light: rgba(124, 58, 237, 0.34);
+  --op-agent-inner-stroke: rgba(109, 40, 217, 0.42);
+  --op-agent-shimmer: rgba(124, 58, 237, 0.24);
+}
+.theme-light .op-shell .op-agent-outline {
+  box-shadow: 0 0 0 1px rgba(109, 40, 217, 0.18), 0 0 10px rgba(124, 58, 237, 0.24);
+}
+.theme-light .op-shell .op-agent-glow {
+  opacity: 0.26;
+  animation: op-agent-glow-breathe-light 2.4s ease-in-out infinite;
+}
+.theme-light .op-shell .op-agent-shimmer {
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 20%,
+    var(--op-agent-shimmer) 38%,
+    rgba(255, 255, 255, 0.85) 50%,
+    var(--op-agent-shimmer) 62%,
+    transparent 80%,
+    transparent 100%
+  );
+  opacity: 1;
+}
+.theme-light .op-shell .op-agent-sparkle {
+  background: #ffffff;
+  border: 1px solid rgba(109, 40, 217, 0.35);
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(109, 40, 217, 0.28);
 }
 
 .op-shell .op-agent-edit-layer {
@@ -3230,6 +3256,10 @@
 @keyframes op-agent-glow-breathe {
   0%, 100% { opacity: 0.12; }
   50% { opacity: 0.28; }
+}
+@keyframes op-agent-glow-breathe-light {
+  0%, 100% { opacity: 0.26; }
+  50% { opacity: 0.48; }
 }
 @keyframes op-agent-twinkle {
   0%, 100% { opacity: 0.4; transform: scale(0.6); }

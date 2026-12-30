@@ -10,6 +10,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
+import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
 
 /** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
@@ -61,11 +62,22 @@ async function main(): Promise<void> {
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
   // sendRPC, which routes it to the live plugin or to the file on disk.
+  const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
   registerTools(server, {
     policy: stdioPolicy(),
     mcpRoot: vaultRoot,
-    sendRPC: async (body) => routeRpc(routerDeps(vaultRoot), port, body),
+    sendRPC,
   })
+
+  // Spec 55 prototype_* tools share the same definitions as the HTTP endpoint and route to the live plugin.
+  const callDocTool = async (command: string, args: Record<string, unknown>) => {
+    const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
+    if (res.ok === false) {
+      return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+    }
+    return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+  }
+  registerPrototypeMcpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

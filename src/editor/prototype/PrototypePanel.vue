@@ -112,6 +112,24 @@ function removeFlow(id: string) {
     flows: pageData.value.flows.filter((f) => f.id !== id),
   }, 'Remove flow')
 }
+
+const customDeviceLabel = computed(() => {
+  const { width, height } = pageData.value.settings
+  return typeof width === 'number' && typeof height === 'number'
+    ? `Custom (${width}×${height})`
+    : 'Custom'
+})
+
+function setDevicePreset(value: string) {
+  if (value === 'Custom') return
+  savePageData({
+    ...pageData.value,
+    settings: {
+      devicePreset: value,
+      backgroundColor: pageData.value.settings.backgroundColor,
+    },
+  }, 'Change device preset')
+}
 </script>
 
 <template>
@@ -283,9 +301,10 @@ function removeFlow(id: string) {
           <span>Device</span>
           <select
             :value="pageData.settings.devicePreset"
-            @change="(e) => savePageData({ ...pageData, settings: { ...pageData.settings, devicePreset: (e.target as HTMLSelectElement).value } }, 'Change device preset')"
+            @change="(e) => setDevicePreset((e.target as HTMLSelectElement).value)"
           >
             <option v-for="d in DEVICE_PRESETS" :key="d.name" :value="d.name">{{ d.name }}</option>
+            <option v-if="pageData.settings.devicePreset === 'Custom'" value="Custom">{{ customDeviceLabel }}</option>
           </select>
         </label>
         <label class="op-proto-field">
