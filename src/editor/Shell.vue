@@ -21,7 +21,7 @@ import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
 import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
-import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
+import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
 import { createAppShortcuts } from './shortcuts'
@@ -63,6 +63,10 @@ const writeExport = inject(WRITE_EXPORT, null)
 const resolveDropFiles = inject(RESOLVE_DROP_FILES, null)
 const designName = props.fileName.replace(/\.[^.]+$/, '')
 provide(DESIGN_NAME, designName)
+function togglePreview(): void {}
+function isPreviewing(): boolean { return false }
+function openCommandPalette(): void {}
+provide(TOGGLE_PREVIEW, togglePreview)
 const { canvasMenu } = useMenuModel()
 const { commands: editorCommands, runCommand: runSdkCommand } = useEditorCommands()
 const typography = useTypography()
@@ -475,7 +479,7 @@ function placeFiles(files: File[], cx?: number, cy?: number): Promise<boolean> {
   return placeDroppedFiles(props.editor, files, center.x, center.y, notify)
 }
 
-defineExpose({ canRunCommand, runCommand, placeFiles })
+defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewing, openCommandPalette })
 </script>
 
 <template>

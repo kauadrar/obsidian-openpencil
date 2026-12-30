@@ -47,12 +47,13 @@ import ExportSection from './ExportSection.vue'
 import ShapeSection from './ShapeSection.vue'
 import TextExtrasSection from './TextExtrasSection.vue'
 import { cornerSmoothingToStored, showSmoothingRow } from './design-extras'
-import { SHOW_CONTEXT_MENU, toContextEntries } from './context'
+import { SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, toContextEntries } from './context'
 import { useMask } from '@open-pencil/vue/controls/mask'
 import { useSelectionCapabilities } from '@open-pencil/vue/editor/selection-capabilities'
 import { EYE_ICON, EYE_OFF_ICON, LAYER_ICONS, MASK_ICON } from './icons'
 
 const editor = useEditor()
+const togglePreview = inject(TOGGLE_PREVIEW, null)
 const { node, nodes, isMulti, merged, updateAllWithUndo } = useNodeProps()
 const fills = useEditorPropertyList('fills')
 const strokes = useEditorPropertyList('strokes')
@@ -425,6 +426,19 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
   <aside class="op-design">
     <div class="op-design-tabs">
       <span class="op-design-tab is-active">Design</span>
+      <button
+        v-if="togglePreview"
+        type="button"
+        class="op-preview-btn"
+        title="Preview (⌥⌘↵)"
+        aria-label="Preview"
+        @click="togglePreview()"
+      >
+        <svg class="op-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.5 2.75L13 8l-8.5 5.25V2.75z" />
+        </svg>
+        <span>Preview</span>
+      </button>
     </div>
 
     <!-- Frame tool with nothing drawn yet: the preset list only -->

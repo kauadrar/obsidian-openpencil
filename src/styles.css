@@ -2761,3 +2761,30 @@
 .op-shell .op-field-row select {
   min-width: 0;
 }
+
+/* Right header (spec 53) */
+.op-shell .op-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--op-text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.op-shell .op-preview-btn:hover {
+  background: var(--op-hover);
+  color: var(--op-text);
+}
+.op-shell .op-preview-btn:focus-visible {
+  outline: 2px solid var(--op-accent);
+  outline-offset: 1px;
+}

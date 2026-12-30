@@ -626,6 +626,45 @@ class DesignView extends FileView {
     return (EXTENSIONS as readonly string[]).includes(extension)
   }
 
+  onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source)
+    if (Platform.isMobile) return
+    const previewing = this.mounted?.isPreviewing() ?? false
+    const paletteHint = Platform.isMacOS ? '⌘K' : 'Ctrl+K'
+    const previewHint = Platform.isMacOS ? '⌥⌘↵' : 'Ctrl+Alt+Enter'
+    const saveHint = Platform.isMacOS ? '⌘S' : 'Ctrl+S'
+    menu.addSeparator()
+    menu.addItem((item) => {
+      item
+        .setTitle(menuTitle('Command palette…', paletteHint))
+        .setIcon('search')
+        .setDisabled(!this.mounted)
+        .onClick(() => this.mounted?.openCommandPalette())
+    })
+    menu.addItem((item) => {
+      item
+        .setTitle(menuTitle(previewing ? 'Leave preview' : 'Preview', previewHint))
+        .setIcon(previewing ? 'x' : 'play')
+        .setDisabled(!this.mounted)
+        .onClick(() => this.mounted?.togglePreview())
+    })
+    menu.addSeparator()
+    menu.addItem((item) => {
+      item
+        .setTitle(menuTitle('Save', saveHint))
+        .setIcon('save')
+        .setDisabled(!this.mounted?.canWrite)
+        .onClick(() => void this.save())
+    })
+    menu.addItem((item) => {
+      item
+        .setTitle('Variables…')
+        .setIcon('sliders-horizontal')
+        .setDisabled(!this.mounted)
+        .onClick(() => void this.openVariablesDialog())
+    })
+  }
+
   async onOpen() {
     this.registerEvent(
       this.app.workspace.on('active-leaf-change', (leaf) => this.mounted?.setActive(leaf === this.leaf)),
