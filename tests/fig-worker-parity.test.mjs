@@ -16,6 +16,8 @@ registerHooks({
 const read = await import('../node_modules/@open-pencil/core/dist/io/formats/fig/read.js')
 const { exportFigFile } = await import('@open-pencil/core/io/formats/fig')
 const { SceneGraph } = await import('@open-pencil/scene-graph')
+const { createConnector, layoutConnector } = await import('@open-pencil/scene-graph/connectors')
+const { createEditor } = await import('@open-pencil/core')
 
 // The SDK's parse worker, run in this thread: messages are cloned and transferred as a real worker's are.
 globalThis.self = { close() {} }
@@ -62,3 +64,33 @@ test('the worker reads the same layers, and a save from them writes the same fil
   assert.deepEqual(await resave(inWorker), await resave(onMain))
   assert.equal((await save(inWorker)).byteLength, (await save(onMain)).byteLength)
 })
+
+for (const kind of ['design', 'board']) {
+  test(`connectors in a ${kind} file are still connectors, joined, after save and reopen`, async () => {
+    const save = async (graph) => new Uint8Array(await exportFigFile(graph, { documentName: kind }))
+    const reopen = async (graph) => read.parseFigFile(await save(graph), { populate: 'all' })
+    const blank = new SceneGraph()
+    blank.documentKind = kind
+    for (let i = 0; i < 3; i++) blank.createNode('RECTANGLE', blank.getPages()[0].id, { name: `R${i}`, x: i * 220, width: 100, height: 80 })
+    // Drawn on an opened file, so the save patches it, as the editor's does.
+    const opened = await reopen(blank)
+    const page = opened.getPages()[0].id
+    const rects = opened.getChildren(page).map((node) => node.id)
+    const end = (nodeId) => ({ nodeId, magnet: 'AUTO', position: { x: 0, y: 0 } })
+    for (const [from, to] of [[0, 1], [1, 2]]) {
+      layoutConnector(opened, createConnector(opened, page, { start: end(rects[from]), end: end(rects[to]) }))
+    }
+
+    const again = await reopen(await reopen(opened))
+    const children = again.getChildren(again.getPages()[0].id)
+    const [a, b, c] = children.filter((node) => node.type === 'RECTANGLE').map((node) => node.id)
+    assert.deepEqual(
+      children.filter((node) => node.type === 'CONNECTOR').map((node) => [node.connectorStart.nodeId, node.connectorEnd.nodeId]),
+      [[a, b], [b, c]],
+    )
+    await createEditor({ graph: again }).arrangeNodes([a, b, c], { layout: 'flow', direction: 'TB' })
+    const at = [a, b, c].map((id) => again.getNode(id))
+    assert.equal(new Set(at.map((node) => node.x)).size, 1)
+    assert.ok(at[0].y < at[1].y && at[1].y < at[2].y)
+  })
+}
