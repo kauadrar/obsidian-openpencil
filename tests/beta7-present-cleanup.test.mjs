@@ -52,12 +52,15 @@ test('PresentView fills full .op-shell and hides sidebar, canvas, and DesignPane
   assert.match(css, /\.op-shell \.op-present-controls\s*\{[^}]*position:\s*absolute;[^}]*bottom:\s*max\(16px,\s*env\(safe-area-inset-bottom\)\);[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\);/)
   assert.match(css, /\.theme-light \.op-shell \.op-present-controls\s*\{/)
   assert.match(css, /@media \(max-width: 640px\)\s*\{[\s\S]*?\.op-shell \.op-present-controls\.is-hidden\s*\{\s*opacity:\s*1;/)
+  assert.match(css, /@media \(max-width: 640px\)\s*\{[\s\S]*?bottom:\s*max\(38px,\s*env\(safe-area-inset-bottom\)\);/)
   assert.match(css, /\.op-shell \.op-present-toast\s*\{/)
 })
 
 test('PresentView avoids tooltip overlap, shows subtle toast, and defaults backdrop to theme', () => {
   const present = readFileSync('src/editor/prototype/present/PresentView.vue', 'utf8')
   assert.match(present, /ref="rootEl"[\s\S]*?tabindex="-1"/)
+  assert.match(present, /aria-modal="true"/)
+  assert.doesNotMatch(present, /class="op-present-root"[\s\S]*?aria-label="Present"/)
   assert.match(present, /rootEl\.value\?\.focus\(\{ preventScroll: true \}\)/)
   assert.match(present, /data-tooltip-position="top"/)
   assert.match(present, /const backgroundColor = rawBg && rawBg\.toUpperCase\(\) !== '#FFFFFF' \? rawBg : undefined/)

@@ -395,7 +395,7 @@ onUnmounted(() => {
     class="op-present-root"
     :class="{ 'is-actual': zoomMode === 'actual', 'is-mobile': Boolean(mobile) }"
     role="dialog"
-    aria-label="Present"
+    aria-modal="true"
     :style="backgroundColor ? { backgroundColor } : undefined"
     @pointermove="wakeControls"
     @click="flashHotspots"

@@ -3256,6 +3256,7 @@
     opacity: 1;
   }
   .op-shell .op-present-controls {
+    bottom: max(38px, env(safe-area-inset-bottom));
     gap: 4px;
     padding: 6px;
   }
