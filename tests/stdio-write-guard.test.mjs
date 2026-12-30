@@ -51,8 +51,21 @@ for (const [name, ext, extra] of textTools) {
     const { written, byteLength } = json(reply)
     assert.equal(written, at('out', `${name}.${ext}`))
     assert.equal(fs.statSync(written).size, byteLength)
-    // Writing again replaces the file, and leaves no temp file behind.
-    assert.equal((await call(`out/${name}.${ext}`)).isError, false)
+    // Writing again needs `overwrite`, and leaves no temp file behind.
+    for (const target of [`out/${name}.${ext}`, written]) {
+      fs.writeFileSync(written, 'keep')
+      for (const overwrite of [undefined, false]) {
+        refused(await bin.tool(name, { document_id: 'screen.fig', path: target, overwrite, ...extra() }), 'PATH_EXISTS')
+      }
+      assert.equal(fs.readFileSync(written, 'utf8'), 'keep')
+      const replaced = await bin.tool(name, { document_id: 'screen.fig', path: target, overwrite: true, ...extra() })
+      assert.equal(replaced.isError, false, replaced.text)
+      assert.notEqual(fs.readFileSync(written, 'utf8'), 'keep')
+    }
+    // Without a path, `overwrite` changes nothing.
+    assert.equal((await bin.tool(name, { document_id: 'screen.fig', overwrite: true, ...extra() })).isError, false)
+    const listed = (await bin.call('tools/list', {})).result.tools.find((tool) => tool.name === name)
+    assert.equal(listed.inputSchema.properties.overwrite.type, 'boolean')
     assert.deepEqual(fs.readdirSync(at('out')).filter((f) => f.includes('.tmp-')), [])
   })
 
@@ -194,4 +207,33 @@ test('a --vault spelled through a link takes both spellings and still refuses pa
   } finally {
     aliased.stop()
   }
+})
+
+test('create_document follows a linked folder in the vault that leads outside it, and nothing else outside', async () => {
+  const folder = path.join(outside, 'cloud')
+  fs.mkdirSync(path.join(folder, '.GIT'), { recursive: true })
+  fs.mkdirSync(path.join(folder, '.obsidian'))
+  const stillLinked = link(folder, 'cloud')
+  const create = (target) => bin.tool('create_document', { path: target })
+  for (const [target, created] of [['cloud/new', 'new.fig'], [at('cloud', 'deep', 'two.fig'), 'deep/two.fig']]) {
+    const reply = await create(target)
+    assert.equal(reply.isError, false, reply.text)
+    assert.deepEqual(json(reply), { created: true })
+    assert.equal(fs.existsSync(path.join(folder, created)), true, target)
+  }
+  assert.equal((await bin.tool('create_page', { document_id: 'cloud/new.fig', name: 'Two' })).isError, false)
+  const again = await create('cloud/new.fig')
+  assert.equal(again.isError, true, again.text)
+  assert.match(json(again).error, /already exists/)
+
+  for (const dir of ['.GIT', '.obsidian']) {
+    refused(await create(`cloud/${dir}/no.fig`), 'PATH_OUTSIDE_EXPORT_ROOTS', path.join(folder, dir, 'no.fig'))
+  }
+  for (const target of [path.join(folder, 'no.fig'), '../no.fig', 'cloud/../../no.fig', '/etc/no.fig']) {
+    refused(await create(target), 'PATH_OUTSIDE_ALLOWED_ROOTS', path.join(folder, 'no.fig'))
+  }
+  // A link that leads nowhere is not a folder the user placed.
+  link(path.join(outside, 'gone'), 'nowhere')
+  refused(await create('nowhere/no.fig'), 'PATH_OUTSIDE_ALLOWED_ROOTS', path.join(outside, 'gone'))
+  stillLinked()
 })

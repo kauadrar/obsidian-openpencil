@@ -139,6 +139,16 @@ function patchUpdateNode(): void {
   ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
 }
 
+/** export_svg and get_jsx replace an existing file only when asked, as export_image does (Spec 69 R2). */
+function patchTextOutputOverwrite(): void {
+  for (const tool of ALL_TOOLS) {
+    if (tool.name !== 'export_svg' && tool.name !== 'get_jsx') continue
+    const { entries } = tool.input as v.StrictObjectSchema<v.ObjectEntries, undefined>
+    tool.input = v.strictObject({ ...entries, overwrite: v.optional(v.boolean()) }) as typeof tool.input
+    tool.inputExposure = { ...tool.inputExposure, overwrite: { ai: false, webmcp: false } }
+  }
+}
+
 /**
  * Installs all Spec 62 / Spec 68 plugin-side patches on `@open-pencil/core` tool executors.
  * Idempotent: safe to call from the editor bundle, live MCP server, and stdio bridge.
@@ -148,6 +158,7 @@ export function installSpec62ToolPatches(): void {
   patchQueryNodes()
   patchLint()
   patchUpdateNode()
+  patchTextOutputOverwrite()
   installSpec64NodeScrollPatches()
 }
 

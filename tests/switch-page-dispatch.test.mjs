@@ -148,7 +148,10 @@ test('export_svg and get_jsx with path while Obsidian runs name the two ways tha
     await stdio.initialize()
     for (const client of [server, stdio]) {
       for (const [tool, file, nodes] of [['export_svg', 'a.svg', { ids: ['0:3'] }], ['get_jsx', 'a.jsx', { id: '0:3' }]]) {
-        const out = await client.tool(tool, { document_id: ACTIVE, ...nodes, path: file })
+        // `overwrite` is in the schema of both servers, so a call that passes it gets the same answer.
+        const out = await client.tool(tool, { document_id: ACTIVE, ...nodes, path: file, overwrite: true })
+        const listed = (await client.call('tools/list', {})).result.tools.find((entry) => entry.name === tool)
+        assert.equal(listed.inputSchema.properties.overwrite.type, 'boolean')
         assert.equal(JSON.parse(out.text).code, 'PATH_WRITE_UNAVAILABLE', out.text)
         assert.match(out.text, /Omit path, or use the stdio MCP server with Obsidian closed\./)
         assert.ok(!fs.existsSync(path.join(vault, file)))

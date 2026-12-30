@@ -6,12 +6,15 @@ type Reply = { content?: Array<{ type: string; text?: string }>; isError?: boole
 type Callback = (...args: unknown[]) => Promise<Reply>
 
 const CODED_MESSAGE = /^([A-Z][A-Z0-9_]+):/
-// The SDK's size limit refusal (`resultTooLargeMessage`) has no code of its own.
+// The SDK's size limit refusal (`resultTooLargeMessage`) and its root check (`resolveSafePath`) have no code of their own.
 const TOO_LARGE_MESSAGE = / is too large \(\d+KB, limit \d+KB\)\./
+const OUTSIDE_ROOT_MESSAGE = /^Path is outside the allowed roots?(:|$)/
 
 function codeOf(message: unknown): string | undefined {
   if (typeof message !== 'string') return undefined
-  return CODED_MESSAGE.exec(message)?.[1] ?? (TOO_LARGE_MESSAGE.test(message) ? 'RESULT_TOO_LARGE' : undefined)
+  if (TOO_LARGE_MESSAGE.test(message)) return 'RESULT_TOO_LARGE'
+  if (OUTSIDE_ROOT_MESSAGE.test(message)) return 'PATH_OUTSIDE_ALLOWED_ROOTS'
+  return CODED_MESSAGE.exec(message)?.[1]
 }
 
 function parseObject(text: string): { error?: unknown; code?: unknown } | null {

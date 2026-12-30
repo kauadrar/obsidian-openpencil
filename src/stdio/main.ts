@@ -4,7 +4,7 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
-import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
+import { createDocumentFile, linkedOutsideVault, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { guardFileOutputs } from './file-outputs'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
@@ -188,6 +188,22 @@ async function main(): Promise<void> {
           return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
         },
       )
+    }
+    if (name === 'create_document') {
+      return (origWrapRegister as Function)(name, config, async (args: Record<string, unknown>, extra: unknown) => {
+        const linked = linkedOutsideVault(vaultRoot, args.path)
+        if (linked === null) return cb(args, extra)
+        const { agent_name: _an, ...rpcArgs } = args
+        // Errors are worded as the SDK words them.
+        const failed = (error: string) => ({ content: [{ type: 'text' as const, text: JSON.stringify({ error }) }], isError: true })
+        try {
+          const res = (await sendRPC({ command: 'create_document', args: { ...rpcArgs, path: linked } })) as { ok?: boolean; error?: string }
+          if (res.ok === false) return failed(res.error ?? 'Unknown error')
+          return { content: [{ type: 'text' as const, text: JSON.stringify({ created: true }) }] }
+        } catch (err) {
+          return failed(err instanceof Error ? err.message : String(err))
+        }
+      })
     }
     return (origWrapRegister as Function)(name, config, cb)
   }) as McpServer['registerTool']

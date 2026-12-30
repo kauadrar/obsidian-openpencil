@@ -69,6 +69,25 @@ export function documentWriteTarget(vaultRoot: string, file: string): string {
   return target
 }
 
+/**
+ * The path for a new document whose folder is a link inside the vault leading outside it, or null for any other path.
+ * The SDK's root check refuses those, so the caller sends them on itself; `documentWriteTarget` still guards the write.
+ */
+export function linkedOutsideVault(vaultRoot: string, name: unknown): string | null {
+  if (typeof name !== 'string' || !name.trim() || name.split(/[\\/]/).includes('..')) return null
+  let file: string
+  try {
+    file = vaultFile(vaultRoot, name)
+  } catch {
+    return null
+  }
+  // The nearest folder that is there; a link that leads nowhere does not count.
+  let dir = dirname(file)
+  while (!existsSync(dir)) dir = dirname(dir)
+  const root = realpathSync(vaultRoot)
+  return isInsideRoot(realpathSync(dir), root) ? null : join(root, relative(resolve(vaultRoot), file))
+}
+
 /** The design files under the vault, as paths relative to it, skipping Obsidian's own folder. */
 export function listDesignFiles(vaultRoot: string): string[] {
   const root = resolve(vaultRoot)
