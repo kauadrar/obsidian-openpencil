@@ -34,6 +34,14 @@ export function normalizeTargetPath(raw: string, vaultRoot?: string): string {
     .trim()
 }
 
+/** Tools whose `path` names the file to write, never the document (Spec 69). */
+const OUTPUT_PATH_TOOLS = new Set(['export_image', 'export_pdf', 'export_svg', 'get_jsx'])
+
+/** The arguments of `tool` that may name its target document. */
+export function targetArgs<T extends Record<string, unknown>>(tool: string, args: T): T {
+  return OUTPUT_PATH_TOOLS.has(tool) ? { ...args, path: undefined } : args
+}
+
 /**
  * Resolves `document_id`, `path`, and `page_id` from one or more argument bags.
  * If both `document_id` and `path` are provided and refer to different files after normalization,

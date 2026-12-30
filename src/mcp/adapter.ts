@@ -1,6 +1,6 @@
 import { mcpError } from './errors.ts'
 import type { SaveProof } from './save-proof.ts'
-import { buildTargetMetadata, resolveTarget, type TargetMetadata } from './target.ts'
+import { buildTargetMetadata, resolveTarget, targetArgs, type TargetMetadata } from './target.ts'
 import { filterRecentDocuments } from './page-target.ts'
 
 export type RPCSender = (body: Record<string, unknown>) => Promise<unknown>
@@ -223,7 +223,7 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         if (args.page_id !== undefined && toolArgs.page_id === undefined) {
           toolArgs.page_id = args.page_id
         }
-        const resolved = resolveTarget(toolArgs, {
+        const resolved = resolveTarget(targetArgs(toolName, toolArgs), {
           extraDocumentId: args.document_id,
           extraPath: args.path,
         })
@@ -239,7 +239,7 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         if (!command) {
           throw mcpError('INVALID_ARGUMENT', 'Missing MCP command')
         }
-        const resolved = resolveTarget(args)
+        const resolved = resolveTarget(targetArgs(command, args))
         const rawResult = await host.executeCoreTool(command, args, resolved.documentPath)
         result = attachTarget(
           rawResult,

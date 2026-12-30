@@ -8,7 +8,7 @@ import { RECENT_LIVE_WINDOW_MS } from './route.ts'
 import type { RecentFile } from './vault-files'
 import { isRetryableReadError, isRetryableWriteError, mcpError, parseMcpErrorCode } from '../mcp/errors.ts'
 import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
-import { resolveTarget } from '../mcp/target.ts'
+import { resolveTarget, targetArgs } from '../mcp/target.ts'
 import { filterRecentDocuments } from '../mcp/page-target.ts'
 
 // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
@@ -132,7 +132,7 @@ function unwrap(body: Record<string, unknown>): {
     const args = outer.page_id !== undefined && rawArgs.page_id === undefined
       ? { ...rawArgs, page_id: outer.page_id }
       : rawArgs
-    const resolved = resolveTarget(args, { extraDocumentId: outer.document_id, extraPath: outer.path })
+    const resolved = resolveTarget(targetArgs(String(outer.name ?? ''), args), { extraDocumentId: outer.document_id, extraPath: outer.path })
     return {
       command,
       tool: String(outer.name ?? ''),
@@ -141,7 +141,7 @@ function unwrap(body: Record<string, unknown>): {
       pageId: args.page_id ?? resolved.pageId,
     }
   }
-  const resolved = resolveTarget(outer)
+  const resolved = resolveTarget(targetArgs(command, outer))
   return { command, tool: command, args: outer, document: resolved.documentPath, pageId: outer.page_id ?? resolved.pageId }
 }
 

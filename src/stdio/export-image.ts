@@ -1,12 +1,21 @@
 // export_image wired to the headless renderer, shared by the editor's live executor and the stdio bridge (spec 35).
 // No Node imports, so the editor bundle can use it without loading the stdio path's font scanning.
 import type { FigmaAPI } from '@open-pencil/core/figma-api'
-import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
+import { exportBounds, headlessRenderNodes, rasterSize } from '@open-pencil/core/io/formats/raster'
 
 type Graph = Parameters<typeof headlessRenderNodes>[0]
 
+/**
+ * Pixel size at scale 1 of what an export of `ids` draws, overflow of unclipped frames included.
+ * Null when they draw nothing.
+ */
+export function renderedSize(graph: Graph, ids: string[]): { width: number; height: number } | null {
+  const bounds = exportBounds(graph, ids)
+  return bounds ? rasterSize(bounds, 1) : null
+}
+
 /** The page a node belongs to, found by walking up its parents; null when the id is unknown. */
-function pageOf(figma: FigmaAPI, id: string): string | null {
+export function pageOf(figma: FigmaAPI, id: string): string | null {
   let node = figma.getNodeById(id) as { id: string; type: string; parent?: unknown } | null
   while (node && node.type !== 'PAGE') node = (node.parent as typeof node) ?? null
   return node ? node.id : null

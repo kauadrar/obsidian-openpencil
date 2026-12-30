@@ -1,5 +1,6 @@
 // The Obsidian side: registers a view for .fig/.pen files and loads the ES-module editor bundle
 // (editor/editor.js) on first use, unpacking it from main.js into the plugin folder if needed.
+import type { BatchIo } from './export/batch'
 import {
   App,
   FileView,
@@ -617,6 +618,7 @@ export default class OpenPencilPlugin extends Plugin {
           documentName: file.basename,
           readLibraryFile: (libraryPath) => this.readLibraryFile(libraryPath),
           writeExportFile: (relPath, bytes, options) => this.writeExportFile(relPath, bytes, options),
+          batchIo: () => this.batchExportIo(),
         })
         if (result.updatedBytes) {
           if (findOpenView(normalized)) {
@@ -684,6 +686,20 @@ export default class OpenPencilPlugin extends Plugin {
       overwrite: options.overwrite,
       exportRoots: this.settings.exportRoots,
     })
+  }
+
+  /** The file system for `export_frames` and `verify_screens`, with the same allowed roots as stdio. Desktop only. */
+  async batchExportIo(): Promise<BatchIo | undefined> {
+    const vaultRoot = Platform.isDesktopApp ? vaultBase(this) : null
+    if (!vaultRoot) return undefined
+    const { createNodeBatchIo, resolveExportRoots } = await import('./stdio/export-paths')
+    return createNodeBatchIo(
+      resolveExportRoots(vaultRoot, {
+        configuredRoots: this.settings.exportRoots,
+        envRoot: process.env.OPENPENCIL_MCP_ROOT,
+        log: (line) => console.warn(line),
+      }),
+    )
   }
 
   /** Reads a vault-relative .fig library file for Spec 61 cross-file library tools. */
@@ -821,6 +837,7 @@ class DesignView extends FileView {
       documentName: this.file?.basename,
       readLibraryFile: (libraryPath) => this.plugin.readLibraryFile(libraryPath),
       writeExportFile: (relPath, bytes, options) => this.plugin.writeExportFile(relPath, bytes, options),
+      batchIo: () => this.plugin.batchExportIo(),
     })
     if (mutates) {
       if (txId) {

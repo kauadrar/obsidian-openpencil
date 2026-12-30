@@ -27,7 +27,9 @@ export type { ContextMenuEntry, Notify, PickImage, ResolveDropFiles, ShowContext
 import { createDefaultEditorState, createDocumentGraph, createEditor, type Editor, type Tool } from '@open-pencil/core'
 import { PAGE_DEFAULT_BACKGROUNDS } from '@open-pencil/core/constants'
 import { setPageBackgrounds, FigmaAPI } from '@open-pencil/core/figma-api'
-import { wireExportImage } from '../stdio/export-image.ts'
+import { renderedSize, wireExportImage } from '../stdio/export-image.ts'
+import { BATCH_TOOLS, isBatchCommand, type BatchEnv, type BatchIo, type BatchToolName } from '../export/batch.ts'
+import { ExportError } from '../export/error.ts'
 import { ALL_TOOLS, CODEGEN_PROMPT, toolStandardJSONSchema, type ToolDef } from '@open-pencil/core/tools'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { registerTools } from '../../node_modules/@open-pencil/mcp/src/tool/registration'
@@ -638,6 +640,19 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
     return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
   }
 
+  // Spec 70 R3: the batch export tools stdio registers, with the same schemas, over the live server.
+  for (const [name, tool] of Object.entries(BATCH_TOOLS)) {
+    mcpServer.registerTool(
+      name,
+      { description: tool.description, inputSchema: toolStandardJSONSchema(tool.schema) },
+      async (args: unknown) => {
+        const res = await callDocTool(name, args as Record<string, unknown>)
+        const out = JSON.parse(res.isError ? '{}' : (res.content[0] as { text: string }).text) as Record<string, unknown>
+        return typeof out.error === 'string' && typeof out.code === 'string' ? { ...res, isError: true } : res
+      },
+    )
+  }
+
   mcpServer.registerTool(
     'open_document',
     {
@@ -713,6 +728,25 @@ export type ExportFileWriter = (
 
 export interface EditorToolContext extends PrototypeMcpContext, ComponentMcpContext {
   writeExportFile?: ExportFileWriter
+  /** The desktop file system for `export_frames` and `verify_screens`; absent where the plugin cannot write. */
+  batchIo?: () => Promise<BatchIo | undefined>
+}
+
+/** `export_frames` and `verify_screens` over an already loaded document. A refusal comes back as `{ error, code }`. */
+async function runBatchCommand(
+  command: BatchToolName,
+  args: Record<string, unknown>,
+  loadDocument: BatchEnv['loadDocument'],
+  batchIo: EditorToolContext['batchIo'],
+): Promise<unknown> {
+  const io = await batchIo?.()
+  if (!io) return spec69Error('PATH_WRITE_UNAVAILABLE', 'Live plugin export_write handler is unavailable.')
+  try {
+    return await BATCH_TOOLS[command].run({ io, loadDocument, checkGlyphsFn: (graph, ids) => checkGlyphs(graph as SceneGraph, ids) }, args)
+  } catch (err) {
+    if (err instanceof ExportError) return err.toPayload()
+    throw err
+  }
 }
 
 const MIME_BY_EXPORT_FORMAT: Readonly<Record<'PNG' | 'JPG' | 'WEBP', string>> = {
@@ -784,25 +818,11 @@ async function runLiveExportImage(
     return spec69Error('NOTHING_TO_EXPORT', 'No visible content to export.')
   }
 
-  const bounds = nodes.reduce(
-    (acc, node) => {
-      const box = node.absoluteBoundingBox
-      return {
-        minX: Math.min(acc.minX, box.x),
-        minY: Math.min(acc.minY, box.y),
-        maxX: Math.max(acc.maxX, box.x + box.width),
-        maxY: Math.max(acc.maxY, box.y + box.height),
-      }
-    },
-    { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
-  )
-  const scaleResult = computeSpec69Scale(
-    bounds.maxX - bounds.minX,
-    bounds.maxY - bounds.minY,
-    args.scale,
-    args.maxEdge,
-    args.scale_policy,
-  )
+  const size = renderedSize(graph, ids)
+  if (!size) {
+    return spec69Error('NOTHING_TO_EXPORT', 'No visible content to export.')
+  }
+  const scaleResult = computeSpec69Scale(size.width, size.height, args.scale, args.maxEdge, args.scale_policy)
   if (!('actualScale' in scaleResult)) return scaleResult
 
   const glyphResult = await checkGlyphs(graph, ids)
@@ -953,6 +973,14 @@ export async function executeEditorTool(
     }
     if (command === 'get_selection') {
       return { output: selectionResponse([...editor.state.selectedIds]), mutates: false }
+    }
+    if (isBatchCommand(command)) {
+      const loadDocument = async () => {
+        const figma = new FigmaAPI(editor.graph)
+        applyTargetPage(editor.graph, figma, {}, { fallbackCurrentPageId: editor.state.currentPageId })
+        return { graph: editor.graph, figma }
+      }
+      return { output: await runBatchCommand(command, args, loadDocument, ctx?.batchIo), mutates: false }
     }
     if (command === 'switch_page') {
       const target = resolveSwitchPageTarget(editor.graph, args, ctx?.documentPath)
@@ -1154,13 +1182,14 @@ export async function executeHeadlessTool(
   extension: DesignExtension,
   command: string,
   args: Record<string, unknown>,
-  ctx?: ComponentMcpContext & { writeExportFile?: ExportFileWriter },
+  ctx?: ComponentMcpContext & Pick<EditorToolContext, 'writeExportFile' | 'batchIo'>,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const isTokenTool = isTokensMcpCommand(command)
   const isComponentTool = isComponentMcpCommand(command)
   const isSpec62 = isSpec62McpCommand(command) || isUnifiedPrimaryCommand(command)
   const tool = isTokenTool || isComponentTool || isSpec62 ? undefined : CORE_TOOLS_BY_NAME.get(command)
-  if (!isTokenTool && !isComponentTool && !isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isBatch = isBatchCommand(command)
+  if (!isTokenTool && !isComponentTool && !isSpec62 && !isBatch && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   installFontTool()
   installSpec62ToolPatches()
   let graph
@@ -1172,6 +1201,9 @@ export async function executeHeadlessTool(
   }
   const figma = new FigmaAPI(graph)
   wireExportImage(figma, graph)
+  if (isBatchCommand(command)) {
+    return { output: await runBatchCommand(command, args, async () => ({ graph, figma }), ctx?.batchIo) }
+  }
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   if (isTokenTool) {

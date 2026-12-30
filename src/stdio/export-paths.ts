@@ -1,32 +1,16 @@
 // Pure export path boundary, root validation, image header sizing, and batch filename utilities (Spec 63).
 // Designed to be testable on both 'darwin'/'linux' and 'win32' platforms without mutating global state.
 import { randomBytes } from 'node:crypto'
-import { lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path, { join } from 'node:path'
+import type { BatchIo } from '../export/batch.ts'
+import { ExportError } from '../export/error.ts'
 import { isForbiddenTopSegment } from '../export/spec69.ts'
 
+export { ExportError }
+
 export type ExportFormat = 'PNG' | 'JPG' | 'WEBP' | 'PDF' | 'SVG'
-
-export class ExportError extends Error {
-  code: string
-  details?: Record<string, unknown>
-
-  constructor(code: string, message: string, details?: Record<string, unknown>) {
-    super(message)
-    this.name = 'ExportError'
-    this.code = code
-    this.details = details
-  }
-
-  toPayload(): Record<string, unknown> {
-    return {
-      error: this.message,
-      code: this.code,
-      ...(this.details ?? {}),
-    }
-  }
-}
 
 export const FORMAT_EXTENSIONS: Readonly<Record<ExportFormat, readonly string[]>> = {
   PNG: ['.png'],
@@ -606,5 +590,24 @@ export function writeExportFile(targetPath: string, data: Uint8Array): void {
       // Best-effort cleanup of temp file.
     }
     throw err
+  }
+}
+
+/** The file system and naming rules the batch export tools write through, for stdio and the desktop plugin. */
+export function createNodeBatchIo(allowedRoots: readonly string[]): BatchIo {
+  return {
+    vaultRoot: allowedRoots[0],
+    resolvePath: (input, options) => resolveExportPath(input, allowedRoots, options),
+    join: (dir, name) => join(dir, name),
+    exists: (target) => existsSync(target),
+    isDirectory: (target) => statSync(target).isDirectory(),
+    mkdir: (dir) => void mkdirSync(dir, { recursive: true }),
+    readFile: (file) => readFileSync(file),
+    writeFile: (file, data) => writeFileSync(file, data),
+    writeExportFile,
+    readImageHeaderSize,
+    sanitizeFrameName,
+    formatFrameFilename,
+    dedupeFrameFilenames,
   }
 }
