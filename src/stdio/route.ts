@@ -48,6 +48,7 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'prototype_present_get_state',
   'prototype_present_tap',
   'prototype_present_screenshot',
+  'tokenize_selection',
 ])
 
 export type Route = { kind: 'live' } | { kind: 'disk' } | { kind: 'unavailable'; message: string }

@@ -14,6 +14,7 @@ import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
+import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
 import { liveReachable } from './bridge'
 import { routeTool } from './route'
@@ -74,6 +75,9 @@ function argValue(flag: string): string | undefined {
 /** Tools the stdio server offers: all of them, with eval only when OPENPENCIL_MCP_EVAL=1 (as the SDK's bridge does). */
 function stdioPolicy(): { disabledTools: string[]; allowEval: boolean; scope: 'document' } {
   const disabled = (process.env.OPENPENCIL_MCP_DISABLED_TOOLS ?? '').split(',').map((t) => t.trim()).filter(Boolean)
+  for (const name of ENHANCED_CORE_TOKEN_TOOLS) {
+    if (!disabled.includes(name)) disabled.push(name)
+  }
   return { disabledTools: disabled, allowEval: process.env.OPENPENCIL_MCP_EVAL === '1', scope: 'document' }
 }
 
@@ -125,6 +129,7 @@ async function main(): Promise<void> {
   }
   registerPrototypeMcpTools(server, callDocTool)
   registerTransactionMcpTools(server, callDocTool)
+  registerTokensMcpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)
