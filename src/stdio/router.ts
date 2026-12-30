@@ -1,13 +1,20 @@
-// The RPC router for the stdio bin. Document commands go to the running plugin when its endpoint answers, so the open
-// tabs are the ones that change; with Obsidian closed they work on the vault's files on disk. Core tools run on the
-// document the call names (live when Obsidian is open, else on disk, saved back when changed). The router takes its
-// dependencies as arguments, so it loads on its own and the test runner can exercise the whole flow without the bin.
+// The RPC router for the stdio bin (Spec 34 / Spec 57).
+// Document commands go to the running plugin when its endpoint answers, so the open tabs are the ones that change.
+// When the probe fails within 60 s of a successful live reply, the plugin is treated as busy (EDITOR_BUSY) and calls
+// NEVER fall back to disk — preventing silent disk writes under an open tab (F5) and false save_document success (F6).
 
 import type { Route } from './route-types'
+import { RECENT_LIVE_WINDOW_MS } from './route.ts'
 import type { RecentFile } from './vault-files'
+import { isRetryableReadError, isRetryableWriteError, mcpError } from '../mcp/errors.ts'
+import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
+import { resolveTarget } from '../mcp/target.ts'
 
 // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
 const PEN_CREATE_REFUSAL = 'OpenPencil cannot create .pen files yet. Create a .fig file instead.'
+
+/** Bounded backoff delays for retryable calls (Spec 57 R2.5). */
+export const DEFAULT_RETRY_DELAYS_MS = [200, 500, 1000, 2000]
 
 export interface VaultOps {
   listDesignFiles: () => string[]
@@ -20,14 +27,46 @@ export interface VaultOps {
 export interface RouterDeps {
   blankDocument: () => Promise<Uint8Array>
   liveReachable: (port: number) => Promise<boolean>
-  routeTool: (tool: string, live: boolean) => Route
+  routeTool: (tool: string, live: boolean, recentlyLive?: boolean) => Route
   callLive: (port: number, tool: string, args: unknown) => Promise<unknown>
   vault: VaultOps
   /** Runs one core tool on the bytes of a document. Returns the tool's output and any bytes it changed. */
   executeTool: (data: Uint8Array, ext: 'fig' | 'pen', tool: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>
+  /** Optional parser for save_document proof counts (nodeCount/pageCount). */
+  parseCounts?: (data: Uint8Array, ext: 'fig' | 'pen') => Promise<ParsedCounts>
+  /** Optional predicate identifying mutating tools so writes are never retried on TIMEOUT. */
+  isToolMutating?: (tool: string) => boolean
+  /** Optional monotonic/wall clock override for tests. */
+  now?: () => number
+  /** Optional liveness state tracker (shared across calls in the stdio process). */
+  liveness?: LiveStateTracker
+  /** Optional retry backoff schedule override for tests. */
+  retryDelaysMs?: readonly number[]
+  /** Optional sleep override for tests. */
+  sleep?: (ms: number) => Promise<void>
 }
 
-/** Document commands: live when Obsidian answers, else on disk. */
+export interface LiveStateTracker {
+  lastLiveAt: number | null
+  recordLive: (nowMs?: number) => void
+  isRecentlyLive: (nowMs?: number, windowMs?: number) => boolean
+}
+
+export function createLiveStateTracker(now: () => number = () => Date.now()): LiveStateTracker {
+  const tracker: LiveStateTracker = {
+    lastLiveAt: null,
+    recordLive(nowMs = now()) {
+      tracker.lastLiveAt = nowMs
+    },
+    isRecentlyLive(nowMs = now(), windowMs = RECENT_LIVE_WINDOW_MS) {
+      if (tracker.lastLiveAt === null) return false
+      return nowMs - tracker.lastLiveAt <= windowMs
+    },
+  }
+  return tracker
+}
+
+/** Document commands: live when Obsidian answers, else on disk (or EDITOR_BUSY when recently live). */
 export const DOCUMENT_FILE_COMMANDS: ReadonlySet<string> = new Set([
   'create_document',
   'open_document',
@@ -40,15 +79,31 @@ export const DOCUMENT_FILE_COMMANDS: ReadonlySet<string> = new Set([
 export const OPEN_CLOSED_MESSAGE =
   'Obsidian is not running, so no tab was opened. Calls that pass document_id still work on the file on disk.'
 
-/** Splits an RPC body into the tool, its arguments and the document it names. */
-function unwrap(body: Record<string, unknown>): { command: string; tool: string; args: Record<string, unknown>; document: unknown } {
+const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Splits an RPC body into the tool, its arguments and the resolved target (R4). */
+function unwrap(body: Record<string, unknown>): {
+  command: string
+  tool: string
+  args: Record<string, unknown>
+  document: unknown
+  pageId?: string
+} {
   const command = typeof body.command === 'string' ? body.command : ''
   const outer = (body.args ?? {}) as Record<string, unknown>
   if (command === 'tool') {
     const args = (outer.args ?? {}) as Record<string, unknown>
-    return { command, tool: String(outer.name ?? ''), args, document: outer.document_id ?? args.document_id ?? args.path }
+    const resolved = resolveTarget(args, { extraDocumentId: outer.document_id, extraPath: outer.path })
+    return {
+      command,
+      tool: String(outer.name ?? ''),
+      args,
+      document: resolved.documentPath,
+      pageId: resolved.pageId,
+    }
   }
-  return { command, tool: command, args: outer, document: outer.document_id ?? outer.path }
+  const resolved = resolveTarget(outer)
+  return { command, tool: command, args: outer, document: resolved.documentPath, pageId: resolved.pageId }
 }
 
 /**
@@ -67,17 +122,13 @@ export function appResult(mcp: unknown): unknown {
 }
 
 /**
- * The plain output of a core tool, from the plugin's MCP reply (spec 38). The plugin wraps each result as MCP content:
- * JSON text, or an image block for export_image. registerTools wraps the router's value once more, so this returns
- * the tool's own output, the same shape the disk path returns: an image as { mimeType, base64, byteLength }, other
- * results as their parsed JSON, and text that is not JSON as the text. An `isError` reply throws the plugin's message.
+ * The plain output of a core tool, from the plugin's MCP reply (spec 38).
  */
 export function coreOutput(mcp: unknown): unknown {
   const reply = (mcp ?? {}) as { isError?: boolean; content?: Array<{ type?: string; text?: string; data?: string; mimeType?: string }> }
   const blocks = Array.isArray(reply.content) ? reply.content : []
   if (blocks.length === 0) throw new Error('The plugin returned no result for this tool')
   if (reply.isError) throw new Error(pluginErrorText(blocks[0].text))
-  // registerTools sends one image block per result, so the first image is the output; a text block beside it is not sent.
   const image = blocks.find((b) => b.type === 'image' && typeof b.data === 'string')
   if (image) return { mimeType: image.mimeType, base64: image.data, byteLength: Buffer.byteLength(image.data as string, 'base64') }
   const text = blocks[0].text ?? ''
@@ -89,8 +140,7 @@ export function coreOutput(mcp: unknown): unknown {
 }
 
 /**
- * The core's failure convention: a tool that cannot do its job returns `{ error }` as its result (for example
- * export_image on an empty document), with no `isError` flag. That is a failure, so it throws like an `isError` reply.
+ * The core's failure convention: a tool that cannot do its job returns `{ error }` as its result, with no `isError` flag.
  */
 function failedOutput(output: unknown): unknown {
   if (output && typeof output === 'object' && !Array.isArray(output)) {
@@ -113,32 +163,74 @@ function pluginErrorText(text: string | undefined): string {
   return text
 }
 
-/** A document command, answered on disk (Obsidian is closed). */
-async function documentCommand(deps: RouterDeps, command: string, args: Record<string, unknown>): Promise<unknown> {
+/** Executes a live call with bounded retry/backoff (reads retry on EDITOR_NOT_MOUNTED/EDITOR_BUSY/TIMEOUT; writes never retry on TIMEOUT). */
+async function callLiveWithRetry(
+  deps: RouterDeps,
+  port: number,
+  tool: string,
+  args: unknown,
+  isWrite: boolean,
+  tracker: LiveStateTracker,
+  now: () => number,
+): Promise<unknown> {
+  const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
+  const sleep = deps.sleep ?? defaultSleep
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const reply = await deps.callLive(port, tool, args)
+      tracker.recordLive(now())
+      return reply
+    } catch (err) {
+      const canRetry = isWrite ? isRetryableWriteError(err) : isRetryableReadError(err)
+      if (!canRetry || attempt >= delays.length) throw err
+      await sleep(delays[attempt])
+    }
+  }
+}
+
+/** A document command, answered on disk (Obsidian is genuinely closed). */
+async function documentCommand(deps: RouterDeps, command: string, args: Record<string, unknown>, document: unknown): Promise<unknown> {
   const { vault } = deps
   switch (command) {
     case 'list_documents':
-      return { documents: vault.listDesignFiles().map((path) => ({ path, name: path.split('/').pop(), open: false, active: false, dirty: false })) }
+      return {
+        documents: vault.listDesignFiles().map((path) => ({
+          path,
+          name: path.split('/').pop(),
+          open: false,
+          active: false,
+          dirty: false,
+          mounted: false,
+          source: 'disk',
+        })),
+      }
     case 'list_recent_documents':
       return { files: vault.listRecentFiles() }
     case 'create_document': {
       const requested = String(args.path ?? args.name ?? args.file ?? '')
       if (requested.toLowerCase().endsWith('.pen')) throw new Error(PEN_CREATE_REFUSAL)
       const path = vault.createDocumentFile(requested, await deps.blankDocument())
-      return { path, name: path.split('/').pop(), open: false, active: false, dirty: false }
+      return { path, name: path.split('/').pop(), open: false, active: false, dirty: false, mounted: false, source: 'disk' }
     }
     case 'open_document': {
-      // No tab can open with Obsidian closed, so this never reports success. A missing file still says so by name.
-      vault.readDocumentFile(args.path ?? args.document_id ?? args.file)
+      vault.readDocumentFile(document ?? args.path ?? args.document_id ?? args.file)
       throw new Error(OPEN_CLOSED_MESSAGE)
     }
     case 'save_document': {
-      // Documents are saved as they change (a core tool writes the file back), so saving confirms the file is there.
-      const { file } = vault.readDocumentFile(args.path ?? args.document_id ?? args.file)
-      return { saved: true, path: file }
+      const target = document ?? args.path ?? args.document_id ?? args.file
+      const { file, data } = vault.readDocumentFile(target)
+      const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
+      const proof = await buildSaveProof({
+        path: typeof target === 'string' && target.trim() ? target.trim() : file,
+        source: 'disk',
+        data,
+        ext,
+        parseCounts: deps.parseCounts,
+      })
+      return proof
     }
     case 'close_document':
-      return { closed: true, path: String(args.path ?? args.document_id ?? '') }
+      return { closed: true, path: String(document ?? args.path ?? args.document_id ?? '') }
     default:
       throw new Error(`Unknown document command: ${command}`)
   }
@@ -147,21 +239,57 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
 /** One RPC from the tool layer. */
 export async function routeRpc(deps: RouterDeps, port: number, body: Record<string, unknown>): Promise<unknown> {
   const { command, tool, args, document } = unwrap(body)
-  const live = await deps.liveReachable(port)
+  const now = deps.now ?? (() => Date.now())
+  const tracker = deps.liveness ?? createLiveStateTracker(now)
 
-  if (command !== 'tool' && DOCUMENT_FILE_COMMANDS.has(command)) {
-    if (live) return { ok: true, result: appResult(await deps.callLive(port, command, args)) }
-    return { ok: true, result: await documentCommand(deps, command, args) }
+  let live = await deps.liveReachable(port)
+  if (live) {
+    tracker.recordLive(now())
+  }
+  const recentlyLive = !live && tracker.isRecentlyLive(now())
+
+  // If the probe failed but we had live contact within the last 60 s (Spec 57 R9.1),
+  // retry the probe with bounded backoff before refusing with EDITOR_BUSY.
+  // Never fall back to disk under an open tab (fixes F5 and F6).
+  if (recentlyLive) {
+    const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
+    const sleep = deps.sleep ?? defaultSleep
+    for (const delay of delays) {
+      await sleep(delay)
+      if (await deps.liveReachable(port)) {
+        live = true
+        tracker.recordLive(now())
+        break
+      }
+    }
+    if (!live) {
+      throw mcpError(
+        'EDITOR_BUSY',
+        `Obsidian plugin did not respond in time for "${tool}". Refusing disk fallback while Obsidian was recently active.`,
+        { retryable: true, mayHaveApplied: false },
+      )
+    }
   }
 
-  const route = deps.routeTool(tool, live)
+  if (command !== 'tool' && DOCUMENT_FILE_COMMANDS.has(command)) {
+    const isWrite = command === 'create_document' || command === 'save_document' || command === 'close_document'
+    if (live) {
+      const reply = await callLiveWithRetry(deps, port, command, args, isWrite, tracker, now)
+      return { ok: true, result: appResult(reply) }
+    }
+    return { ok: true, result: await documentCommand(deps, command, args, document) }
+  }
+
+  const route = deps.routeTool(tool, live, recentlyLive)
   if (route.kind === 'live') {
     const liveArgs = command === 'tool' && document !== undefined ? { ...args, document_id: document } : args
-    return { ok: true, result: failedOutput(coreOutput(await deps.callLive(port, tool, liveArgs))) }
+    const isWrite = deps.isToolMutating ? deps.isToolMutating(tool) : false
+    const reply = await callLiveWithRetry(deps, port, tool, liveArgs, isWrite, tracker, now)
+    return { ok: true, result: failedOutput(coreOutput(reply)) }
   }
   if (route.kind === 'unavailable') throw new Error(route.message)
 
-  // A core tool on disk: run it on the document it names, and save the file when the tool changed it.
+  // A core tool on disk (Obsidian genuinely closed): run it on the document it names, and save when changed.
   const { file, data } = deps.vault.readDocumentFile(document)
   const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
   const result = await deps.executeTool(data, ext, tool, args)

@@ -1,17 +1,49 @@
-// The stdio MCP entry point (spec 34). Clients launch it with command and args. It lists the OpenPencil tools,
-// routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends an
-// auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
-import { join } from 'node:path'
+// The stdio MCP entry point (spec 34 / spec 57). Clients launch it with command and args. It lists the OpenPencil
+// tools, routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends
+// an auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
 import { configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
+import { ALL_TOOLS } from '@open-pencil/core/tools'
+import { parseFigFile } from '@open-pencil/core/io/formats/fig'
+import { penFormat } from '@open-pencil/core/io'
 import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
+import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { executeHeadlessTool } from './headless'
+import { liveReachable } from './bridge'
+import { routeTool } from './route'
+import { createLiveStateTracker, routeRpc, type RouterDeps } from './router'
+import { callLive } from './session'
+
+const MUTATING_TOOLS = new Set(ALL_TOOLS.filter((t) => t.mutates).map((t) => t.name))
+const liveness = createLiveStateTracker()
+
+async function parseCounts(data: Uint8Array, ext: 'fig' | 'pen'): Promise<{ nodeCount: number; pageCount: number }> {
+  let graph
+  if (ext === 'fig') {
+    graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+  } else {
+    if (!penFormat.readDocument) throw new Error('OpenPencil cannot read .pen files.')
+    graph = (await penFormat.readDocument({ data })).graph
+  }
+  const pages = graph.getPages()
+  let nodeCount = 0
+  for (const page of pages) {
+    const stack = [...graph.getChildren(page.id).map((n) => n.id)]
+    while (stack.length > 0) {
+      const id = stack.pop()!
+      nodeCount += 1
+      const node = graph.getNode(id)
+      if (node) stack.push(...node.childIds)
+    }
+  }
+  return { nodeCount, pageCount: pages.length }
+}
 
 /** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
 function routerDeps(vaultRoot: string): RouterDeps {
@@ -19,6 +51,9 @@ function routerDeps(vaultRoot: string): RouterDeps {
     liveReachable,
     routeTool,
     callLive,
+    liveness,
+    isToolMutating: (tool) => MUTATING_TOOLS.has(tool),
+    parseCounts,
     vault: {
       listDesignFiles: () => listDesignFiles(vaultRoot),
       listRecentFiles: () => listRecentDesignFiles(vaultRoot),
@@ -30,11 +65,6 @@ function routerDeps(vaultRoot: string): RouterDeps {
     blankDocument: blankFigBytes,
   }
 }
-
-import { liveReachable } from './bridge'
-import { routeTool } from './route'
-import { routeRpc, type RouterDeps } from './router'
-import { callLive } from './session'
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag)
@@ -69,15 +99,23 @@ async function main(): Promise<void> {
     sendRPC,
   })
 
-  // Spec 55 prototype_* tools share the same definitions as the HTTP endpoint and route to the live plugin.
+  // Spec 55 prototype_* tools and Spec 57 transaction tools share definitions with the HTTP endpoint.
   const callDocTool = async (command: string, args: Record<string, unknown>) => {
-    const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
-    if (res.ok === false) {
-      return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+    try {
+      const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
+      if (res.ok === false) {
+        return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+      }
+      return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+    } catch (err) {
+      return {
+        content: [{ type: 'text' as const, text: err instanceof Error ? err.message : String(err) }],
+        isError: true,
+      }
     }
-    return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
   }
   registerPrototypeMcpTools(server, callDocTool)
+  registerTransactionMcpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)
@@ -85,9 +123,7 @@ async function main(): Promise<void> {
 }
 
 /**
- * Runs the client's requests one at a time, in the order they arrive. A client may send a create and a shape before the
- * create's reply, and the SDK can start the shape first; the shape must find the file the create made. Each request
- * waits until its reply is sent. Notifications do not wait.
+ * Runs the client's requests one at a time, in the order they arrive.
  */
 function runRequestsInOrder(transport: StdioServerTransport): void {
   type Msg = { id?: string | number; method?: string }

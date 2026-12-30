@@ -29,13 +29,17 @@ import { readEditorFiles } from './android/editor-files'
 import { withTimeout } from './timeout'
 import { buildClientConfig } from './mcp/client-config'
 import { toVaultPath } from './mcp/vault-path'
-import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile } from './mcp/adapter'
+import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRecentFile, type UndoRedoResult } from './mcp/adapter'
+import { mcpError } from './mcp/errors'
+import { buildSaveProof } from './mcp/save-proof'
+import { TransactionManager } from './mcp/transaction'
 import type { McpServerController, McpServerStatus } from './mcp/server'
 import type { HostFontCatalog } from './host-fonts'
 
 export const VIEW_TYPE = 'openpencil-design'
 const EXTENSIONS = ['fig', 'pen'] as const
 const MOUNT_TIMEOUT_MS = 20000
+const MCP_MOUNT_WAIT_MS = 5000
 const AUTOSAVE_MS = 1500
 
 export default class OpenPencilPlugin extends Plugin {
@@ -44,6 +48,20 @@ export default class OpenPencilPlugin extends Plugin {
   private editorBlobs: LoadedEditor | null = null
   private embedManager: DesignEmbedManager | null = null
   private mcpServer: McpServerController | null = null
+  readonly transactions = new TransactionManager({
+    onAutoExpire: (record) => {
+      const leaf = this.app.workspace
+        .getLeavesOfType(VIEW_TYPE)
+        .find((l) => l.view instanceof DesignView && l.view.file?.path === record.documentPath)
+      const view = leaf?.view instanceof DesignView ? leaf.view : undefined
+      if (view) {
+        view.setTransactionHeld(false)
+        for (let i = 0; i < record.steps; i++) {
+          if (view.canRunCommand('edit.undo')) view.runCommand('edit.undo')
+        }
+      }
+    },
+  })
   settings: OpenPencilSettings = { ...DEFAULT_SETTINGS }
 
   async onload() {
@@ -281,6 +299,7 @@ export default class OpenPencilPlugin extends Plugin {
     return {
       listDocuments: (): McpDocumentSummary[] => {
         const activeView = this.app.workspace.getActiveViewOfType(DesignView)
+        const windowFocused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true
         const openByPath = new Map<string, DesignView>()
         for (const view of getOpenViews()) {
           if (view.file) openByPath.set(view.file.path, view)
@@ -294,8 +313,11 @@ export default class OpenPencilPlugin extends Plugin {
               path: file.path,
               name: file.name,
               open: Boolean(view),
-              active: Boolean(view && activeView === view),
+              active: Boolean(windowFocused && view && activeView === view),
               dirty: view?.isDirty() ?? false,
+              mounted: Boolean(view?.isMounted()),
+              source: 'live' as const,
+              window_focused: windowFocused,
             }
           })
       },
@@ -303,7 +325,7 @@ export default class OpenPencilPlugin extends Plugin {
         const normalized = normalizePath(toVaultPath(vaultBase(this), path))
         const file = this.app.vault.getAbstractFileByPath(normalized)
         if (!(file instanceof TFile)) {
-          throw new Error(`Design file not found: ${normalized}`)
+          throw mcpError('INVALID_ARGUMENT', `Design file not found: ${normalized}`)
         }
         // A file already in a tab is activated, not opened a second time. Another tab keeps its unsaved changes.
         let leaf = this.app.workspace
@@ -314,9 +336,18 @@ export default class OpenPencilPlugin extends Plugin {
           await leaf.openFile(file)
         }
         this.app.workspace.setActiveLeaf(leaf, { focus: true })
-        const active = this.app.workspace.getActiveViewOfType(DesignView)?.file?.path === normalized
         const view = leaf.view instanceof DesignView ? leaf.view : undefined
-        return { path: file.path, name: file.name, open: true, active, dirty: view?.isDirty() ?? false }
+        const mounted = view ? await view.waitForMount(MCP_MOUNT_WAIT_MS) : false
+        const active = this.app.workspace.getActiveViewOfType(DesignView)?.file?.path === normalized
+        return {
+          path: file.path,
+          name: file.name,
+          open: true,
+          active,
+          dirty: view?.isDirty() ?? false,
+          mounted,
+          source: 'live',
+        }
       },
       closeDocument: async (path: string, unsaved = 'error'): Promise<void> => {
         const normalized = normalizePath(path)
@@ -367,16 +398,47 @@ export default class OpenPencilPlugin extends Plugin {
         await leaf.openFile(file)
         return { path: file.path, name: file.name, open: true, active: true, dirty: false }
       },
-      saveDocument: async (path: string): Promise<void> => {
-        const view = findOpenView(path)
+      saveDocument: async (path: string) => {
+        const normalized = normalizePath(toVaultPath(vaultBase(this), path))
+        if (this.transactions.hasActiveTransaction(normalized)) {
+          const activeTx = this.transactions.getActiveForDocument(normalized)
+          throw mcpError(
+            'TRANSACTION_ACTIVE',
+            `cannot save "${normalized}" while transaction "${activeTx?.id ?? ''}" is active; commit or rollback first`,
+          )
+        }
+        const view = findOpenView(normalized)
         if (view) {
-          await view.save()
-          return
+          await view.saveForMcp()
+          const file = this.app.vault.getAbstractFileByPath(normalized)
+          if (!(file instanceof TFile)) {
+            throw mcpError('SAVE_FAILED', `Design file not found after save: ${normalized}`)
+          }
+          const readBack = new Uint8Array(await this.app.vault.readBinary(file))
+          const ext = file.extension.toLowerCase() === 'pen' ? 'pen' : 'fig'
+          const mod = await this.loadEditor()
+          return await buildSaveProof({
+            path: file.path,
+            source: 'live',
+            data: readBack,
+            ext,
+            parseCounts: (bytes, extension) => mod.parseDesignCounts(bytes, extension),
+          })
         }
-        const normalized = normalizePath(path)
-        if (!this.app.vault.getAbstractFileByPath(normalized)) {
-          throw new Error(`Design file not found: ${normalized}`)
+        const file = this.app.vault.getAbstractFileByPath(normalized)
+        if (!(file instanceof TFile)) {
+          throw mcpError('INVALID_ARGUMENT', `Design file not found: ${normalized}`)
         }
+        const readBack = new Uint8Array(await this.app.vault.readBinary(file))
+        const ext = file.extension.toLowerCase() === 'pen' ? 'pen' : 'fig'
+        const mod = await this.loadEditor()
+        return await buildSaveProof({
+          path: file.path,
+          source: 'disk',
+          data: readBack,
+          ext,
+          parseCounts: (bytes, extension) => mod.parseDesignCounts(bytes, extension),
+        })
       },
       listRecentDocuments: (): McpRecentFile[] => {
         // Obsidian's own recent list (its order is taken as newest first). Hidden folders and missing files are dropped.
@@ -393,23 +455,79 @@ export default class OpenPencilPlugin extends Plugin {
         }
         return out
       },
-      undo: async (path?: string): Promise<boolean> => {
+      undo: async (path?: string): Promise<UndoRedoResult> => {
         const view = path ? findOpenView(path) : this.app.workspace.getActiveViewOfType(DesignView)
         if (!view) {
-          throw new Error('Document is not open; undo/redo only works in open tabs')
+          throw mcpError('DOC_NOT_OPEN', 'Document is not open; undo/redo only works in open tabs')
         }
-        if (!view.canRunCommand('edit.undo')) return false
+        if (!view.isMounted()) {
+          return { ok: false, reason: 'NOT_MOUNTED', documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
+        }
+        if (!view.canRunCommand('edit.undo')) {
+          return { ok: false, reason: 'NOTHING_TO_UNDO', documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
+        }
         view.runCommand('edit.undo')
-        return true
+        return { ok: true, documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
       },
-      redo: async (path?: string): Promise<boolean> => {
+      redo: async (path?: string): Promise<UndoRedoResult> => {
         const view = path ? findOpenView(path) : this.app.workspace.getActiveViewOfType(DesignView)
         if (!view) {
-          throw new Error('Document is not open; undo/redo only works in open tabs')
+          throw mcpError('DOC_NOT_OPEN', 'Document is not open; undo/redo only works in open tabs')
         }
-        if (!view.canRunCommand('edit.redo')) return false
+        if (!view.isMounted()) {
+          return { ok: false, reason: 'NOT_MOUNTED', documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
+        }
+        if (!view.canRunCommand('edit.redo')) {
+          return { ok: false, reason: 'NOTHING_TO_UNDO', documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
+        }
         view.runCommand('edit.redo')
-        return true
+        return { ok: true, documentId: view.file?.path ?? null, source: path ? 'named' : 'active_tab' }
+      },
+      beginTransaction: async (path?: string, name?: unknown, pageId?: string) => {
+        if (Platform.isMobile) {
+          throw mcpError('READ_ONLY', 'transactions are not supported on mobile')
+        }
+        const view = path ? findOpenView(path) : this.app.workspace.getActiveViewOfType(DesignView)
+        if (!view || !view.file) {
+          throw mcpError('DOC_NOT_OPEN', 'Document must be open in an OpenPencil tab to begin a transaction')
+        }
+        const started = this.transactions.begin(view.file.path, name, pageId ?? null)
+        view.setTransactionHeld(true)
+        return started
+      },
+      commitTransaction: async (transactionId: unknown) => {
+        if (Platform.isMobile) {
+          throw mcpError('READ_ONLY', 'transactions are not supported on mobile')
+        }
+        const committed = this.transactions.commit(transactionId)
+        const view = findOpenView(committed.documentPath)
+        if (view) {
+          view.setTransactionHeld(false)
+          if (view.isDirty()) await view.saveForMcp()
+        }
+        return {
+          committed: committed.committed,
+          transaction_id: committed.transaction_id,
+          steps: committed.steps,
+        }
+      },
+      rollbackTransaction: async (transactionId: unknown) => {
+        if (Platform.isMobile) {
+          throw mcpError('READ_ONLY', 'transactions are not supported on mobile')
+        }
+        const rolled = this.transactions.rollback(transactionId)
+        const view = findOpenView(rolled.documentPath)
+        if (view) {
+          view.setTransactionHeld(false)
+          for (let i = 0; i < rolled.steps; i++) {
+            if (view.canRunCommand('edit.undo')) view.runCommand('edit.undo')
+          }
+        }
+        return {
+          rolled_back: rolled.rolled_back,
+          transaction_id: rolled.transaction_id,
+          steps: rolled.steps,
+        }
       },
       getSettings: (): Record<string, unknown> => ({
         snapToGeometry: this.settings.snapToGeometry,
@@ -441,17 +559,17 @@ export default class OpenPencilPlugin extends Plugin {
         }
         if (!documentPath) {
           if (command.startsWith('prototype_')) {
-            throw new Error(`DOC_NOT_OPEN: document must be open in an OpenPencil tab to run "${command}"`)
+            throw mcpError('DOC_NOT_OPEN', `document must be open in an OpenPencil tab to run "${command}"`)
           }
-          throw new Error('No active design document. Pass document_id/path or open a .fig/.pen file.')
+          throw mcpError('INVALID_ARGUMENT', 'no document named and no active tab')
         }
         const normalized = normalizePath(documentPath)
         if (command.startsWith('prototype_')) {
-          throw new Error(`DOC_NOT_OPEN: "${normalized}" must be open in an OpenPencil tab to run "${command}"`)
+          throw mcpError('DOC_NOT_OPEN', `"${normalized}" must be open in an OpenPencil tab to run "${command}"`)
         }
         const file = this.app.vault.getAbstractFileByPath(normalized)
         if (!(file instanceof TFile)) {
-          throw new Error(`Design file not found: ${normalized}`)
+          throw mcpError('INVALID_ARGUMENT', `Design file not found: ${normalized}`)
         }
         const mod = await this.loadEditor()
         const raw = new Uint8Array(await this.app.vault.readBinary(file))
@@ -499,12 +617,46 @@ export default class OpenPencilPlugin extends Plugin {
 
 class DesignView extends FileView {
   private mounted: EditorModule.MountedEditor | null = null
+  private mountingPromise: Promise<void> | null = null
+  private transactionHeld = false
   private host: HTMLElement | null = null
   private dirty = false
   private saving: Promise<void> | null = null
   private saveTimer: number | null = null
   /** The last bytes we wrote, so our own modify event does not reload the editor. */
   private lastWritten: number | null = null
+
+  isMounted(): boolean {
+    return this.mounted !== null
+  }
+
+  setTransactionHeld(held: boolean): void {
+    this.transactionHeld = held
+    if (held && this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+  }
+
+  async waitForMount(timeoutMs = MCP_MOUNT_WAIT_MS): Promise<boolean> {
+    if (this.mounted) return true
+    const leaf = this.leaf as WorkspaceLeaf & { isDeferred?: boolean; loadIfDeferred?: () => Promise<void> }
+    if (!this.mountingPromise && leaf.isDeferred && typeof leaf.loadIfDeferred === 'function') {
+      try {
+        await withTimeout(leaf.loadIfDeferred(), timeoutMs, 'EDITOR_NOT_MOUNTED: deferred tab did not load in time')
+      } catch {
+        return this.mounted !== null
+      }
+    }
+    if (this.mountingPromise) {
+      try {
+        await withTimeout(this.mountingPromise, timeoutMs, 'EDITOR_NOT_MOUNTED: editor did not mount in time')
+      } catch {
+        return this.mounted !== null
+      }
+    }
+    return this.mounted !== null
+  }
 
   constructor(leaf: WorkspaceLeaf, private plugin: OpenPencilPlugin) {
     super(leaf)
@@ -561,8 +713,12 @@ class DesignView extends FileView {
 
   async executeMcpTool(command: string, args: Record<string, unknown>): Promise<unknown> {
     if (!this.mounted) {
-      throw new Error('Editor is not mounted yet')
+      const ready = await this.waitForMount(MCP_MOUNT_WAIT_MS)
+      if (!ready || !this.mounted) {
+        throw mcpError('EDITOR_NOT_MOUNTED', `editor for "${this.file?.path ?? 'document'}" did not finish mounting within ${MCP_MOUNT_WAIT_MS / 1000} s`)
+      }
     }
+    const txId = typeof args.transaction_id === 'string' && args.transaction_id.trim() ? args.transaction_id.trim() : undefined
     const mod = await this.plugin.loadEditor()
     const { output, mutates } = await mod.executeEditorTool(this.mounted.editor, command, args, {
       readOnly: !this.mounted.canWrite,
@@ -570,6 +726,9 @@ class DesignView extends FileView {
       documentPath: this.file?.path,
     })
     if (mutates) {
+      if (txId) {
+        this.plugin.transactions.recordStep(txId)
+      }
       this.markDirty()
     }
     return output
@@ -701,52 +860,61 @@ class DesignView extends FileView {
     this.host = host
     const loading = host.createDiv({ cls: 'openpencil-loading', text: `Opening ${file.name}…` })
 
-    try {
-      const [mod, data] = await Promise.all([this.plugin.loadEditor(), this.app.vault.readBinary(file)])
-      if (this.host !== host) return // another file was opened meanwhile
-      loading.remove()
-      console.info(`[openpencil] mounting ${file.name}`)
-      // The fonts installed on this computer (spec 49). They are read in the background, so a design opens at once
-      // and the picker lists the system fonts a moment later; blocking here delayed every open by the whole scan.
-      const hostFonts = Platform.isMobile ? { faces: [] } : this.plugin.systemFontsCached()
-      const mounting = mod.mountEditor(host, {
-        data: new Uint8Array(data),
-        fileName: file.name,
-        extension: file.extension as EditorModule.DesignExtension,
-        readAsset: (rel) => this.readSibling(file, rel),
-        onChange: () => {
-          if (!Platform.isMobile) this.markDirty()
-        },
-        onSaveRequest: () => {
-          if (!Platform.isMobile) void this.save()
-        },
-        previewOnly: Platform.isMobile,
-        writeExport: (name, bytes) => this.writeExport(file, name, bytes),
-        showContextMenu: (entries, pos) => this.showContextMenu(entries, pos),
-        notify: (msg) => new Notice(msg),
-        resolveDropFiles: (dt) => this.resolveDropFiles(dt),
-        pickImage: () => this.pickVaultImage(),
-        openVariables: () => void this.openVariablesDialog(),
-        openBatchRename: () => void this.openBatchRename(),
-        hostFonts,
-        readHostFont: (path) => this.plugin.readFontFile(path),
-        initialSettings: this.plugin.settings,
-      })
-      // On Android a mount that never settles left the view blank with no error, so it gets a limit there.
-      this.mounted = Platform.isAndroidApp
-        ? await withTimeout(mounting, MOUNT_TIMEOUT_MS, `the editor did not start within ${MOUNT_TIMEOUT_MS / 1000} seconds`)
-        : await mounting
-      console.info(`[openpencil] mounted ${file.name}`)
-      this.mounted.setActive(this.app.workspace.getActiveViewOfType(DesignView) === this)
-    } catch (e) {
-      loading.setText('')
-      const detail = e instanceof EditorLoadError
-        ? editorFailureText(e.original, this.plugin.manifest.version, Platform.isAndroidApp)
-        : `OpenPencil v${this.plugin.manifest.version}: ${message(e)}`
-      host.createDiv({ cls: 'openpencil-error', text: `OpenPencil could not open ${file.name}: ${detail}` })
-      if (Platform.isMobile) new Notice(detail, 10000)
-      console.error('[openpencil]', e)
-    }
+    let loadTask: Promise<void> | null = null
+    loadTask = (async () => {
+      try {
+        const [mod, data] = await Promise.all([this.plugin.loadEditor(), this.app.vault.readBinary(file)])
+        if (this.host !== host) return // another file was opened meanwhile
+        loading.remove()
+        console.info(`[openpencil] mounting ${file.name}`)
+        // The fonts installed on this computer (spec 49). They are read in the background, so a design opens at once
+        // and the picker lists the system fonts a moment later; blocking here delayed every open by the whole scan.
+        const hostFonts = Platform.isMobile ? { faces: [] } : this.plugin.systemFontsCached()
+        const mounting = mod.mountEditor(host, {
+          data: new Uint8Array(data),
+          fileName: file.name,
+          extension: file.extension as EditorModule.DesignExtension,
+          readAsset: (rel) => this.readSibling(file, rel),
+          onChange: () => {
+            if (!Platform.isMobile) this.markDirty()
+          },
+          onSaveRequest: () => {
+            if (!Platform.isMobile) void this.save()
+          },
+          previewOnly: Platform.isMobile,
+          writeExport: (name, bytes) => this.writeExport(file, name, bytes),
+          showContextMenu: (entries, pos) => this.showContextMenu(entries, pos),
+          notify: (msg) => new Notice(msg),
+          resolveDropFiles: (dt) => this.resolveDropFiles(dt),
+          pickImage: () => this.pickVaultImage(),
+          openVariables: () => void this.openVariablesDialog(),
+          openBatchRename: () => void this.openBatchRename(),
+          hostFonts,
+          readHostFont: (path) => this.plugin.readFontFile(path),
+          initialSettings: this.plugin.settings,
+        })
+        // On Android a mount that never settles left the view blank with no error, so it gets a limit there.
+        this.mounted = Platform.isAndroidApp
+          ? await withTimeout(mounting, MOUNT_TIMEOUT_MS, `the editor did not start within ${MOUNT_TIMEOUT_MS / 1000} seconds`)
+          : await mounting
+        console.info(`[openpencil] mounted ${file.name}`)
+        this.mounted.setActive(this.app.workspace.getActiveViewOfType(DesignView) === this)
+      } catch (e) {
+        loading.setText('')
+        const detail = e instanceof EditorLoadError
+          ? editorFailureText(e.original, this.plugin.manifest.version, Platform.isAndroidApp)
+          : `OpenPencil v${this.plugin.manifest.version}: ${message(e)}`
+        host.createDiv({ cls: 'openpencil-error', text: `OpenPencil could not open ${file.name}: ${detail}` })
+        if (Platform.isMobile) new Notice(detail, 10000)
+        console.error('[openpencil]', e)
+      } finally {
+        if (this.mountingPromise === loadTask) {
+          this.mountingPromise = null
+        }
+      }
+    })()
+    this.mountingPromise = loadTask
+    await loadTask
   }
 
   async onUnloadFile(_file: TFile) {
@@ -763,6 +931,7 @@ class DesignView extends FileView {
     if (Platform.isMobile) return
     if (!this.mounted?.canWrite) return // OpenPencil cannot write this format back
     this.dirty = true
+    if (this.transactionHeld) return // Spec 57 R7.4: hold autosave during an active transaction
     if (this.saveTimer !== null) window.clearTimeout(this.saveTimer)
     this.saveTimer = window.setTimeout(() => void this.save(), AUTOSAVE_MS)
   }
@@ -798,6 +967,39 @@ class DesignView extends FileView {
       }
     })()
     return this.saving
+  }
+
+  /** Save variant for MCP that propagates errors as `SAVE_FAILED` instead of swallowing them (Spec 57 R5.2). */
+  async saveForMcp(): Promise<void> {
+    if (Platform.isMobile) {
+      throw mcpError('READ_ONLY', 'saving via MCP is not supported on mobile')
+    }
+    const file = this.file
+    const mounted = this.mounted
+    if (!file || !mounted) {
+      throw mcpError('EDITOR_NOT_MOUNTED', 'editor is not mounted for save')
+    }
+    if (!mounted.canWrite) {
+      throw mcpError('READ_ONLY', `OpenPencil cannot write .${file.extension} files`)
+    }
+    if (this.saving) {
+      await this.saving
+    }
+    this.dirty = false
+    const saveOp = (async () => {
+      try {
+        const bytes = await mounted.exportNative(file.basename)
+        this.lastWritten = Date.now()
+        await this.app.vault.modifyBinary(file, toArrayBuffer(bytes))
+      } catch (e) {
+        this.dirty = true
+        throw mcpError('SAVE_FAILED', e instanceof Error ? e.message : String(e))
+      } finally {
+        this.saving = null
+      }
+    })()
+    this.saving = saveOp
+    await saveOp
   }
 
   /** Writes an exported image next to the design, overwriting an existing file of the same name. */
