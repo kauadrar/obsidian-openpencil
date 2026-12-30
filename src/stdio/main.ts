@@ -11,6 +11,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
+import { registerComponentMcpTools } from '../editor/components/mcp/tools.ts'
 import { executeHeadlessTool } from './headless'
 
 /** The real implementations the router runs with: the vault's files on disk, and the live plugin. */
@@ -26,7 +27,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
       writeDocumentFile,
     },
-    executeTool: executeHeadlessTool,
+    executeTool: (data, ext, tool, args) => executeHeadlessTool(data, ext, tool, args, { vaultRoot }),
     blankDocument: blankFigBytes,
   }
 }
@@ -78,6 +79,7 @@ async function main(): Promise<void> {
     return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
   }
   registerPrototypeMcpTools(server, callDocTool)
+  registerComponentMcpTools(server, callDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

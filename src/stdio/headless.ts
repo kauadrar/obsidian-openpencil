@@ -10,6 +10,9 @@ import { installFontTool } from '../font-tool.ts'
 import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
+import { executeComponentMcpCommand, isComponentMcpCommand } from '../editor/components/mcp/handle.ts'
+import type { LibraryFileReader } from '../editor/components/mcp/catalog.ts'
+import { readDocumentFile } from './vault-files.ts'
 
 export { wireExportImage }
 
@@ -38,9 +41,8 @@ export async function executeHeadlessTool(
   extension: 'fig' | 'pen',
   command: string,
   args: Record<string, unknown>,
+  options?: { vaultRoot?: string; readLibraryFile?: LibraryFileReader },
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   await prepareHostFonts()
   let graph
   if (extension === 'fig') {
@@ -53,6 +55,36 @@ export async function executeHeadlessTool(
   wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
+
+  if (isComponentMcpCommand(command)) {
+    const readLibraryFile: LibraryFileReader | undefined =
+      options?.readLibraryFile ??
+      (options?.vaultRoot
+        ? async (libraryPath) => {
+            try {
+              const { data: libBytes } = readDocumentFile(options.vaultRoot!, libraryPath)
+              return { data: libBytes, source: 'file' as const }
+            } catch {
+              return null
+            }
+          }
+        : undefined)
+    const res = await executeComponentMcpCommand(graph, figma, command, args, {
+      docKey: graph,
+      readLibraryFile,
+    })
+    if (res.handled) {
+      if (!res.mutates) return { output: res.output }
+      if (extension === 'fig') return { output: res.output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
+      if (!penFormat.writeDocument) throw new Error('OpenPencil cannot write .pen files.')
+      const written = await penFormat.writeDocument(graph, { documentName: 'design' })
+      const updatedBytes = typeof written.data === 'string' ? new TextEncoder().encode(written.data) : new Uint8Array(written.data)
+      return { output: res.output, updatedBytes }
+    }
+  }
+
+  const tool = TOOLS_BY_NAME.get(command)
+  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   await tool.loadFonts(figma, args)
   const output = await tool.execute(figma, args)
   if (!tool.mutates) return { output }
