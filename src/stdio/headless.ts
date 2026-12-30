@@ -130,7 +130,7 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    output = await executeSpec62Command(figma, command, args)
+    output = await executeSpec62Command(figma, command, args, { graph })
     mutates = isSpec62MutatingCommand(command)
   } else {
     const resolvedTool = tool ?? TOOLS_BY_NAME.get(command)

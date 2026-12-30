@@ -24,7 +24,7 @@ test('export_image refuses a scale above the limit with the limit named', { skip
     await s.tool('create_shape', { document_id: 'design/big.fig', type: 'RECTANGLE', name: 'Box', x: 0, y: 0, width: 100, height: 100 })
     const r = await s.tool('export_image', { document_id: 'design/big.fig', scale: 50 })
     assert.equal(r.isError, true)
-    assert.match(r.text, /scale.*<=4/)
+    assert.match(r.text, /INVALID_VALUE.*between 0\.01 and 4/)
   } finally {
     s.stop()
   }
@@ -65,7 +65,7 @@ test('export_image on an empty .fig returns the error, not an image', { skip }, 
     assert.equal(made.isError, false, made.text)
     const r = await s.tool('export_image', { document_id: 'design/empty.fig' })
     assert.equal(r.isError, true, 'an empty export is a failure, not a success')
-    assert.equal(JSON.parse(r.text).error, 'No visible nodes to export')
+    assert.equal(JSON.parse(r.text).code, 'NOTHING_TO_EXPORT')
     assert.equal(r.raw.result.content.some((c) => c.type === 'image'), false)
   } finally {
     s.stop()

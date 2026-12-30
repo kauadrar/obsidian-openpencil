@@ -112,7 +112,7 @@ test('Spec 62: enhanceQueryError attaches diagnostic hint for XPST0003 syntax er
   assert.ok(enhanced.warnings.length >= 1)
 })
 
-test('Spec 63: stdio export_image strips Spec 63-only keys before forwarding live calls', async () => {
+test('Spec 69: stdio export_image forwards scale/maxEdge/scale_policy live and returns PATH_WRITE_UNAVAILABLE without export_write capability', async () => {
   const { vault, bin } = pluginVault()
   const port = await freePort()
   const seen = []
@@ -157,14 +157,18 @@ test('Spec 63: stdio export_image strips Spec 63-only keys before forwarding liv
     assert.ok(saveTool.inputSchema.properties.path, 'save_document schema must expose path')
     assert.ok(saveTool.inputSchema.properties.document_id, 'save_document schema must expose document_id')
 
-    const res = await s.tool('export_image', { ids: ['1:1'], scale: 2 })
+    const res = await s.tool('export_image', { ids: ['1:1'], scale: 2, maxEdge: 400, scale_policy: 'fit' })
     assert.equal(res.isError, false, res.text)
     const call = seen.find((c) => c.name === 'export_image')
     assert.ok(call, 'export_image must reach live plugin')
-    assert.equal('scale_policy' in call.args, false, 'scale_policy must be stripped before live forward')
-    assert.equal('overwrite' in call.args, false, 'overwrite must be stripped before live forward')
-    assert.equal('maxEdge' in call.args, false, 'maxEdge must be stripped before live forward')
+    assert.equal(call.args.scale_policy, 'fit', 'Spec 69 forwards scale_policy to live plugin')
+    assert.equal(call.args.maxEdge, 400, 'Spec 69 forwards maxEdge to live plugin')
     assert.equal(call.args.scale, 2)
+
+    const unavail = await s.tool('export_image', { ids: ['1:1'], path: 'exports/a.png' })
+    assert.equal(unavail.isError, true)
+    assert.equal(JSON.parse(unavail.text).code, 'PATH_WRITE_UNAVAILABLE')
+    assert.match(JSON.parse(unavail.text).message, /0\.6\.2-beta\.9/)
 
     const saveRes = await s.tool('save_document', { path: 'Design/qa-r2-scratch.fig' })
     assert.equal(saveRes.isError, false, saveRes.text)

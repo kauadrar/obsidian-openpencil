@@ -14,7 +14,8 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
-import { createGraphGlyphChecker, installSpec62ToolPatches, registerSpec62McpTools, wrapSpec62ToolRegistration } from './spec62/index.ts'
+import { checkGlyphs, createGraphGlyphChecker, installSpec62ToolPatches, registerSpec62McpTools, wrapSpec62ToolRegistration } from './spec62/index.ts'
+import { EXPORT_WRITE_CAPABILITY } from '../export/spec69.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
@@ -102,16 +103,35 @@ async function main(): Promise<void> {
   installFontTool()
   installSpec62ToolPatches()
 
+  const exportRoots = configuredExportRoots(pluginDir)
   // Allowed write roots: [vaultRoot, ...exportRoots (from data.json & OPENPENCIL_MCP_ROOT), <tmp>/openpencil-exports].
   const allowedRoots = resolveExportRoots(vaultRoot, {
-    configuredRoots: configuredExportRoots(pluginDir),
+    configuredRoots: exportRoots,
     envRoot: process.env.OPENPENCIL_MCP_ROOT,
   })
+  const liveSupportsExportWrite = async (): Promise<boolean> => {
+    try {
+      const reply = (await callLive(port, 'get_settings', {})) as {
+        isError?: boolean
+        content?: Array<{ text?: string }>
+      }
+      if (reply?.isError) return false
+      const text = reply?.content?.[0]?.text
+      if (!text) return false
+      const parsed = JSON.parse(text) as { capabilities?: unknown }
+      return Array.isArray(parsed.capabilities) && parsed.capabilities.includes(EXPORT_WRITE_CAPABILITY)
+    } catch {
+      return false
+    }
+  }
   const spec63Ctx = {
     vaultRoot,
     allowedRoots,
+    exportRoots,
     isLive: () => liveReachable(port),
+    liveSupportsExportWrite,
     glyphChecker: createGraphGlyphChecker(),
+    checkGlyphsFn: (graph: unknown, ids: readonly string[]) => checkGlyphs(graph as never, ids),
   }
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to

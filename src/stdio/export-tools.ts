@@ -2,7 +2,7 @@
 // Wraps @open-pencil/mcp's export_image & export_pdf without editing node_modules, and registers export_frames
 // and verify_screens using the exact same R1 write boundary and error code contract.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import path, { join } from 'node:path'
 import type { McpServer } from '@modelcontextprotocol/server'
 import { createLinter } from '@open-pencil/core/lint'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
@@ -10,6 +10,18 @@ import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import pixelmatch from 'pixelmatch'
 import * as v from 'valibot'
+import {
+  INLINE_PDF_MAX_BYTES,
+  checkPdfInlineLimit,
+  computeSpec69Scale,
+  findUnknownExportImageField,
+  normalizeSpec69Format,
+  pathWriteUnavailableError,
+  spec69Error,
+  validateOnMissingGlyph,
+} from '../export/spec69.ts'
+import { preflightVaultExportPath, writeVaultExportFileAtomic } from '../export/vault-write.ts'
+import { checkGlyphs, missingGlyphsToExportWarnings, type CheckGlyphsResult } from './spec62/glyphs.ts'
 import {
   ExportError,
   dedupeFrameFilenames,
@@ -42,9 +54,16 @@ const MIME_BY_FORMAT: Readonly<Record<'PNG' | 'JPG' | 'WEBP', string>> = {
   WEBP: 'image/webp',
 }
 
-function maxResultBytes(): number {
+function maxPdfInlineBytes(): number {
   const fromEnv = Number.parseInt(process.env.OPENPENCIL_MAX_RESULT_BYTES ?? '', 10)
-  return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_RESULT_BYTE_LIMIT
+  if (Number.isInteger(fromEnv) && fromEnv > 0) {
+    return Math.min(INLINE_PDF_MAX_BYTES, fromEnv)
+  }
+  return INLINE_PDF_MAX_BYTES
+}
+
+function isAbsoluteExportPath(raw: string): boolean {
+  return path.isAbsolute(raw) || /^[a-zA-Z]:/.test(raw)
 }
 
 export interface ScaleInfo {
@@ -177,8 +196,14 @@ export type GlyphChecker = (
 export interface Spec63ToolContext {
   vaultRoot: string
   allowedRoots: readonly string[]
+  /** Configured vault-relative exportRoots (default [""] = vault root). */
+  exportRoots?: readonly string[]
   isLive: () => Promise<boolean>
+  /** Returns true when the connected live plugin advertises the `export_write` capability (Spec 69 R2). */
+  liveSupportsExportWrite?: () => Promise<boolean>
+  /** Optional Spec 69 shared glyph checker override (defaults to `checkGlyphs`). */
   glyphChecker?: GlyphChecker
+  checkGlyphsFn?: (graph: unknown, ids: readonly string[]) => Promise<CheckGlyphsResult>
 }
 
 /**
@@ -198,16 +223,20 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
       const extendedConfig = extendExportImageConfig(config)
       return (originalRegisterTool as Function)(name, extendedConfig, async (args: Record<string, unknown>, extra: unknown) => {
         try {
+          const unknownField = findUnknownExportImageField(args)
+          if (unknownField) {
+            const err = spec69Error('UNKNOWN_FIELD', `Unknown field "${unknownField}" for export_image.`, { field: unknownField })
+            return { content: [{ type: 'text' as const, text: JSON.stringify(err) }], isError: true }
+          }
           if (await ctx.isLive()) {
             if (typeof args.path === 'string' && args.path.trim()) {
-              return mcpError(
-                'PATH_WRITE_UNAVAILABLE',
-                'Writing export_image to path is not available when routing to the live plugin HTTP endpoint.',
-                { path: args.path },
-              )
+              const supported = ctx.liveSupportsExportWrite ? await ctx.liveSupportsExportWrite() : false
+              if (!supported) {
+                const err = pathWriteUnavailableError()
+                return { content: [{ type: 'text' as const, text: JSON.stringify(err) }], isError: true }
+              }
             }
-            const { scale_policy: _sp, overwrite: _ow, maxEdge: _me, ...liveArgs } = args
-            return await cb(liveArgs, extra)
+            return await cb(args, extra)
           }
           return await runDiskExportImage(ctx, args)
         } catch (err) {
@@ -222,14 +251,13 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
         try {
           if (await ctx.isLive()) {
             if (typeof args.path === 'string' && args.path.trim()) {
-              return mcpError(
-                'PATH_WRITE_UNAVAILABLE',
-                'Writing export_pdf to path is not available when routing to the live plugin HTTP endpoint.',
-                { path: args.path },
-              )
+              const supported = ctx.liveSupportsExportWrite ? await ctx.liveSupportsExportWrite() : false
+              if (!supported) {
+                const err = pathWriteUnavailableError()
+                return { content: [{ type: 'text' as const, text: JSON.stringify(err) }], isError: true }
+              }
             }
-            const { overwrite: _ow, mode: _mode, page_ids: _pids, ...liveArgs } = args
-            return await cb(liveArgs, extra)
+            return await cb(args, extra)
           }
           return await runDiskExportPdf(ctx, args)
         } catch (err) {
@@ -244,16 +272,17 @@ export function wrapExportToolRegistration(mcpServer: McpServer, ctx: Spec63Tool
   return wrapped
 }
 
-const exportImageWrappedSchema = v.strictObject({
+const exportImageWrappedSchema = v.looseObject({
   document_id: v.optional(v.string()),
   page_id: v.optional(v.string()),
   agent_name: v.optional(v.string()),
   ids: v.optional(v.array(v.string())),
   path: v.optional(v.string()),
-  format: v.optional(v.picklist(['PNG', 'JPG', 'WEBP']), 'PNG'),
+  format: v.optional(v.picklist(['PNG', 'JPG', 'WEBP', 'png', 'jpg', 'jpeg', 'webp']), 'PNG'),
   scale: v.optional(v.number(), 1),
   maxEdge: v.optional(v.number()),
-  scale_policy: v.optional(v.picklist(['fit', 'error']), 'fit'),
+  scale_policy: v.optional(v.string(), 'fit'),
+  on_missing_glyph: v.optional(v.string(), 'warn'),
   overwrite: v.optional(v.boolean(), false),
 })
 
@@ -282,35 +311,61 @@ function extendExportPdfConfig(config: Record<string, unknown>): Record<string, 
   }
 }
 
+function spec69McpError(payload: { ok: false; code: string; error?: string; message?: string; details?: Record<string, unknown> }) {
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
+    isError: true,
+  }
+}
+
 async function runDiskExportImage(ctx: Spec63ToolContext, args: Record<string, unknown>) {
+  const unknownField = findUnknownExportImageField(args)
+  if (unknownField) {
+    return spec69McpError(
+      spec69Error('UNKNOWN_FIELD', `Unknown field "${unknownField}" for export_image.`, { field: unknownField }),
+    )
+  }
+
+  const glyphPolicy = validateOnMissingGlyph(args.on_missing_glyph)
+  if (!('value' in glyphPolicy)) {
+    return spec69McpError(glyphPolicy)
+  }
+
   const docId = args.document_id
   if (typeof docId !== 'string' || !docId.trim()) {
     throw new ExportError('DOCUMENT_REQUIRED', 'Missing document_id for export_image.')
   }
-  const format = (typeof args.format === 'string' ? args.format.toUpperCase() : 'PNG') as 'PNG' | 'JPG' | 'WEBP'
-  if (!(format in MIME_BY_FORMAT)) {
-    throw new ExportError('INVALID_FORMAT', `Unsupported image format: ${format}`)
+
+  const normalizedFmt = normalizeSpec69Format(args.format ?? 'PNG')
+  if (!normalizedFmt || normalizedFmt === 'pdf') {
+    return spec69McpError(spec69Error('INVALID_VALUE', `Unsupported image format: ${JSON.stringify(args.format)}`))
   }
-  const requestedScale = typeof args.scale === 'number' && Number.isFinite(args.scale) ? args.scale : 1
-  if (requestedScale < 0.1 || requestedScale > 4) {
-    throw new ExportError('INVALID_SCALE', `scale must be >=0.1 and <=4 (received ${requestedScale})`)
-  }
-  const targetPathArg = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : null
-  const scalePolicy = args.scale_policy === 'error' ? 'error' : 'fit'
+  const format = normalizedFmt.toUpperCase() as 'PNG' | 'JPG' | 'WEBP'
+
+  const targetPathArg = typeof args.path === 'string' && args.path.length > 0 ? args.path : null
   const overwrite = args.overwrite === true
-  const defaultMaxEdge = targetPathArg ? DEFAULT_PATH_MAX_EDGE : DEFAULT_INLINE_MAX_EDGE
-  const rawMaxEdge = typeof args.maxEdge === 'number' && Number.isFinite(args.maxEdge) ? args.maxEdge : defaultMaxEdge
-  const maxAllowedEdge = targetPathArg ? MAX_PATH_EDGE : 4096
-  const maxEdge = Math.min(maxAllowedEdge, Math.max(64, rawMaxEdge))
 
   // Validate target path before doing any rendering work.
-  let resolvedTarget: string | null = null
-  if (targetPathArg) {
-    resolvedTarget = resolveExportPath(targetPathArg, ctx.allowedRoots, { format })
-    if (existsSync(resolvedTarget) && !overwrite) {
-      throw new ExportError('FILE_EXISTS', `File already exists: ${resolvedTarget}`, {
-        files: [resolvedTarget],
+  let resolvedAbsoluteTarget: string | null = null
+  let vaultRelativeTarget: string | null = null
+  if (targetPathArg !== null) {
+    if (isAbsoluteExportPath(targetPathArg)) {
+      resolvedAbsoluteTarget = resolveExportPath(targetPathArg, ctx.allowedRoots, { format })
+      if (existsSync(resolvedAbsoluteTarget) && !overwrite) {
+        return spec69McpError(
+          spec69Error('PATH_EXISTS', `File already exists: ${resolvedAbsoluteTarget}`, { path: resolvedAbsoluteTarget }),
+        )
+      }
+    } else {
+      const preflight = preflightVaultExportPath(ctx.vaultRoot, targetPathArg, {
+        format: normalizedFmt,
+        overwrite,
+        exportRoots: ctx.exportRoots,
       })
+      if (!('targetPath' in preflight)) {
+        return spec69McpError(preflight)
+      }
+      vaultRelativeTarget = preflight.relPath
     }
   }
 
@@ -322,96 +377,111 @@ async function runDiskExportImage(ctx: Spec63ToolContext, args: Record<string, u
   const ids = requestedIds ?? figma.currentPage.children.map((n) => n.id)
   const missing = ids.find((id) => !figma.getNodeById(id))
   if (missing) {
-    throw new ExportError('NODE_NOT_FOUND', `Node "${missing}" not found`, { id: missing })
+    return spec69McpError(spec69Error('NODE_NOT_FOUND', `Node "${missing}" not found.`, { id: missing }))
   }
   const nodes = ids.map((id) => figma.getNodeById(id)).filter((n): n is NonNullable<typeof n> => n !== null)
   if (!nodes.some((n) => n.visible)) {
-    throw new ExportError('NO_VISIBLE_CONTENT', 'No visible nodes to export')
+    return spec69McpError(spec69Error('NOTHING_TO_EXPORT', 'No visible content to export.'))
   }
 
   const bounds = unionBounds(nodes)
   const rawWidth = bounds.maxX - bounds.minX
   const rawHeight = bounds.maxY - bounds.minY
-  const scaleInfo = computeScaleInfo(rawWidth, rawHeight, requestedScale, maxEdge, Boolean(targetPathArg))
-  if (scaleInfo.actualScale <= 0) {
-    throw new ExportError('NO_VISIBLE_CONTENT', 'No visible nodes to export')
+  const scaleResult = computeSpec69Scale(rawWidth, rawHeight, args.scale, args.maxEdge, args.scale_policy)
+  if (!('actualScale' in scaleResult)) {
+    return spec69McpError(scaleResult)
   }
-  if (scalePolicy === 'error' && (scaleInfo.scaled || scaleInfo.exceedsHardCap)) {
-    throw new ExportError(
-      'OUTPUT_EXCEEDS_MAX_EDGE',
-      `Export size ${scaleInfo.originalSize.width}x${scaleInfo.originalSize.height} exceeds maxEdge ${maxEdge}`,
-      {
-        maxEdge,
-        originalSize: scaleInfo.originalSize,
-        requestedScale: scaleInfo.requestedScale,
-        actualScale: scaleInfo.actualScale,
-      },
-    )
+
+  // Run the single shared deterministic glyph checker (Spec 69 R1).
+  const runCheckGlyphs = ctx.checkGlyphsFn ?? ((g: unknown, scope: readonly string[]) => checkGlyphs(g as never, scope))
+  const glyphResult = await runCheckGlyphs(graph, ids)
+  if (glyphPolicy.value === 'error' && glyphResult.missing.length > 0) {
+    return {
+      content: [
+        {
+          type: 'text' as const,
+          text: JSON.stringify({
+            ok: false,
+            code: 'MISSING_GLYPH',
+            error: `Missing ${glyphResult.missing.length} glyph(s) in export scope.`,
+            missing: glyphResult.missing,
+          }),
+        },
+      ],
+      isError: true,
+    }
   }
-  if (scaleInfo.exceedsHardCap) {
-    throw new ExportError(
-      'OUTPUT_EXCEEDS_MAX_EDGE',
-      `Export size ${scaleInfo.estimatedOutputSize.width}x${scaleInfo.estimatedOutputSize.height} exceeds hard pixel limit (${MAX_PATH_PIXELS} px).`,
-      {
-        maxEdge,
-        originalSize: scaleInfo.originalSize,
-        estimatedOutputSize: scaleInfo.estimatedOutputSize,
-      },
-    )
-  }
+  const warnings = missingGlyphsToExportWarnings(glyphResult)
 
   const pageNode = figma.currentPage
   const bytes = await headlessRenderNodes(graph, pageNode.id, ids, {
-    scale: scaleInfo.actualScale,
+    scale: scaleResult.actualScale,
     format,
   })
   if (!bytes || bytes.length === 0) {
-    throw new ExportError('NO_VISIBLE_CONTENT', 'The renderer returned no image for these nodes')
+    return spec69McpError(spec69Error('NOTHING_TO_EXPORT', 'The renderer returned no image for these nodes.'))
   }
 
   const headerSize = readImageHeaderSize(bytes, format)
-  const outputSize = headerSize ?? scaleInfo.estimatedOutputSize
-  const metadata = {
-    mimeType: MIME_BY_FORMAT[format],
-    format,
-    byteLength: bytes.length,
-    scaled: scaleInfo.scaled,
-    requestedScale: scaleInfo.requestedScale,
-    actualScale: scaleInfo.actualScale,
-    scale: scaleInfo.actualScale,
-    width: outputSize.width,
-    height: outputSize.height,
-    originalSize: scaleInfo.originalSize,
+  const outputSize = headerSize
+    ? { w: headerSize.width, h: headerSize.height }
+    : scaleResult.outputSize
+
+  const spec69Meta = {
+    scaled: scaleResult.scaled,
+    actualScale: scaleResult.actualScale,
+    originalSize: scaleResult.originalSize,
     outputSize,
+    warnings,
   }
 
-  if (resolvedTarget) {
-    // Re-check symlink safety right before writing.
-    const finalTarget = resolveExportPath(resolvedTarget, ctx.allowedRoots, { format })
+  if (vaultRelativeTarget !== null) {
+    const written = writeVaultExportFileAtomic(ctx.vaultRoot, vaultRelativeTarget, bytes, {
+      format: normalizedFmt,
+      overwrite,
+      exportRoots: ctx.exportRoots,
+    })
+    if (!('bytes' in written)) {
+      return spec69McpError(written)
+    }
+    return mcpJson({
+      ok: true,
+      path: written.path,
+      bytes: written.bytes,
+      format: normalizedFmt,
+      ...spec69Meta,
+    })
+  }
+
+  if (resolvedAbsoluteTarget !== null) {
+    const finalTarget = resolveExportPath(resolvedAbsoluteTarget, ctx.allowedRoots, { format })
     writeExportFile(finalTarget, bytes)
-    return mcpJson({ written: finalTarget, ...metadata })
+    return mcpJson({
+      ok: true,
+      path: finalTarget,
+      written: finalTarget,
+      bytes: bytes.length,
+      byteLength: bytes.length,
+      format: normalizedFmt,
+      ...spec69Meta,
+    })
   }
 
   const base64 = Buffer.from(bytes).toString('base64')
-  const base64Bytes = Buffer.byteLength(base64, 'utf8')
-  const limit = maxResultBytes()
-  if (base64Bytes > limit) {
-    return mcpError(
-      'RESULT_TOO_LARGE',
-      `Image from "export_image" is too large (${base64Bytes} bytes > ${limit}). Pass path or use export_frames for one file per frame.`,
-      {
-        byteLength: bytes.length,
-        base64Bytes,
-        limit,
-        hint: 'Pass path or use export_frames for one file per frame.',
-      },
-    )
-  }
-
   return {
     content: [
       { type: 'image' as const, data: base64, mimeType: MIME_BY_FORMAT[format] },
-      { type: 'text' as const, text: JSON.stringify(metadata) },
+      {
+        type: 'text' as const,
+        text: JSON.stringify({
+          ok: true,
+          mimeType: MIME_BY_FORMAT[format],
+          format: normalizedFmt,
+          bytes: bytes.length,
+          byteLength: bytes.length,
+          ...spec69Meta,
+        }),
+      },
     ],
   }
 }
@@ -421,16 +491,29 @@ async function runDiskExportPdf(ctx: Spec63ToolContext, args: Record<string, unk
   if (typeof docId !== 'string' || !docId.trim()) {
     throw new ExportError('DOCUMENT_REQUIRED', 'Missing document_id for export_pdf.')
   }
-  const targetPathArg = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : null
+  const targetPathArg = typeof args.path === 'string' && args.path.length > 0 ? args.path : null
   const overwrite = args.overwrite === true
 
-  let resolvedTarget: string | null = null
-  if (targetPathArg) {
-    resolvedTarget = resolveExportPath(targetPathArg, ctx.allowedRoots, { format: 'PDF' })
-    if (existsSync(resolvedTarget) && !overwrite) {
-      throw new ExportError('FILE_EXISTS', `File already exists: ${resolvedTarget}`, {
-        files: [resolvedTarget],
+  let resolvedAbsoluteTarget: string | null = null
+  let vaultRelativeTarget: string | null = null
+  if (targetPathArg !== null) {
+    if (isAbsoluteExportPath(targetPathArg)) {
+      resolvedAbsoluteTarget = resolveExportPath(targetPathArg, ctx.allowedRoots, { format: 'PDF' })
+      if (existsSync(resolvedAbsoluteTarget) && !overwrite) {
+        return spec69McpError(
+          spec69Error('PATH_EXISTS', `File already exists: ${resolvedAbsoluteTarget}`, { path: resolvedAbsoluteTarget }),
+        )
+      }
+    } else {
+      const preflight = preflightVaultExportPath(ctx.vaultRoot, targetPathArg, {
+        format: 'pdf',
+        overwrite,
+        exportRoots: ctx.exportRoots,
       })
+      if (!('targetPath' in preflight)) {
+        return spec69McpError(preflight)
+      }
+      vaultRelativeTarget = preflight.relPath
     }
   }
 
@@ -449,17 +532,47 @@ async function runDiskExportPdf(ctx: Spec63ToolContext, args: Record<string, unk
   await pdfTool.loadFonts(figma, coreArgs)
   const result = (await pdfTool.execute(figma, coreArgs)) as Record<string, unknown>
   if (typeof result.error === 'string' && result.error) {
-    const code = result.error === 'No visible nodes to export' ? 'NO_VISIBLE_CONTENT' : 'EXPORT_FAILED'
+    const code = result.error === 'No visible nodes to export' ? 'NOTHING_TO_EXPORT' : 'EXPORT_FAILED'
     throw new ExportError(code, result.error)
   }
 
-  const base64 = typeof result.base64 === 'string' ? result.base64 : ''
-  if (resolvedTarget) {
-    const pdfBytes = Buffer.from(base64, 'base64')
-    const finalTarget = resolveExportPath(resolvedTarget, ctx.allowedRoots, { format: 'PDF' })
+  const rawByteLength =
+    typeof result.byteLength === 'number' && Number.isFinite(result.byteLength)
+      ? result.byteLength
+      : typeof result.base64 === 'string'
+        ? Buffer.byteLength(result.base64, 'base64')
+        : 0
+
+  if (vaultRelativeTarget !== null) {
+    const pdfBytes = Buffer.from(typeof result.base64 === 'string' ? result.base64 : '', 'base64')
+    const written = writeVaultExportFileAtomic(ctx.vaultRoot, vaultRelativeTarget, pdfBytes, {
+      format: 'pdf',
+      overwrite,
+      exportRoots: ctx.exportRoots,
+    })
+    if (!('bytes' in written)) {
+      return spec69McpError(written)
+    }
+    return mcpJson({
+      ok: true,
+      path: written.path,
+      bytes: written.bytes,
+      byteLength: written.bytes,
+      mimeType: 'application/pdf',
+      pageCount: result.pageCount,
+      pages: result.pages,
+    })
+  }
+
+  if (resolvedAbsoluteTarget !== null) {
+    const pdfBytes = Buffer.from(typeof result.base64 === 'string' ? result.base64 : '', 'base64')
+    const finalTarget = resolveExportPath(resolvedAbsoluteTarget, ctx.allowedRoots, { format: 'PDF' })
     writeExportFile(finalTarget, pdfBytes)
     return mcpJson({
+      ok: true,
+      path: finalTarget,
       written: finalTarget,
+      bytes: pdfBytes.length,
       byteLength: pdfBytes.length,
       mimeType: 'application/pdf',
       pageCount: result.pageCount,
@@ -467,24 +580,16 @@ async function runDiskExportPdf(ctx: Spec63ToolContext, args: Record<string, unk
     })
   }
 
-  const jsonText = JSON.stringify(result)
-  const jsonBytes = Buffer.byteLength(jsonText, 'utf8')
-  const limit = maxResultBytes()
-  if (jsonBytes > limit) {
-    return mcpError(
-      'RESULT_TOO_LARGE',
-      `Result from "export_pdf" is too large (${jsonBytes} bytes > ${limit}).`,
-      {
-        byteLength: result.byteLength ?? jsonBytes,
-        jsonBytes,
-        pageCount: result.pageCount,
-        limit,
-        hint: 'Pass path (or use export_frames for one file per frame).',
-      },
-    )
+  // Spec 69 R4 inline size guard on raw PDF bytes BEFORE emitting base64.
+  const limitErr = checkPdfInlineLimit(rawByteLength, maxPdfInlineBytes())
+  if (limitErr) {
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(limitErr) }],
+      isError: true,
+    }
   }
 
-  return { content: [{ type: 'text' as const, text: jsonText }] }
+  return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] }
 }
 
 const exportFramesSchema = v.strictObject({
@@ -1021,7 +1126,18 @@ export async function runVerifyScreens(ctx: Spec63ToolContext, args: Record<stri
   }
 
   if (selected.has('glyph')) {
-    if (ctx.glyphChecker) {
+    if (ctx.checkGlyphsFn) {
+      const res = await ctx.checkGlyphsFn(graph, ids)
+      if (res.missing.length > 0 || res.missing_fonts.length > 0) overallPass = false
+      checksOut.glyph = {
+        status: res.missing.length > 0 || res.missing_fonts.length > 0 ? 'fail' : 'pass',
+        checked_nodes: res.checked_nodes,
+        missing_count: res.missing.length,
+        missing: res.missing,
+        missing_fonts: res.missing_fonts,
+        ...capIssues(res.missing, limit),
+      }
+    } else if (ctx.glyphChecker) {
       const res = await ctx.glyphChecker(graph, ids)
       if (res.status === 'fail') overallPass = false
       checksOut.glyph = {

@@ -547,6 +547,7 @@ export default class OpenPencilPlugin extends Plugin {
         zoomSpeed: this.settings.zoomSpeed,
         mcpPort: this.settings.mcpPort,
         exportRoots: [...this.settings.exportRoots],
+        ...(Platform.isDesktopApp ? { capabilities: ['export_write'] } : {}),
       }),
       updateSettings: async (patch: Record<string, unknown>): Promise<Record<string, unknown>> => {
         const nested =
@@ -570,6 +571,7 @@ export default class OpenPencilPlugin extends Plugin {
         const mod = await this.loadEditor()
         return mod.getCodegenPrompt()
       },
+      writeExportFile: (relPath, bytes, options) => this.writeExportFile(relPath, bytes, options),
       executeCoreTool: async (command, args, documentPath) => {
         const targetView = documentPath
           ? findOpenView(documentPath)
@@ -599,6 +601,7 @@ export default class OpenPencilPlugin extends Plugin {
         const result = await mod.executeHeadlessTool(raw, ext, command, args, {
           documentName: file.basename,
           readLibraryFile: (libraryPath) => this.readLibraryFile(libraryPath),
+          writeExportFile: (relPath, bytes, options) => this.writeExportFile(relPath, bytes, options),
         })
         if (result.updatedBytes) {
           if (findOpenView(normalized)) {
@@ -635,6 +638,37 @@ export default class OpenPencilPlugin extends Plugin {
     } catch (e) {
       reportError('Could not create a design', e)
     }
+  }
+
+  /** Atomically writes a vault-relative export file (Spec 69 R2). Desktop only. */
+  async writeExportFile(
+    relPath: string,
+    bytes: Uint8Array,
+    options: { format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; overwrite?: boolean },
+  ): Promise<{ ok: true; path: string; bytes: number } | { ok: false; code: string; error: string; message: string; details?: Record<string, unknown> }> {
+    if (!Platform.isDesktopApp) {
+      return {
+        ok: false,
+        code: 'PATH_WRITE_UNAVAILABLE',
+        error: 'Export file writes are only supported on desktop.',
+        message: 'Export file writes are only supported on desktop.',
+      }
+    }
+    const vaultRoot = vaultBase(this)
+    if (!vaultRoot) {
+      return {
+        ok: false,
+        code: 'PATH_WRITE_UNAVAILABLE',
+        error: 'Vault root path is unavailable on this adapter.',
+        message: 'Vault root path is unavailable on this adapter.',
+      }
+    }
+    const { writeVaultExportFileAtomic } = await import('./export/vault-write')
+    return writeVaultExportFileAtomic(vaultRoot, relPath, bytes, {
+      format: options.format,
+      overwrite: options.overwrite,
+      exportRoots: this.settings.exportRoots,
+    })
   }
 
   /** Reads a vault-relative .fig library file for Spec 61 cross-file library tools. */
@@ -771,6 +805,7 @@ class DesignView extends FileView {
       documentPath: this.file?.path,
       documentName: this.file?.basename,
       readLibraryFile: (libraryPath) => this.plugin.readLibraryFile(libraryPath),
+      writeExportFile: (relPath, bytes, options) => this.plugin.writeExportFile(relPath, bytes, options),
     })
     if (mutates) {
       if (txId) {

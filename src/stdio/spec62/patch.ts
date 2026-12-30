@@ -4,9 +4,11 @@
 // - `query_nodes`: adds `limit`, `truncated: true` when capped, selector diagnostic `warnings`, and
 //   `code: 'XPATH_SYNTAX_ERROR'` on parse failures.
 import type { McpServer } from '@modelcontextprotocol/server'
+import { graphOf } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
 import { normalizeSpacingResult, type RawSpacingResult } from './args.ts'
+import { checkGlyphs, missingGlyphsToLintIssues } from './glyphs.ts'
 import { enhanceQueryError, enhanceQueryResult } from './query.ts'
 
 const PATCHED = Symbol.for('openpencil.spec62ToolPatches')
@@ -50,6 +52,36 @@ function patchQueryNodes(): void {
   ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
 }
 
+function patchLint(): void {
+  const tool = ALL_TOOLS.find((entry) => entry.name === 'lint')
+  if (!tool || (tool as unknown as Record<symbol, unknown>)[PATCHED]) return
+  const execute = tool.execute.bind(tool)
+  tool.execute = async (figma, args) => {
+    const output = (await execute(figma, args)) as Record<string, unknown>
+    if (!output || typeof output !== 'object' || !Array.isArray(output.issues)) return output
+    let graph
+    try {
+      graph = graphOf(figma as never)
+    } catch {
+      return output
+    }
+    const scopeIds =
+      Array.isArray(args.ids) && args.ids.length > 0
+        ? args.ids.map(String)
+        : [figma.currentPage.id]
+    const glyphResult = await checkGlyphs(graph, scopeIds)
+    const glyphIssues = missingGlyphsToLintIssues(glyphResult)
+    if (glyphIssues.length === 0) return output
+    const prevErrors = typeof output.errors === 'number' ? output.errors : 0
+    return {
+      ...output,
+      errors: prevErrors + glyphIssues.length,
+      issues: [...glyphIssues, ...(output.issues as unknown[])],
+    }
+  }
+  ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
+}
+
 /**
  * Installs all Spec 62 plugin-side patches on `@open-pencil/core` tool executors.
  * Idempotent: safe to call from the editor bundle, live MCP server, and stdio bridge.
@@ -57,6 +89,7 @@ function patchQueryNodes(): void {
 export function installSpec62ToolPatches(): void {
   patchAnalyzeSpacing()
   patchQueryNodes()
+  patchLint()
 }
 
 const FIND_NODES_ENHANCED_SCHEMA = v.strictObject({

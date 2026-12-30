@@ -631,21 +631,12 @@ test('executeSpec62Command dispatches spec62_check_glyphs cleanly', async () => 
     { currentPage: { id: '0:0', name: 'P', type: 'PAGE', children: [] }, getNodeById: () => null },
     'spec62_check_glyphs',
     {
-      nodes: [
-        {
-          id: '1:5',
-          name: 'Cyr',
-          text: 'Ж',
-          fontFamily: 'Inter',
-          fontStyle: 'Regular',
-          lines: [{ textRange: { last: 2 }, runs: [{ glyphs: new Uint16Array([0]), offsets: new Uint32Array([0]) }] }],
-        },
-      ],
+      ids: ['1:5'],
     },
   )
-  assert.equal(res.warnings.length, 1)
-  assert.equal(res.lint_issues.length, 1)
-  assert.equal(res.lint_issues[0].ruleId, 'missing-glyph')
+  assert.equal(res.ok, false)
+  assert.equal(res.code, 'NODE_NOT_FOUND')
+  assert.equal('missing' in res, false)
 })
 
 test('createGraphGlyphChecker scopes descendant text nodes under frame ids and emits Spec 63 GlyphIssues', async () => {
