@@ -40,7 +40,8 @@ export function presentVariableValues(
     }),
   )
   const values: Record<string, VariablePrimitive> = {}
-  for (const id of graph.variables.keys()) {
+  // A deleted variable stays in the graph for the layers still bound to it, but it is not listed.
+  for (const { id } of graph.getLiveVariables()) {
     try {
       const value = variablePrimitive(resolveVariableInModes(graph, id, modeFor, new Set(), undefined, assigned))
       if (value !== undefined) values[id] = value

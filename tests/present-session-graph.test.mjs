@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import { createDocumentGraph } from '@open-pencil/core'
+import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { readNodeInteractions, writeNodeInteractions } from '../src/editor/prototype/persist.ts'
 import { createPresentSessionState, setSessionVariableMode } from '../src/editor/prototype/present/runtime.ts'
-import { projectSessionGraph } from '../src/editor/prototype/present/session-graph.ts'
+import { presentVariableValues, projectSessionGraph } from '../src/editor/prototype/present/session-graph.ts'
 
 const rgb = (v) => ({ r: v, g: v, b: v, a: 1 })
 const paint = (v) => ({ type: 'SOLID', color: rgb(v), opacity: 1, visible: true })
@@ -87,4 +88,16 @@ test('Present draws frames, hotspots and screenshots from the session graph', ()
   assert.match(view, /const graph = viewGraph\.value\n  const frame = graph\.getNode\(frameId\)/)
   // A state change redraws the frames on screen.
   assert.match(view, /watch\(sessionRev, \(\) => \{[\s\S]*?for \(const frameId of shown\) void ensureFrameImage\(frameId, true\)/)
+})
+
+test('presentVariables drops a deleted variable, also in a session opened before the delete', () => {
+  const { graph, start, surfaceColor, isOpen, theme } = fixture()
+  const session = createPresentSessionState(graph)
+  assert.ok(surfaceColor.id in presentVariableValues(graph, start.id, session))
+  // What delete_variable runs: the SDK keeps the variable for the layer still bound to it.
+  new FigmaAPI(graph).variables.getVariableById(surfaceColor.id).remove()
+  assert.ok(graph.variables.has(surfaceColor.id))
+  assert.deepEqual(Object.keys(presentVariableValues(graph, start.id, session)), [isOpen.id])
+  graph.deleteCollection(theme.id)
+  assert.deepEqual(presentVariableValues(graph, start.id, createPresentSessionState(graph)), {})
 })
