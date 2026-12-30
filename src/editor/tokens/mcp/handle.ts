@@ -47,6 +47,11 @@ export function isTokensMutatingCommand(command: string): boolean {
   return TOOLS_BY_NAME.get(command)?.mutates ?? false
 }
 
+/** True when a mutating tool left the document as it was, so there is nothing to save. */
+export function isTokensNoOp(command: string, output: unknown): boolean {
+  return command === 'apply_style' && (output as { applied?: unknown } | null)?.applied === false
+}
+
 /** True when this call is a dry run and must leave no undo step, sceneVersion bump, or dirty flag. */
 export function isTokensDryRun(command: string, args: Record<string, unknown>): boolean {
   if (command === 'bind_variables_by_value' || command === 'tokenize_selection') {

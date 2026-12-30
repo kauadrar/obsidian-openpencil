@@ -82,6 +82,14 @@ export function execCreateStyle(graph: SceneGraph, figma: FigmaAPI, args: Record
     return tokenError('DUPLICATE_NAME', `${type} style "${name}" already exists`)
   }
 
+  // A style with nothing captured would clear every layer it is applied to. TEXT always has typography to capture.
+  if (type === 'PAINT' && sourceNode.fills.length === 0) {
+    return tokenError('INVALID_VALUE', `Node "${fromNodeId}" has no fills to capture in a PAINT style`)
+  }
+  if (type === 'EFFECT' && sourceNode.effects.length === 0) {
+    return tokenError('INVALID_VALUE', `Node "${fromNodeId}" has no effects to capture in an EFFECT style`)
+  }
+
   if (type === 'PAINT') {
     const style = figma.createPaintStyle()
     style.name = name
@@ -185,6 +193,9 @@ export function execApplyStyle(graph: SceneGraph, figma: FigmaAPI, args: Record<
     const styleNode = graph.getSharedStyleNode(styleId, sharedType)
     if (!styleNode) {
       return tokenError('NOT_FOUND', `${type} style "${styleId}" not found`)
+    }
+    if ((type === 'PAINT' && styleNode.fills.length === 0) || (type === 'EFFECT' && styleNode.effects.length === 0)) {
+      return { ids, style_id: styleId, type, applied: false, skipped: ids.map((id) => ({ id, reason: 'EMPTY_STYLE' })) }
     }
   }
 

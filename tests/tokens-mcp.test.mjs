@@ -596,3 +596,23 @@ test('registration, predicates, and stdio routing for Spec 60 tools', () => {
     assert.deepEqual(routeTool(tool.name, false), { kind: 'disk' }, tool.name)
   }
 })
+
+test('create_style refuses a node with nothing to capture, and an empty stored style clears no layer', async () => {
+  const { run, graph, page, figma } = makeEnv()
+  const bare = graph.createNode('RECTANGLE', page.id, { name: 'Bare', fills: [], effects: [] })
+  for (const type of ['PAINT', 'EFFECT']) {
+    const refused = await run('create_style', { type, name: 'Nothing', from_node_id: bare.id })
+    assert.equal(refused.code, 'INVALID_VALUE', JSON.stringify(refused))
+    assert.equal((await run('list_styles', { type })).count, 0)
+  }
+
+  const shadow = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: 1 }, offset: { x: 0, y: 2 }, radius: 4, spread: 0, visible: true }]
+  const target = graph.createNode('RECTANGLE', page.id, { name: 'Target', fills: solidFill(1, 0, 0), effects: shadow })
+  const before = structuredClone(graph.getNode(target.id))
+  for (const [type, style] of [['PAINT', figma.createPaintStyle()], ['EFFECT', figma.createEffectStyle()]]) {
+    const out = await run('apply_style', { ids: [target.id], style_id: style.id, type })
+    assert.equal(out.applied, false)
+    assert.deepEqual(out.skipped, [{ id: target.id, reason: 'EMPTY_STYLE' }])
+    assert.deepEqual(graph.getNode(target.id), before)
+  }
+})

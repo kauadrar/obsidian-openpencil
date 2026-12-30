@@ -83,6 +83,7 @@ import {
   isTokensDryRun,
   isTokensMcpCommand,
   isTokensMutatingCommand,
+  isTokensNoOp,
 } from './tokens/mcp/handle.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
 import { selectionResponse, validateSelectionIds } from './tokens/mcp/selection.ts'
@@ -1028,14 +1029,15 @@ export async function executeEditorTool(
         typeof output === 'object' &&
         (('ok' in output && (output as { ok?: unknown }).ok === false) ||
           ('error' in output && typeof (output as { error: unknown }).error === 'string'))
-      if (!failed) {
+      const changed = !failed && !isTokensNoOp(command, output)
+      if (changed) {
         editor.requestRender()
         const nodeIds = collectMcpNodeIds(args, output)
         if (nodeIds.length > 0) {
           notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
         }
       }
-      return { output, mutates: !failed }
+      return { output, mutates: changed }
     }
     if (isComponentMcpCommand(command)) {
       const figma = new FigmaAPI(editor.graph)
@@ -1228,7 +1230,7 @@ export async function executeHeadlessTool(
       typeof output === 'object' &&
       (('ok' in output && (output as { ok?: unknown }).ok === false) ||
         ('error' in output && typeof (output as { error: unknown }).error === 'string'))
-    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
+    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args) || isTokensNoOp(command, output)) {
       return { output }
     }
     if (extension === 'fig') {

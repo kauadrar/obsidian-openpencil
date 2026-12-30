@@ -280,7 +280,7 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     name: 'create_style',
     mutates: true,
     description:
-      'Create a TEXT, EFFECT, or PAINT style copied from an existing node (from_node_id). Refuses duplicate names within the same type. One undo step.',
+      'Create a TEXT, EFFECT, or PAINT style copied from an existing node (from_node_id). Refuses duplicate names within the same type, and a node with no fills (PAINT) or no effects (EFFECT). One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       type: v.picklist(['TEXT', 'EFFECT', 'PAINT']),
@@ -313,7 +313,7 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     name: 'apply_style',
     mutates: true,
     description:
-      'Apply a local TEXT, EFFECT, or PAINT style to one or more nodes (composite path for text/effect/paint styles). Pass empty style_id to detach. One undo step.',
+      'Apply a local TEXT, EFFECT, or PAINT style to one or more nodes (composite path for text/effect/paint styles). Pass empty style_id to detach. A stored PAINT or EFFECT style with nothing in it changes no node: applied is false and each id is in skipped with reason EMPTY_STYLE. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       ids: v.array(v.string()),

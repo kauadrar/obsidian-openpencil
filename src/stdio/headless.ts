@@ -25,6 +25,7 @@ import {
   isTokensDryRun,
   isTokensMcpCommand,
   isTokensMutatingCommand,
+  isTokensNoOp,
 } from '../editor/tokens/mcp/handle.ts'
 import { executeComponentMcpCommand, isComponentMcpCommand } from '../editor/components/mcp/handle.ts'
 import { findReplacedIdInArgs } from '../editor/components/mcp/errors.ts'
@@ -121,7 +122,7 @@ export async function executeHeadlessTool(
       typeof output === 'object' &&
       (('ok' in output && (output as { ok?: unknown }).ok === false) ||
         ('error' in output && typeof (output as { error: unknown }).error === 'string'))
-    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
+    if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args) || isTokensNoOp(command, output)) {
       return { output }
     }
     if (extension === 'fig') return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
