@@ -22,6 +22,7 @@ export type ActionType =
   | 'CLOSE_OVERLAY'
   | 'SCROLL_TO'
   | 'OPEN_LINK'
+  | 'SET_VARIABLE_MODE'
 
 export type AnimationType =
   | 'INSTANT'
@@ -55,8 +56,11 @@ export interface OverlayOptions {
 export interface PrototypeAction {
   type: ActionType
   destinationId?: string | null
+  destinationPageId?: string
   url?: string
   overlay?: OverlayOptions
+  collectionId?: string
+  modeId?: string
 }
 
 export interface PrototypeAnimation {
@@ -112,6 +116,7 @@ export const ACTION_OPTIONS: readonly { value: ActionType; label: string }[] = [
   { value: 'CLOSE_OVERLAY', label: 'Close overlay' },
   { value: 'SCROLL_TO', label: 'Scroll to' },
   { value: 'OPEN_LINK', label: 'Open link' },
+  { value: 'SET_VARIABLE_MODE', label: 'Set variable mode' },
 ]
 
 export const ANIMATION_OPTIONS: readonly { value: AnimationType; label: string }[] = [
@@ -161,9 +166,24 @@ export const DEFAULT_OVERLAY_OPTIONS: OverlayOptions = {
   dimOpacity: 0.3,
 }
 
+export const OVERLAY_POSITION_OPTIONS: readonly OverlayPosition[] = ['CENTER', 'TRIGGER', 'OFFSET']
+
+/** Present trigger compatibility matrix (Spec 58 section 6.10). */
+export const TRIGGER_COMPATIBILITY_MATRIX: Readonly<Record<TriggerType, { web: string; mobile: string; notes: string }>> = {
+  ON_CLICK: { web: 'yes', mobile: 'yes', notes: 'Click/tap on hotspot; all matching interactions run in array order.' },
+  ON_DRAG: { web: 'no', mobile: 'no', notes: 'Not implemented in Present; stored only.' },
+  WHILE_HOVERING: { web: 'no', mobile: 'no', notes: 'P2 Web-only hover state; no hover on mobile.' },
+  WHILE_PRESSING: { web: 'no', mobile: 'no', notes: 'P2 Web-only press state; no hover/press hold on mobile.' },
+  MOUSE_ENTER: { web: 'yes', mobile: 'no', notes: 'Pointer enter event.' },
+  MOUSE_LEAVE: { web: 'yes', mobile: 'no', notes: 'Pointer leave event.' },
+  MOUSE_DOWN: { web: 'yes', mobile: 'no', notes: 'Pointer down event.' },
+  MOUSE_UP: { web: 'yes', mobile: 'no', notes: 'Pointer up event.' },
+  AFTER_DELAY: { web: 'yes', mobile: 'yes', notes: 'delayMs default 1000, max 60000; starts on frame enter.' },
+  KEY: { web: 'yes', mobile: 'keyboard', notes: 'Single key, case-insensitive, no modifiers.' },
+}
+
 export const DEFAULT_ANIMATION: PrototypeAnimation = {
   type: 'INSTANT',
-  direction: 'LEFT',
   durationMs: 300,
   easing: 'EASE_OUT',
 }
