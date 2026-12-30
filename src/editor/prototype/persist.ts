@@ -5,10 +5,11 @@
 //   settings are stored on graph.rootId keyed by pageId under pluginId 'open-pencil'.
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
-  DEFAULT_PRESENTATION_SETTINGS,
   type PagePrototypeData,
+  type PresentationSettings,
   type PrototypeInteraction,
 } from './interactions.ts'
+import { resolvePresentation, type ResolvedPresentation } from './present/defaults.ts'
 
 export const PROTO_PLUGIN_ID = 'open-pencil'
 export const PROTO_KEY = 'openpencil.prototype'
@@ -69,30 +70,53 @@ function readAllPagesData(graph: SceneGraph): Record<string, PagePrototypeData> 
   }
 }
 
+function cleanSettings(raw: PresentationSettings | undefined): PresentationSettings {
+  const out: PresentationSettings = {}
+  if (typeof raw?.devicePreset === 'string' && raw.devicePreset.length > 0) {
+    out.devicePreset = raw.devicePreset
+  }
+  if (typeof raw?.backgroundColor === 'string' && raw.backgroundColor.length > 0) {
+    out.backgroundColor = raw.backgroundColor
+  }
+  if (typeof raw?.width === 'number' && Number.isFinite(raw.width)) {
+    out.width = raw.width
+  }
+  if (typeof raw?.height === 'number' && Number.isFinite(raw.height)) {
+    out.height = raw.height
+  }
+  return out
+}
+
 export function readPagePrototypeData(graph: SceneGraph, pageId: string): PagePrototypeData {
   const entry = readAllPagesData(graph)[pageId]
   if (!entry) {
-    return { flows: [], settings: { ...DEFAULT_PRESENTATION_SETTINGS } }
+    return { flows: [], settings: {} }
   }
   return {
     flows: Array.isArray(entry.flows) ? entry.flows : [],
-    settings: {
-      devicePreset: entry.settings?.devicePreset ?? DEFAULT_PRESENTATION_SETTINGS.devicePreset,
-      backgroundColor: entry.settings?.backgroundColor ?? DEFAULT_PRESENTATION_SETTINGS.backgroundColor,
-      ...(typeof entry.settings?.width === 'number' ? { width: entry.settings.width } : {}),
-      ...(typeof entry.settings?.height === 'number' ? { height: entry.settings.height } : {}),
-    },
+    settings: cleanSettings(entry.settings),
   }
+}
+
+export function resolvePresentationSettings(
+  graph: SceneGraph,
+  pageId: string,
+  flowId?: string,
+): ResolvedPresentation {
+  return resolvePresentation(graph, pageId, readPagePrototypeData(graph, pageId), flowId)
 }
 
 export function writePagePrototypeData(graph: SceneGraph, pageId: string, data: PagePrototypeData): void {
   const all = readAllPagesData(graph)
-  const isEmpty =
-    data.flows.length === 0 &&
-    data.settings.devicePreset === DEFAULT_PRESENTATION_SETTINGS.devicePreset &&
-    data.settings.backgroundColor === DEFAULT_PRESENTATION_SETTINGS.backgroundColor
+  const settings = cleanSettings(data.settings)
+  const hasSettings =
+    settings.devicePreset !== undefined ||
+    settings.backgroundColor !== undefined ||
+    settings.width !== undefined ||
+    settings.height !== undefined
+  const isEmpty = data.flows.length === 0 && !hasSettings
   if (isEmpty) delete all[pageId]
-  else all[pageId] = data
+  else all[pageId] = { flows: data.flows, settings }
   const keys = Object.keys(all)
   writeRaw(graph, graph.rootId, keys.length === 0 ? null : JSON.stringify(all))
 }

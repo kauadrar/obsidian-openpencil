@@ -15,6 +15,10 @@ import {
   writeNodeInteractions,
 } from '../src/editor/prototype/persist.ts'
 import {
+  PROTOTYPE_MCP_TOOLS,
+} from '../src/editor/prototype/mcp/tools.ts'
+import { toolStandardJSONSchema } from '@open-pencil/core/tools'
+import {
   executePrototypeMcpCommand,
   isPrototypeMcpCommand,
   PROTOTYPE_PRESENT_COMMANDS,
@@ -66,17 +70,46 @@ function hasUndoSteps(editor) {
   return Boolean(editor.undo.canUndo)
 }
 
-test('command classification covers all 18 Spec 55 prototype_* commands', () => {
+test('command classification covers all 23 Spec 55/59 prototype_* commands', () => {
   const all = [
     ...PROTOTYPE_READ_COMMANDS,
     ...PROTOTYPE_WRITE_COMMANDS,
     ...PROTOTYPE_PRESENT_COMMANDS,
   ]
-  assert.equal(all.length, 18)
+  assert.equal(all.length, 23)
+  assert.equal(PROTOTYPE_MCP_TOOLS.length, 23)
   for (const cmd of all) {
     assert.equal(isPrototypeMcpCommand(cmd), true, cmd)
   }
   assert.equal(isPrototypeMcpCommand('create_node'), false)
+})
+
+test('prototype_list_device_presets and device enum in inputSchema match spec', async () => {
+  const { editor } = makeEditor()
+  const res = await executePrototypeMcpCommand(editor, 'prototype_list_device_presets', {})
+  assert.equal(res.mutates, false)
+  assert.deepEqual(res.output, {
+    presets: [
+      { name: 'Desktop 1440', width: 1440, height: 900 },
+      { name: 'iPhone 14', width: 390, height: 844 },
+      { name: 'iPhone 15 Pro', width: 393, height: 852 },
+      { name: 'iPad Pro 11', width: 834, height: 1194 },
+      { name: 'None (fit frame)', width: null, height: null },
+    ],
+    custom: { name: 'Custom', requires: ['width', 'height'] },
+  })
+
+  const setTool = PROTOTYPE_MCP_TOOLS.find((t) => t.name === 'prototype_set_presentation_settings')
+  assert.ok(setTool)
+  const jsonSchema = toolStandardJSONSchema(setTool.schema)['~standard'].jsonSchema.input({ target: 'draft-2020-12' })
+  assert.deepEqual(jsonSchema.properties.device.enum, [
+    'Desktop 1440',
+    'iPhone 14',
+    'iPhone 15 Pro',
+    'iPad Pro 11',
+    'None (fit frame)',
+    'Custom',
+  ])
 })
 
 test('prototype_get_state and prototype_list_frames on an empty page', async () => {
@@ -86,10 +119,11 @@ test('prototype_get_state and prototype_list_frames on an empty page', async () 
   assert.deepEqual(stateRes.output, {
     page: { id: page.id, name: page.name },
     presentation: {
-      device: 'Desktop 1440',
-      width: 1440,
-      height: 900,
-      backgroundColor: '#FFFFFF',
+      device: 'None (fit frame)',
+      width: null,
+      height: null,
+      backgroundColor: null,
+      source: { device: 'inferred', backdrop: 'theme' },
     },
     flows: [],
     interactions: [],
@@ -516,6 +550,131 @@ test('Present player controller handles open, back, forward, restart, switch_flo
   } finally {
     unregisterPresentController(editor, mockCtrl)
     unregisterPresentOpener(editor)
+  }
+})
+
+test('prototype_set_flow_presentation overrides device/background per flow and supports auto', async () => {
+  const { editor, f1, f2 } = makeRichEditor()
+  const fl1 = (await executePrototypeMcpCommand(editor, 'prototype_add_flow', { startNodeId: f1.id, name: 'Web' })).output
+  const fl2 = (await executePrototypeMcpCommand(editor, 'prototype_add_flow', { startNodeId: f2.id, name: 'Mobile' })).output
+
+  await executePrototypeMcpCommand(editor, 'prototype_set_presentation_settings', {
+    device: 'Desktop 1440',
+    backgroundColor: '#101010',
+  })
+
+  const setFlow = await executePrototypeMcpCommand(editor, 'prototype_set_flow_presentation', {
+    flowId: fl2.id,
+    device: 'iPhone 14',
+    backgroundColor: '#FFFFFF',
+  })
+  assert.equal(setFlow.mutates, true)
+  assert.equal(setFlow.output.changed, true)
+  assert.equal(setFlow.output.device, 'iPhone 14')
+  assert.equal(setFlow.output.width, 390)
+  assert.equal(setFlow.output.height, 844)
+  assert.equal(setFlow.output.backgroundColor, '#FFFFFF')
+  assert.deepEqual(setFlow.output.source, { device: 'stored', backdrop: 'stored' })
+
+  // auto clears only flow background, falling back to page stored color
+  const cleared = await executePrototypeMcpCommand(editor, 'prototype_set_flow_presentation', {
+    flowId: fl2.id,
+    backgroundColor: 'auto',
+  })
+  assert.equal(cleared.mutates, true)
+  assert.equal(cleared.output.device, 'iPhone 14')
+  assert.equal(cleared.output.backgroundColor, '#101010')
+  assert.deepEqual(cleared.output.source, { device: 'stored', backdrop: 'stored' })
+
+  // Unknown flow -> FLOW_NOT_FOUND
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_set_flow_presentation', { flowId: 'nope', device: 'iPhone 14' }),
+    'FLOW_NOT_FOUND',
+  )
+  // Flow 1 untouched
+  const p = readPagePrototypeData(editor.graph, editor.state.currentPageId)
+  assert.equal(p.flows.find((f) => f.id === fl1.id).device, undefined)
+})
+
+test('present_get_state, present_tap, and present_screenshot MCP tools', async () => {
+  const { editor, f1 } = makeRichEditor()
+  // Closed player: present_get_state returns running: false (not an error)
+  const closedState = await executePrototypeMcpCommand(editor, 'prototype_present_get_state', {})
+  assert.equal(closedState.mutates, false)
+  assert.equal(closedState.output.running, false)
+
+  await expectErrorCode(executePrototypeMcpCommand(editor, 'prototype_present_tap', { nodeId: f1.id }), 'PRESENT_NOT_OPEN')
+  await expectErrorCode(executePrototypeMcpCommand(editor, 'prototype_present_screenshot', {}), 'PRESENT_NOT_OPEN')
+
+  const mockCtrl = {
+    open: () => ({ running: true, flowId: null, currentFrameId: f1.id }),
+    close: () => {},
+    back: () => ({ moved: false, currentFrameId: f1.id }),
+    forward: () => ({ moved: false, currentFrameId: f1.id }),
+    restart: () => ({ currentFrameId: f1.id }),
+    switchFlow: (flowId) => ({ flowId, currentFrameId: f1.id }),
+    setControlsVisible: (visible) => ({ visible }),
+    state: () => ({
+      running: true,
+      currentFrameId: f1.id,
+      overlayStack: [],
+      canGoBack: false,
+      canGoForward: false,
+      controlsVisible: true,
+      device: { name: 'iPhone 14', width: 390, height: 844 },
+      viewport: { width: 390, height: 844 },
+      scale: 0.75,
+      zoomMode: 'fit',
+      backdropColor: '#1E1E1E',
+      pendingLink: null,
+      hotspots: [],
+    }),
+    tap: (nodeId, trigger) => ({
+      fired: true,
+      interactionId: 'ix_1',
+      actionType: 'NAVIGATE',
+      currentFrameId: f1.id,
+      moved: true,
+      pendingLink: null,
+      echoed: { nodeId, trigger },
+    }),
+    screenshot: async ({ scale, includeOverlays }) => ({
+      __mcpImage: true,
+      data: 'iVBORw0KGgo=',
+      mimeType: 'image/png',
+      meta: { width: 390 * scale, height: 844 * scale, scale, currentFrameId: f1.id, overlayStack: includeOverlays ? [] : [] },
+    }),
+  }
+
+  registerPresentController(editor, mockCtrl)
+  try {
+    const st = await executePrototypeMcpCommand(editor, 'prototype_present_get_state', {}, { mobile: true })
+    assert.equal(st.mutates, false)
+    assert.equal(st.output.running, true)
+    assert.deepEqual(st.output.viewport, { width: 390, height: 844 })
+    assert.equal(st.output.scale, 0.75)
+
+    const tapRes = await executePrototypeMcpCommand(editor, 'prototype_present_tap', { nodeId: f1.id }, { mobile: true })
+    assert.equal(tapRes.mutates, false)
+    assert.equal(tapRes.output.fired, true)
+
+    await expectErrorCode(
+      executePrototypeMcpCommand(editor, 'prototype_present_tap', { nodeId: f1.id, trigger: 'AFTER_DELAY' }),
+      'BAD_TRIGGER',
+    )
+
+    const shot = await executePrototypeMcpCommand(editor, 'prototype_present_screenshot', { scale: 2 }, { mobile: true })
+    assert.equal(shot.mutates, false)
+    assert.equal(shot.output.__mcpImage, true)
+    assert.equal(shot.output.meta.width, 780)
+    assert.equal(shot.output.meta.scale, 2)
+
+    await expectErrorCode(
+      executePrototypeMcpCommand(editor, 'prototype_present_screenshot', { scale: 4 }),
+      'CAPTURE_FAILED',
+    )
+  } finally {
+    unregisterPresentController(editor, mockCtrl)
   }
 })
 

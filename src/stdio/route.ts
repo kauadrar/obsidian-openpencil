@@ -20,6 +20,7 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'update_settings',
   'prototype_get_state',
   'prototype_list_frames',
+  'prototype_list_device_presets',
   'prototype_add_flow',
   'prototype_rename_flow',
   'prototype_remove_flow',
@@ -29,6 +30,7 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'prototype_clear_node_interactions',
   'prototype_get_presentation_settings',
   'prototype_set_presentation_settings',
+  'prototype_set_flow_presentation',
   'prototype_present_open',
   'prototype_present_close',
   'prototype_present_back',
@@ -36,6 +38,9 @@ export const LIVE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'prototype_present_restart',
   'prototype_present_switch_flow',
   'prototype_present_set_controls',
+  'prototype_present_get_state',
+  'prototype_present_tap',
+  'prototype_present_screenshot',
 ])
 
 export type Route = { kind: 'live' } | { kind: 'disk' } | { kind: 'unavailable'; message: string }

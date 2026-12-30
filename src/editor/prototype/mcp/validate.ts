@@ -24,6 +24,7 @@ import {
   type PresentationSettings,
   type PrototypeAction,
   type PrototypeAnimation,
+  type PrototypeFlow,
   type PrototypeInteraction,
   type PrototypeTrigger,
   type TriggerType,
@@ -46,6 +47,9 @@ export type ProtoErrorCode =
   | 'DOC_NOT_OPEN'
   | 'PRESENT_NOT_OPEN'
   | 'NO_FLOW'
+  | 'NOT_IN_VIEW'
+  | 'NO_INTERACTION'
+  | 'CAPTURE_FAILED'
   | 'PHASE2_UNSUPPORTED'
   | 'TOO_LARGE'
   | 'INTERNAL'
@@ -147,11 +151,26 @@ export function validateFlowName(name: unknown): string {
   return trimmed
 }
 
+export const TAP_TRIGGERS = new Set<string>([
+  'ON_CLICK',
+  'MOUSE_DOWN',
+  'MOUSE_UP',
+  'MOUSE_ENTER',
+  'MOUSE_LEAVE',
+])
+
 export function validateColor(raw: unknown, code: ProtoErrorCode = 'BAD_COLOR'): string {
   if (typeof raw !== 'string' || !HEX_COLOR_RE.test(raw.trim())) {
     protoError(code, `invalid hex color "${String(raw ?? '')}"; expected #RRGGBB or #RRGGBBAA`)
   }
   return raw.trim().toUpperCase()
+}
+
+export function validateColorOrAuto(raw: unknown, code: ProtoErrorCode = 'BAD_COLOR'): string | undefined {
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'auto') {
+    return undefined
+  }
+  return validateColor(raw, code)
 }
 
 export function validateUrl(raw: unknown): string {
@@ -325,21 +344,30 @@ export function validateAnimation(raw: unknown, base: PrototypeAnimation = DEFAU
 
 export function resolveDevicePresetDimensions(
   settings: PresentationSettings,
-): { device: string; width: number | null; height: number | null; backgroundColor: string } {
-  const preset = DEVICE_PRESETS.find((p) => p.name === settings.devicePreset)
+): { device: string | null; width: number | null; height: number | null; backgroundColor: string | null } {
+  const deviceName = settings.devicePreset ?? null
+  if (!deviceName) {
+    return {
+      device: null,
+      width: null,
+      height: null,
+      backgroundColor: settings.backgroundColor ?? null,
+    }
+  }
+  const preset = DEVICE_PRESETS.find((p) => p.name === deviceName)
   if (preset) {
     return {
       device: preset.name,
       width: preset.width ?? null,
       height: preset.height ?? null,
-      backgroundColor: settings.backgroundColor,
+      backgroundColor: settings.backgroundColor ?? null,
     }
   }
   return {
-    device: settings.devicePreset,
+    device: deviceName,
     width: typeof settings.width === 'number' ? settings.width : null,
     height: typeof settings.height === 'number' ? settings.height : null,
-    backgroundColor: settings.backgroundColor,
+    backgroundColor: settings.backgroundColor ?? null,
   }
 }
 
@@ -356,7 +384,11 @@ export function validatePresentationPatch(
     if (typeof patch.device !== 'string') {
       protoError('BAD_DEVICE', `unknown device "${String(patch.device)}"`)
     }
-    if (patch.device === 'Custom') {
+    if (patch.device === 'auto') {
+      devicePreset = undefined
+      width = undefined
+      height = undefined
+    } else if (patch.device === 'Custom') {
       const w = patch.width
       const h = patch.height
       if (typeof w !== 'number' || !Number.isFinite(w) || w <= 0 || typeof h !== 'number' || !Number.isFinite(h) || h <= 0) {
@@ -371,8 +403,8 @@ export function validatePresentationPatch(
         protoError('BAD_DEVICE', `unknown device preset "${patch.device}"`)
       }
       devicePreset = preset.name
-      width = preset.width
-      height = preset.height
+      width = undefined
+      height = undefined
     }
   } else if (patch.width !== undefined || patch.height !== undefined) {
     if (current.devicePreset !== 'Custom') {
@@ -388,20 +420,46 @@ export function validatePresentationPatch(
   }
 
   if (patch.backgroundColor !== undefined) {
-    backgroundColor = validateColor(patch.backgroundColor, 'BAD_COLOR')
+    backgroundColor = validateColorOrAuto(patch.backgroundColor, 'BAD_COLOR')
   }
 
-  const next: PresentationSettings =
-    devicePreset === 'Custom'
-      ? { devicePreset, width, height, backgroundColor }
-      : { devicePreset, backgroundColor }
+  const next: PresentationSettings = {}
+  if (devicePreset !== undefined) next.devicePreset = devicePreset
+  if (devicePreset === 'Custom' && width !== undefined) next.width = width
+  if (devicePreset === 'Custom' && height !== undefined) next.height = height
+  if (backgroundColor !== undefined) next.backgroundColor = backgroundColor
 
   const changed =
-    next.devicePreset !== current.devicePreset ||
-    next.backgroundColor !== current.backgroundColor ||
+    (next.devicePreset ?? null) !== (current.devicePreset ?? null) ||
+    (next.backgroundColor ?? null) !== (current.backgroundColor ?? null) ||
     (next.width ?? null) !== (current.width ?? null) ||
     (next.height ?? null) !== (current.height ?? null)
 
+  return { next, changed }
+}
+
+export function validateFlowPresentationPatch(
+  current: PrototypeFlow,
+  patch: { device?: unknown; width?: unknown; height?: unknown; backgroundColor?: unknown },
+): { next: PrototypeFlow; changed: boolean } {
+  const { next: settingsNext, changed } = validatePresentationPatch(
+    {
+      devicePreset: current.device,
+      width: current.width,
+      height: current.height,
+      backgroundColor: current.backgroundColor,
+    },
+    patch,
+  )
+  const next: PrototypeFlow = {
+    id: current.id,
+    name: current.name,
+    startNodeId: current.startNodeId,
+  }
+  if (settingsNext.devicePreset !== undefined) next.device = settingsNext.devicePreset
+  if (settingsNext.width !== undefined) next.width = settingsNext.width
+  if (settingsNext.height !== undefined) next.height = settingsNext.height
+  if (settingsNext.backgroundColor !== undefined) next.backgroundColor = settingsNext.backgroundColor
   return { next, changed }
 }
 
@@ -433,9 +491,19 @@ export function isValidStoredPageData(raw: unknown): raw is PagePrototypeData {
     if (!flow || typeof flow !== 'object') return false
     const f = flow as Record<string, unknown>
     if (typeof f.id !== 'string' || typeof f.name !== 'string' || typeof f.startNodeId !== 'string') return false
+    if (f.device !== undefined && typeof f.device !== 'string') return false
+    if (f.backgroundColor !== undefined && (typeof f.backgroundColor !== 'string' || !HEX_COLOR_RE.test(f.backgroundColor))) {
+      return false
+    }
   }
   const settings = obj.settings as Record<string, unknown> | undefined
-  if (!settings || typeof settings.devicePreset !== 'string' || typeof settings.backgroundColor !== 'string') return false
-  if (!HEX_COLOR_RE.test(settings.backgroundColor)) return false
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return false
+  if (settings.devicePreset !== undefined && typeof settings.devicePreset !== 'string') return false
+  if (
+    settings.backgroundColor !== undefined &&
+    (typeof settings.backgroundColor !== 'string' || !HEX_COLOR_RE.test(settings.backgroundColor))
+  ) {
+    return false
+  }
   return true
 }

@@ -1,14 +1,62 @@
-// Per-editor Present player controller registry for Spec 55 MCP control.
+// Per-editor Present player controller registry for Spec 55/59 MCP control.
 // No Vue imports so tests run directly in Node.
 import type { Editor } from '@open-pencil/core'
+
+export interface PresentHotspotSnapshot {
+  nodeId: string
+  name: string
+  x: number
+  y: number
+  w: number
+  h: number
+  triggers: string[]
+}
 
 export interface PresentStateSnapshot {
   running: boolean
   flowId?: string
+  flowName?: string
   currentFrameId?: string
+  currentFrameName?: string
   overlayStack: string[]
   canGoBack: boolean
   canGoForward: boolean
+  controlsVisible?: boolean
+  device?: { name: string; width: number | null; height: number | null }
+  viewport?: { width: number; height: number }
+  scale?: number
+  zoomMode?: 'fit' | 'actual'
+  backdropColor?: string | null
+  pendingLink?: string | null
+  hotspots?: PresentHotspotSnapshot[]
+}
+
+export interface PresentTapResult {
+  fired: boolean
+  reason?: 'ANIMATING' | 'LINK_NOT_ALLOWED'
+  interactionId?: string
+  actionType?: string
+  currentFrameId: string
+  moved?: boolean
+  pendingLink: string | null
+}
+
+export interface PresentScreenshotOptions {
+  scale?: number
+  includeOverlays?: boolean
+}
+
+export interface PresentScreenshotResult {
+  __mcpImage: true
+  data: string
+  mimeType: 'image/png'
+  meta: {
+    width: number
+    height: number
+    scale: number
+    currentFrameId: string
+    overlayStack: string[]
+  }
 }
 
 export interface PresentController {
@@ -20,6 +68,8 @@ export interface PresentController {
   switchFlow(flowId: string): { flowId: string; currentFrameId: string }
   setControlsVisible(visible: boolean): { visible: boolean }
   state(): PresentStateSnapshot
+  tap?(nodeId: string, trigger?: string): PresentTapResult
+  screenshot?(options?: PresentScreenshotOptions): Promise<PresentScreenshotResult>
 }
 
 const controllers = new WeakMap<Editor, PresentController>()
