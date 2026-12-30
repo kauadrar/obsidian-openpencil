@@ -8,7 +8,13 @@ import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { penFormat } from '@open-pencil/core/io'
 import { installHostFonts } from '../host-font-install.ts'
 import { installFontTool } from '../font-tool.ts'
-import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, executeSpec62Command } from './spec62/index.ts'
+import {
+  installSpec62ToolPatches,
+  isSpec62McpCommand,
+  isSpec62MutatingCommand,
+  isUnifiedPrimaryCommand,
+  executeSpec62Command,
+} from './spec62/index.ts'
 import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
@@ -96,7 +102,7 @@ export async function executeHeadlessTool(
   }
   const isTokenTool = isTokensMcpCommand(command)
   const isComponentTool = isComponentMcpCommand(command)
-  const isSpec62 = isSpec62McpCommand(command)
+  const isSpec62 = isSpec62McpCommand(command) || isUnifiedPrimaryCommand(command)
   const tool = isTokenTool || isComponentTool || isSpec62 ? undefined : TOOLS_BY_NAME.get(command)
   if (!isTokenTool && !isComponentTool && !isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   const { graph, figma } = await loadHeadlessDocument(data, extension)
@@ -159,11 +165,29 @@ export async function executeHeadlessTool(
   let mutates = false
   if (isSpec62) {
     const explicitPageId = applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
-    output = await executeSpec62Command(figma, command, args, {
+    const rawOut = await executeSpec62Command(figma, command, args, {
       graph,
       pageId: explicitPageId ?? figma.currentPage?.id ?? currentPage?.id,
     })
-    mutates = isSpec62MutatingCommand(command)
+    const docKey =
+      options?.documentPath && options.documentPath.trim()
+        ? options.documentPath.trim()
+        : graph
+    const isNotFound =
+      rawOut !== null &&
+      typeof rawOut === 'object' &&
+      'code' in rawOut &&
+      (rawOut as { code?: unknown }).code === 'NODE_NOT_FOUND'
+    const hit = isNotFound ? findReplacedIdInArgs(docKey, args) : null
+    output = hit
+      ? {
+          code: 'NODE_ID_REPLACED',
+          error: `NODE_ID_REPLACED: Node "${hit.oldId}" was replaced by "${hit.newId}".`,
+          oldId: hit.oldId,
+          newId: hit.newId,
+        }
+      : rawOut
+    mutates = isSpec62MutatingCommand(command) && !hit
   } else if (command === 'switch_page') {
     const target = resolveSwitchPageTarget(graph, args, options?.documentPath)
     const changed = figma.currentPage.id !== target.id

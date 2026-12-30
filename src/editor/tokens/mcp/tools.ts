@@ -4,6 +4,7 @@ import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import { VARIABLE_TYPES } from '@open-pencil/scene-graph'
 import * as v from 'valibot'
 import { ENHANCED_SELECTION_TOOLS, SELECTION_MCP_TOOLS } from './selection.ts'
+import { ANALYZE_SPACING_DESCRIPTION, ANALYZE_SPACING_SCHEMA } from '../../../stdio/spec62/tools.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -246,15 +247,8 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
   {
     name: 'analyze_spacing',
     mutates: false,
-    description:
-      'Analyze spacing values and corner radii with numeric variable binding coverage. Supports optional id (single node) and root_id (subtree) scoping.',
-    schema: v.strictObject({
-      ...commonDocArgs,
-      id: v.optional(v.string()),
-      root_id: v.optional(v.string()),
-      grid: v.optional(v.number()),
-      gridSize: v.optional(v.number()),
-    }),
+    description: ANALYZE_SPACING_DESCRIPTION,
+    schema: ANALYZE_SPACING_SCHEMA,
   },
   {
     name: 'analyze_colors',

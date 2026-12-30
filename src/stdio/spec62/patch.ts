@@ -1,14 +1,26 @@
-// Spec 62 runtime patches for core tools that can be wrapped cleanly plugin-side without
-// touching `node_modules/@open-pencil/core` (mirrors `src/font-tool.ts`'s idempotent pattern).
-// - `analyze_spacing`: rounds float32 noise (e.g. 3.5999999046325684 -> 3.6) and uses float-safe onGrid.
-// - `query_nodes`: adds `limit`, `truncated: true` when capped, selector diagnostic `warnings`, and
-//   `code: 'XPATH_SYNTAX_ERROR'` on parse failures.
+// Spec 62 & Spec 68 runtime patches for core tools that can be wrapped cleanly plugin-side
+// without touching `node_modules/@open-pencil/core` (mirrors `src/font-tool.ts`).
+// - `analyze_spacing`: rounds float32 noise and uses float-safe onGrid.
+// - `query_nodes`: adds `limit`, `truncated: true`, selector diagnostic `warnings`, and error code.
+// - `update_node`: recomputes text bounds (WIDTH_AND_HEIGHT / HEIGHT) when text, font_size, or
+//   font_weight changes on a TEXT node, and returns post-recompute `width` and `height`.
 import type { McpServer } from '@modelcontextprotocol/server'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
 import { buildUpdateNodeStandardSchema, installSpec64NodeScrollPatches } from '../../editor/prototype/mcp/node-scroll.ts'
 import { normalizeSpacingResult, type RawSpacingResult } from './args.ts'
 import { enhanceQueryError, enhanceQueryResult } from './query.ts'
+import { safeRecomputeTextBounds } from './text-bounds.ts'
+import {
+  ANALYZE_SPACING_DESCRIPTION,
+  ANALYZE_SPACING_SCHEMA,
+  BATCH_UPDATE_DESCRIPTION,
+  BATCH_UPDATE_SCHEMA,
+  FIND_NODES_DESCRIPTION,
+  FIND_NODES_SCHEMA,
+  GET_NODE_DESCRIPTION,
+  GET_NODE_SCHEMA,
+} from './tools.ts'
 
 const PATCHED = Symbol.for('openpencil.spec62ToolPatches')
 
@@ -51,40 +63,60 @@ function patchQueryNodes(): void {
   ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
 }
 
+function patchUpdateNode(): void {
+  const tool = ALL_TOOLS.find((entry) => entry.name === 'update_node')
+  if (!tool || (tool as unknown as Record<symbol, unknown>)[PATCHED]) return
+  const execute = tool.execute.bind(tool)
+  const loadFonts = tool.loadFonts.bind(tool)
+
+  tool.loadFonts = async (figma, args) => {
+    await loadFonts(figma, args)
+    if (
+      (args.text !== undefined || args.font_size !== undefined || args.font_weight !== undefined) &&
+      typeof args.id === 'string'
+    ) {
+      const node = figma.getNodeById(args.id) as { type?: string; fontName?: { family: string; style: string } | symbol } | null
+      if (node?.type === 'TEXT' && node.fontName && typeof node.fontName === 'object' && 'family' in node.fontName) {
+        try {
+          await figma.loadFontAsync({ family: node.fontName.family, style: node.fontName.style })
+        } catch {
+          // Best effort here; measurement falls back to core's default font handling if unavailable.
+        }
+      }
+    }
+  }
+
+  tool.execute = async (figma, args) => {
+    const output = await execute(figma, args)
+    if (!output || typeof output !== 'object' || 'error' in output) return output
+    const touchedText =
+      args.text !== undefined || args.font_size !== undefined || args.font_weight !== undefined
+    if (touchedText && typeof args.id === 'string') {
+      const bounds = safeRecomputeTextBounds(figma, args.id)
+      if (bounds) {
+        return {
+          ...(output as Record<string, unknown>),
+          width: bounds.width,
+          height: bounds.height,
+        }
+      }
+    }
+    return output
+  }
+
+  ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
+}
+
 /**
- * Installs all Spec 62 plugin-side patches on `@open-pencil/core` tool executors.
+ * Installs all Spec 62 / Spec 68 plugin-side patches on `@open-pencil/core` tool executors.
  * Idempotent: safe to call from the editor bundle, live MCP server, and stdio bridge.
  */
 export function installSpec62ToolPatches(): void {
   patchAnalyzeSpacing()
   patchQueryNodes()
+  patchUpdateNode()
   installSpec64NodeScrollPatches()
 }
-
-const FIND_NODES_ENHANCED_SCHEMA = v.strictObject({
-  document_id: v.optional(v.string()),
-  page_id: v.optional(v.string()),
-  agent_name: v.optional(v.string()),
-  name: v.optional(v.string()),
-  name_match: v.optional(v.picklist(['auto', 'substring', 'glob', 'exact'])),
-  type: v.optional(v.string()),
-  root_id: v.optional(v.string()),
-  rootFrameId: v.optional(v.string()),
-  parent_id: v.optional(v.string()),
-  parentId: v.optional(v.string()),
-  limit: v.optional(v.number()),
-  offset: v.optional(v.number()),
-})
-
-const GET_NODE_ENHANCED_SCHEMA = v.strictObject({
-  document_id: v.optional(v.string()),
-  page_id: v.optional(v.string()),
-  agent_name: v.optional(v.string()),
-  id: v.string(),
-  depth: v.optional(v.number()),
-  compact: v.optional(v.boolean()),
-  fields: v.optional(v.array(v.string())),
-})
 
 export const SWITCH_PAGE_SCHEMA = v.strictObject({
   document_id: v.optional(v.string()),
@@ -116,16 +148,11 @@ export const SAVE_DOCUMENT_SCHEMA = v.strictObject({
   agent_name: v.optional(v.string()),
 })
 
-const SPEC62_FIND_KEYS = ['name_match', 'root_id', 'rootFrameId', 'parent_id', 'parentId', 'offset'] as const
-const SPEC62_GET_KEYS = ['compact', 'fields'] as const
-
 /**
- * Wraps the `McpServer` during `registerTools` (both live HTTP and stdio) so tool schemas
- * stay in sync across transports:
- * - `find_nodes` / `get_node` advertise Spec 62 parameters without top-level `path`
- * - `get_page_tree` accepts `depth` and `max_depth` aliases plus `page_id`
- * - `switch_page` accepts `page` and/or `page_id`
- * - `list_recent_documents` accepts `document_id`, `path`, `agent_name`
+ * Wraps an `McpServer` during `registerTools` so primary tools (`find_nodes`, `get_node`,
+ * `batch_update`, `analyze_spacing`) advertise the exact same shared schema object reference and
+ * route to the exact same unified handler as their `spec62_*` aliases, while also preserving
+ * Spec 64 `update_node` scroll fields and Spec 65 `get_page_tree`/`switch_page`/`list_recent_documents`.
  */
 export function wrapSpec62ToolRegistration(
   mcpServer: McpServer,
@@ -134,7 +161,7 @@ export function wrapSpec62ToolRegistration(
   const originalRegisterTool = mcpServer.registerTool.bind(mcpServer)
   const wrapped = Object.create(mcpServer) as McpServer
 
-  const forwardSpec62 = async (command: string, args: Record<string, unknown>) => {
+  const forwardUnified = async (command: string, args: Record<string, unknown>) => {
     const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
     if (res.ok === false) {
       return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
@@ -150,26 +177,20 @@ export function wrapSpec62ToolRegistration(
     if (name === 'find_nodes') {
       return (originalRegisterTool as Function)(
         name,
-        { ...config, inputSchema: toolStandardJSONSchema(FIND_NODES_ENHANCED_SCHEMA) },
-        async (args: Record<string, unknown>, extra: unknown) => {
-          if (SPEC62_FIND_KEYS.some((k) => args?.[k] !== undefined)) {
-            const { agent_name: _an, ...specArgs } = args
-            return forwardSpec62('spec62_find_nodes', specArgs)
-          }
-          return cb(args, extra)
+        { ...config, description: FIND_NODES_DESCRIPTION, inputSchema: toolStandardJSONSchema(FIND_NODES_SCHEMA) },
+        async (args: Record<string, unknown>) => {
+          const { agent_name: _an, ...specArgs } = args
+          return forwardUnified('spec62_find_nodes', specArgs)
         },
       )
     }
     if (name === 'get_node') {
       return (originalRegisterTool as Function)(
         name,
-        { ...config, inputSchema: toolStandardJSONSchema(GET_NODE_ENHANCED_SCHEMA) },
-        async (args: Record<string, unknown>, extra: unknown) => {
-          if (SPEC62_GET_KEYS.some((k) => args?.[k] !== undefined)) {
-            const { agent_name: _an, ...specArgs } = args
-            return forwardSpec62('spec62_get_node', specArgs)
-          }
-          return cb(args, extra)
+        { ...config, description: GET_NODE_DESCRIPTION, inputSchema: toolStandardJSONSchema(GET_NODE_SCHEMA) },
+        async (args: Record<string, unknown>) => {
+          const { agent_name: _an, ...specArgs } = args
+          return forwardUnified('spec62_get_node', specArgs)
         },
       )
     }
@@ -214,7 +235,7 @@ export function wrapSpec62ToolRegistration(
         { ...config, inputSchema: toolStandardJSONSchema(SWITCH_PAGE_SCHEMA) },
         async (args: Record<string, unknown>) => {
           const { agent_name: _an, ...rpcArgs } = args ?? {}
-          return forwardSpec62('switch_page', rpcArgs)
+          return forwardUnified('switch_page', rpcArgs)
         },
       )
     }
@@ -224,19 +245,28 @@ export function wrapSpec62ToolRegistration(
         { ...config, inputSchema: toolStandardJSONSchema(LIST_RECENT_DOCUMENTS_SCHEMA) },
         async (args: Record<string, unknown>) => {
           const { agent_name: _an, ...rpcArgs } = args ?? {}
-          return forwardSpec62('list_recent_documents', rpcArgs)
+          return forwardUnified('list_recent_documents', rpcArgs)
         },
       )
     }
     if (name === 'batch_update') {
-      const desc = typeof config.description === 'string' ? config.description : ''
       return (originalRegisterTool as Function)(
         name,
-        {
-          ...config,
-          description: `${desc} (For extended props like fills, strokes, stroke_weight, clips_content, effects, font, text, corner_radii use spec62_batch_update.)`.trim(),
+        { ...config, description: BATCH_UPDATE_DESCRIPTION, inputSchema: toolStandardJSONSchema(BATCH_UPDATE_SCHEMA) },
+        async (args: Record<string, unknown>) => {
+          const { agent_name: _an, ...specArgs } = args
+          return forwardUnified('spec62_batch_update', specArgs)
         },
-        cb,
+      )
+    }
+    if (name === 'analyze_spacing') {
+      return (originalRegisterTool as Function)(
+        name,
+        { ...config, description: ANALYZE_SPACING_DESCRIPTION, inputSchema: toolStandardJSONSchema(ANALYZE_SPACING_SCHEMA) },
+        async (args: Record<string, unknown>) => {
+          const { agent_name: _an, ...specArgs } = args
+          return forwardUnified('spec62_analyze_spacing', specArgs)
+        },
       )
     }
     return (originalRegisterTool as Function)(name, config, cb)

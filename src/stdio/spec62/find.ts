@@ -1,5 +1,6 @@
-// Spec 62 Item 5: Enhanced `find_nodes` with glob matching, subtree/direct-child scoping,
-// `parent_id`/`parentId`/`rootFrameId`, and pagination (`total`, `returned`, `truncated`, `nextOffset`).
+// Spec 62 Item 5 & Spec 68 R4: Unified `find_nodes` with glob matching, subtree/direct-child
+// scoping, `parent_id`/`parentId`/`rootFrameId`, and pagination (`total`, `returned`, `truncated`,
+// `nextOffset`).
 import { resolveAliases } from './args.ts'
 
 export type NameMatchMode = 'auto' | 'substring' | 'glob' | 'exact'
@@ -26,6 +27,8 @@ export interface FindNodesEnhancedEntry {
 }
 
 export interface FindNodesEnhancedResult {
+  matches: FindNodesEnhancedEntry[]
+  nodes: FindNodesEnhancedEntry[]
   count: number
   total: number
   returned: number
@@ -33,7 +36,6 @@ export interface FindNodesEnhancedResult {
   truncated: boolean
   nextOffset: number | null
   page: string
-  nodes: FindNodesEnhancedEntry[]
   warnings?: Array<{ code: 'NOT_A_CONTAINER'; message: string }>
 }
 
@@ -47,6 +49,22 @@ interface MinimalFindNode {
 
 const DEFAULT_LIMIT = 100
 const MAX_LIMIT = 1000
+export const ALLOWED_FIND_NODE_TYPES: ReadonlySet<string> = new Set([
+  'FRAME',
+  'RECTANGLE',
+  'ELLIPSE',
+  'TEXT',
+  'LINE',
+  'STAR',
+  'POLYGON',
+  'SECTION',
+  'GROUP',
+  'COMPONENT',
+  'INSTANCE',
+  'VECTOR',
+  'ROUNDED_RECTANGLE',
+])
+
 const CONTAINER_TYPES = new Set([
   'PAGE',
   'CANVAS',
@@ -75,7 +93,7 @@ export function compileGlob(pattern: string): RegExp {
   return new RegExp(regex, 'i')
 }
 
-function buildNameMatcher(name: string | undefined, mode: NameMatchMode): ((n: string) => boolean) | null {
+export function buildNameMatcher(name: string | undefined, mode: NameMatchMode): ((n: string) => boolean) | null {
   if (!name) return null
   const effective: NameMatchMode =
     mode === 'auto' ? (name.includes('*') || name.includes('?') ? 'glob' : 'substring') : mode
@@ -108,9 +126,9 @@ export function findNodesEnhanced(
     getNodeById: (id: string) => MinimalFindNode | null
   },
   rawArgs: FindNodesEnhancedArgs,
-): FindNodesEnhancedResult | { code: string; error: string } {
+): FindNodesEnhancedResult | { ok: false; code: string; error: string } {
   const aliased = resolveAliases('find_nodes', rawArgs as Record<string, unknown>)
-  if (!aliased.ok) return aliased.error
+  if (!aliased.ok) return { ok: false, ...aliased.error }
 
   const args = aliased.args as FindNodesEnhancedArgs
   const rootId = typeof args.root_id === 'string' ? args.root_id : undefined
@@ -118,8 +136,18 @@ export function findNodesEnhanced(
 
   if (rootId !== undefined && parentId !== undefined) {
     return {
+      ok: false,
       code: 'CONFLICTING_ARGUMENTS',
       error: "Cannot specify both 'root_id' and 'parent_id'. Use 'root_id' for subtree search or 'parent_id' for direct children.",
+    }
+  }
+
+  const typeFilter = args.type
+  if (typeFilter !== undefined && !ALLOWED_FIND_NODE_TYPES.has(typeFilter)) {
+    return {
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      error: `Invalid node type '${typeFilter}'. Allowed: ${[...ALLOWED_FIND_NODE_TYPES].join(', ')}.`,
     }
   }
 
@@ -128,7 +156,6 @@ export function findNodesEnhanced(
   const offset = Math.max(0, Math.floor(args.offset ?? 0))
   const mode: NameMatchMode = args.name_match ?? 'auto'
   const matchesName = buildNameMatcher(args.name, mode)
-  const typeFilter = args.type
 
   const pageName = figma.currentPage.name
 
@@ -137,10 +164,12 @@ export function findNodesEnhanced(
   if (scopeId !== undefined) {
     const found = figma.getNodeById(scopeId)
     if (!found) {
-      return { code: 'NODE_NOT_FOUND', error: `Node not found: ${scopeId}` }
+      return { ok: false, code: 'NODE_NOT_FOUND', error: `Node not found: ${scopeId}` }
     }
     if (!CONTAINER_TYPES.has(found.type) && (!found.children || found.children.length === 0)) {
       return {
+        matches: [],
+        nodes: [],
         count: 0,
         total: 0,
         returned: 0,
@@ -148,7 +177,6 @@ export function findNodesEnhanced(
         truncated: false,
         nextOffset: null,
         page: pageName,
-        nodes: [],
         warnings: [
           {
             code: 'NOT_A_CONTAINER',
@@ -209,6 +237,8 @@ export function findNodesEnhanced(
   const nextOffset = truncated ? offset + returned : null
 
   return {
+    matches,
+    nodes: matches,
     count: total,
     total,
     returned,
@@ -216,6 +246,5 @@ export function findNodesEnhanced(
     truncated,
     nextOffset,
     page: pageName,
-    nodes: matches,
   }
 }
