@@ -51,6 +51,10 @@ import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpCon
 import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
 import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
 import { removeWiresTo } from './prototype/persist.ts'
+import { notifyAgentEdit, notifyMcpEdit } from './agent-edit/store'
+import { collectMcpNodeIds } from './agent-edit/timing'
+
+export { notifyAgentEdit, notifyMcpEdit }
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -459,7 +463,14 @@ export async function executeEditorTool(
   ctx?: PrototypeMcpContext,
 ): Promise<{ output: unknown; mutates: boolean }> {
   if (isPrototypeMcpCommand(command)) {
-    return await executePrototypeMcpCommand(editor, command, args, ctx)
+    const res = await executePrototypeMcpCommand(editor, command, args, ctx)
+    if (res.mutates) {
+      const nodeIds = collectMcpNodeIds(args, res.output).filter((id) => Boolean(editor.graph.getNode(id)))
+      if (nodeIds.length > 0) {
+        notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
+      }
+    }
+    return res
   }
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
@@ -482,21 +493,37 @@ export async function executeEditorTool(
       if (node) stack.push(...node.childIds)
     }
   }
-  const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
-    const res = await tool.execute(figma, args)
-    const deletedIds = new Set<string>()
-    for (const id of beforeIds) {
-      if (!editor.graph.getNode(id)) deletedIds.add(id)
+  const versionBefore = editor.state.sceneVersion
+  try {
+    const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
+      const res = await tool.execute(figma, args)
+      const deletedIds = new Set<string>()
+      for (const id of beforeIds) {
+        if (!editor.graph.getNode(id)) deletedIds.add(id)
+      }
+      if (deletedIds.size > 0) {
+        for (const pageId of pageIds) {
+          if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
+        }
+      }
+      return res
+    })
+    editor.requestRender()
+    const nodeIds = collectMcpNodeIds(args, output)
+    if (nodeIds.length > 0) {
+      notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
     }
-    if (deletedIds.size > 0) {
-      for (const pageId of pageIds) {
-        if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
+    return { output, mutates: true }
+  } catch (err) {
+    // If a write mutated the document before throwing, still pulse the touched node IDs (spec 56).
+    if (editor.state.sceneVersion !== versionBefore) {
+      const nodeIds = collectMcpNodeIds(args, null)
+      if (nodeIds.length > 0) {
+        notifyAgentEdit({ documentId: editor, pageId: editor.state.currentPageId, nodeIds })
       }
     }
-    return res
-  })
-  editor.requestRender()
-  return { output, mutates: true }
+    throw err
+  }
 }
 
 export async function executeHeadlessTool(

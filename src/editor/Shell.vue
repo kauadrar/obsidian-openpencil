@@ -4,6 +4,7 @@
 // primitives; the look lives in styles.css under .op-shell.
 import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue'
 import { EDIT_VIEW, EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
+import type { ViewportTransform } from '@open-pencil/core/geometry'
 import SplitCanvas from './SplitCanvas.vue'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
 import { readIcon } from '@open-pencil/scene-graph/icons'
@@ -26,6 +27,7 @@ import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
 import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, OPEN_PRESENT, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import ConnectionLayer from './prototype/ConnectionLayer.vue'
 import PresentView from './prototype/present/PresentView.vue'
+import AgentEditOverlay from './agent-edit/AgentEditOverlay.vue'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
 import { createAppShortcuts } from './shortcuts'
@@ -59,6 +61,7 @@ const presentOpen = ref(false)
 const recentPageIds = ref<string[]>([])
 const previewing = ref(false)
 const previewRevision = ref(0)
+const drawnFrame = ref<ViewportTransform | null>(null)
 let sidebarBeforePreview = true
 
 function nextPlayView() {
@@ -755,6 +758,7 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         :zoom-speed="zoomSpeed"
         @ready="onReady"
         @failed="onFailed"
+        @frame="drawnFrame = $event"
         @contextmenu="onCanvasContextMenu"
         @pointermove="onCanvasPointerMove"
         @pointerleave="setPointerCanvasPoint(null)"
@@ -818,6 +822,7 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       <ZoomMenu v-if="!previewing && zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
       <PreviewPill v-if="previewing && !previewOnly" :name="designName" @reset="resetPreview" @exit="exitPreview" />
       <ConnectionLayer v-if="!previewOnly && !previewing && prototypeMode" :editor="editor" />
+      <AgentEditOverlay v-if="!previewOnly && !previewing" :editor="editor" :drawn="drawnFrame" />
       <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="presentOpen = false" />
       <CommandPalette
         v-if="!previewOnly && paletteOpen"

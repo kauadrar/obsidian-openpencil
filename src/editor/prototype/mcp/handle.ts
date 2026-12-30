@@ -298,13 +298,14 @@ async function dispatchPrototypeCommand(
       if (idx === -1) {
         protoError('FLOW_NOT_FOUND', `no flow with id "${String(flowId ?? '')}" on this page`)
       }
+      const prev = pageData.flows[idx]
       runProtoWrite(editor, { label: 'MCP: Remove prototype flow', checkPageId: pageId }, () => {
         writePagePrototypeData(editor.graph, pageId, {
           ...pageData,
           flows: pageData.flows.filter((f) => f.id !== flowId),
         })
       })
-      return { output: withDocPath({ removed: true, flowId, pageId }, ctx.documentPath), mutates: true }
+      return { output: withDocPath({ removed: true, flowId, startNodeId: prev.startNodeId, pageId }, ctx.documentPath), mutates: true }
     }
 
     case 'prototype_add_interaction': {

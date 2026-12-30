@@ -574,6 +574,11 @@ class DesignView extends FileView {
     }
     return output
   }
+  async notifyMcpEdit(nodeIds: readonly string[], pageId?: string | null): Promise<void> {
+    if (!this.mounted || nodeIds.length === 0) return
+    const mod = await this.plugin.loadEditor()
+    mod.notifyMcpEdit(this.mounted.editor, nodeIds, pageId ?? this.mounted.editor.state.currentPageId)
+  }
   applySettings(next: OpenPencilSettings): void {
     this.mounted?.applySettings(next)
   }
