@@ -1061,16 +1061,6 @@ export async function executeEditorTool(
       }
       return { output, mutates: true }
     }
-    if (command === 'switch_page') {
-      const target = resolveSwitchPageTarget(editor.graph, args, ctx?.documentPath)
-      const changed = editor.state.currentPageId !== target.id
-      if (changed) {
-        await editor.switchPage(target.id)
-      }
-      editor.clearSelection()
-      editor.requestRender()
-      return { output: { page: target.name, id: target.id, changed }, mutates: false }
-    }
 
     const tool = CORE_TOOLS_BY_NAME.get(command)
     if (!tool) throw mcpError('INVALID_ARGUMENT', `Unknown MCP tool: ${command}`)
@@ -1229,7 +1219,7 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    applyTargetPage(graph, figma, args, { documentId: options?.documentName ?? ctx?.documentName })
+    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
     const rawOut = await executeSpec62Command(figma, command, args, { graph })
     const docKey = ctx?.docKey ?? graph
     const isNotFound =

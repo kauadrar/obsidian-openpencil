@@ -397,8 +397,6 @@ export function analyzeSpacingScoped(
   let spacingUnbound = 0
   let radiiBound = 0
   let radiiUnbound = 0
-  let strokeWeightBound = 0
-  let strokeWeightUnbound = 0
 
   for (const node of nodesToAnalyze) {
     const raw = graph?.getNode(node.id)
@@ -474,16 +472,6 @@ export function analyzeSpacingScoped(
       }
     }
 
-    const strokeWeight = raw?.strokeWeight ?? node.strokeWeight
-    if (typeof strokeWeight === 'number' && Number.isFinite(strokeWeight) && strokeWeight > 0) {
-      if (boundVars['strokeWeight']) {
-        hasAnyBinding = true
-        strokeWeightBound++
-      } else {
-        strokeWeightUnbound++
-      }
-    }
-
     if (hasRelevantValue) {
       if (hasAnyBinding) boundNodes++
       else unboundNodes++
@@ -499,8 +487,8 @@ export function analyzeSpacingScoped(
 
   const spacingValues = [...new Set([...gapMap.keys(), ...paddingMap.keys()])].sort((a, b) => a - b)
   const radiiValues = [...radiusMap.keys()].sort((a, b) => a - b)
-  const numericBound = spacingBound + radiiBound + strokeWeightBound
-  const numericUnbound = spacingUnbound + radiiUnbound + strokeWeightUnbound
+  const numericBound = spacingBound + radiiBound
+  const numericUnbound = spacingUnbound + radiiUnbound
 
   return {
     scope,

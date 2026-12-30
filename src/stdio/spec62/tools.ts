@@ -12,7 +12,6 @@ import { resizeNodeWithReflow, type ResizeReflowArgs } from './reflow.ts'
 import { graphOf } from '@open-pencil/core/figma-api'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { checkGlyphs, missingGlyphsToSpec62Response } from './glyphs.ts'
-import { computeSpacingCoverage } from '../../editor/tokens/mcp/coverage.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -213,21 +212,8 @@ export async function executeSpec62Command(
     case 'spec62_resize_reflow':
       return resizeNodeWithReflow(api, args as unknown as ResizeReflowArgs)
 
-    case 'spec62_analyze_spacing': {
-      if (options?.graph) {
-        const rawGrid = args.grid ?? args.gridSize
-        const gridSize = typeof rawGrid === 'number' && rawGrid > 0 ? rawGrid : 8
-        const pageId =
-          (typeof args.page_id === 'string' && args.page_id) ||
-          options.pageId ||
-          options.graph.getPages()[0]?.id ||
-          ''
-        const id = typeof args.id === 'string' && args.id.length > 0 ? args.id : undefined
-        const rootId = typeof args.root_id === 'string' && args.root_id.length > 0 ? args.root_id : undefined
-        return computeSpacingCoverage(options.graph, pageId, gridSize, { id, root_id: rootId })
-      }
+    case 'spec62_analyze_spacing':
       return analyzeSpacingScoped(api, args)
-    }
 
     case 'spec62_check_glyphs': {
       const hasIds = args.ids !== undefined

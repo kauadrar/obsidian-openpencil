@@ -159,7 +159,6 @@ export function installSpec64NodeScrollPatches(): void {
 export function buildUpdateNodeStandardSchema(baseSchema: v.StrictObjectSchema<v.ObjectEntries, undefined>) {
   const extended = v.strictObject({
     document_id: v.optional(v.string()),
-    path: v.optional(v.string()),
     page_id: v.optional(v.string()),
     agent_name: v.optional(v.string()),
     ...baseSchema.entries,

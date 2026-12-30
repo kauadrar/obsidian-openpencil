@@ -8,7 +8,6 @@ export const MAX_SELECTION_IDS = 5_000
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
-  path: v.optional(v.string()),
   page_id: v.optional(v.string()),
 }
 
@@ -50,7 +49,7 @@ export const SELECTION_MCP_TOOLS: readonly SelectionToolDef[] = [
     description: 'Switch to a different page by name or ID and clear the current selection.',
     schema: v.strictObject({
       ...commonDocArgs,
-      page: v.string(),
+      page: v.optional(v.string()),
     }),
   },
 ]
