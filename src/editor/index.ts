@@ -115,6 +115,9 @@ export interface MountedEditor {
   canRunCommand(id: string): boolean
   runCommand(id: string): void
   placeFiles(files: File[], cx?: number, cy?: number): Promise<boolean>
+  openCommandPalette(): void
+  togglePreview(): void
+  isPreviewing(): boolean
   destroy(): void
 }
 
@@ -251,6 +254,9 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
     canRunCommand(id: string): boolean
     runCommand(id: string): void
     placeFiles(files: File[], cx?: number, cy?: number): Promise<boolean>
+    openCommandPalette(): void
+    togglePreview(): void
+    isPreviewing(): boolean
   } | null>(null)
 
   // provideEditor must sit in a parent of the components that call useEditor(), since Vue's
@@ -313,6 +319,9 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
     canRunCommand: (id) => shellRef.value?.canRunCommand(id) ?? false,
     runCommand: (id) => shellRef.value?.runCommand(id),
     placeFiles: (files, cx, cy) => shellRef.value?.placeFiles(files, cx, cy) ?? Promise.resolve(false),
+    openCommandPalette: () => shellRef.value?.openCommandPalette(),
+    togglePreview: () => shellRef.value?.togglePreview(),
+    isPreviewing: () => shellRef.value?.isPreviewing() ?? false,
     destroy() {
       offHistory()
       themeObserver.disconnect()
