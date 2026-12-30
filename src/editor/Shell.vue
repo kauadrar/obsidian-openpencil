@@ -23,7 +23,9 @@ import PreviewPill from './PreviewPill.vue'
 import CommandPalette from './CommandPalette.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
 import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
-import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
+import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, OPEN_PRESENT, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
+import ConnectionLayer from './prototype/ConnectionLayer.vue'
+import PresentView from './prototype/present/PresentView.vue'
 import { placeDroppedFiles } from './drop'
 import { deletePageWithUndo, movePageWithUndo, renamePageWithUndo } from './pages'
 import { createAppShortcuts } from './shortcuts'
@@ -52,6 +54,8 @@ const emit = defineEmits<{ save: [] }>()
 
 const notify = inject(NOTIFY, null)
 const paletteOpen = ref(false)
+const prototypeMode = ref(false)
+const presentOpen = ref(false)
 const recentPageIds = ref<string[]>([])
 const previewing = ref(false)
 const previewRevision = ref(0)
@@ -110,6 +114,8 @@ useEditorKeyboard({
         openCommandPalette()
       },
     },
+    { id: 'toggle-prototype-mode', keys: 'Shift+E', run: () => { if (props.previewOnly) return false; prototypeMode.value = !prototypeMode.value } },
+    { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { presentOpen.value = !presentOpen.value } },
     { id: 'toggle-preview', keys: 'Mod+Alt+Enter', run: () => togglePreview() },
     {
       id: 'exit-preview',
@@ -156,6 +162,7 @@ watch(
   },
 )
 provide(TOGGLE_PREVIEW, togglePreview)
+provide(OPEN_PRESENT, () => { presentOpen.value = true })
 const { canvasMenu } = useMenuModel()
 const { commands: editorCommands, runCommand: runSdkCommand } = useEditorCommands()
 const typography = useTypography()
@@ -482,6 +489,8 @@ function canRunCommand(id: string): boolean {
     case 'app.togglePixelGrid':
     case 'app.toggleSnapPixelGrid':
     case 'app.togglePreview':
+    case 'app.togglePrototypeMode':
+    case 'app.present':
       return true
     default:
       return false
@@ -530,6 +539,12 @@ function runCommand(id: string): void {
       break
     case 'app.togglePreview':
       togglePreview()
+      break
+    case 'app.togglePrototypeMode':
+      prototypeMode.value = !prototypeMode.value
+      break
+    case 'app.present':
+      presentOpen.value = true
       break
     case 'app.copyAsSVG':
       void copySelectionAsSVG(props.editor, notify ?? undefined)
@@ -801,6 +816,8 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       <button v-if="!previewing" class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
       <ZoomMenu v-if="!previewing && zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
       <PreviewPill v-if="previewing && !previewOnly" :name="designName" @reset="resetPreview" @exit="exitPreview" />
+      <ConnectionLayer v-if="!previewOnly && !previewing && prototypeMode" :editor="editor" />
+      <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="presentOpen = false" />
       <CommandPalette
         v-if="!previewOnly && paletteOpen"
         :editor="editor"

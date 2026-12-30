@@ -47,13 +47,16 @@ import ExportSection from './ExportSection.vue'
 import ShapeSection from './ShapeSection.vue'
 import TextExtrasSection from './TextExtrasSection.vue'
 import { cornerSmoothingToStored, showSmoothingRow } from './design-extras'
-import { SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, toContextEntries } from './context'
+import { OPEN_PRESENT, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, toContextEntries } from './context'
+import PrototypePanel from './prototype/PrototypePanel.vue'
 import { useMask } from '@open-pencil/vue/controls/mask'
 import { useSelectionCapabilities } from '@open-pencil/vue/editor/selection-capabilities'
 import { EYE_ICON, EYE_OFF_ICON, LAYER_ICONS, MASK_ICON } from './icons'
 
 const editor = useEditor()
 const togglePreview = inject(TOGGLE_PREVIEW, null)
+const openPresent = inject(OPEN_PRESENT, null)
+const panelTab = ref<'design' | 'prototype'>('design')
 const { node, nodes, isMulti, merged, updateAllWithUndo } = useNodeProps()
 const fills = useEditorPropertyList('fills')
 const strokes = useEditorPropertyList('strokes')
@@ -425,21 +428,31 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
 <template>
   <aside class="op-design">
     <div class="op-design-tabs">
-      <span class="op-design-tab is-active">Design</span>
-      <button
-        v-if="togglePreview"
-        type="button"
-        class="op-preview-btn"
-        title="Preview (⌥⌘↵)"
-        aria-label="Preview"
-        @click="togglePreview()"
-      >
-        <svg class="op-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4.5 2.75L13 8l-8.5 5.25V2.75z" />
-        </svg>
-        <span>Preview</span>
-      </button>
+      <div class="op-design-tab-group">
+        <button type="button" class="op-design-tab" :class="{ 'is-active': panelTab === 'design' }" @click="panelTab = 'design'">Design</button>
+        <button type="button" class="op-design-tab" :class="{ 'is-active': panelTab === 'prototype' }" @click="panelTab = 'prototype'">Prototype</button>
+      </div>
+      <div class="op-design-header-actions">
+        <button
+          v-if="togglePreview"
+          type="button"
+          class="op-preview-btn"
+          title="Preview (⌥⌘↵)"
+          aria-label="Preview"
+          @click="togglePreview()"
+        >▷ Preview</button>
+        <button
+          v-if="openPresent"
+          type="button"
+          class="op-preview-btn"
+          title="Present (⇧⌘↵)"
+          aria-label="Present"
+          @click="openPresent()"
+        >▶ Present</button>
+      </div>
     </div>
+    <PrototypePanel v-if="panelTab === 'prototype'" />
+    <template v-else>
 
     <!-- Frame tool with nothing drawn yet: the preset list only -->
     <FramePresetsPanel v-if="!hasSelection && editor.state.activeTool === 'FRAME'" />
@@ -1098,6 +1111,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
       <IconSection v-if="!isMulti" />
       <EffectsSection />
       <ExportSection />
+    </template>
     </template>
   </aside>
 </template>
