@@ -6,6 +6,7 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   DEFAULT_PRESENTATION_SETTINGS,
+  usesDirection,
   type PagePrototypeData,
   type PrototypeInteraction,
 } from './interactions.ts'
@@ -37,12 +38,20 @@ function writeRaw(graph: SceneGraph, nodeId: string, value: string | null): void
   graph.updateNode(nodeId, { pluginData: next } as Partial<SceneNode>)
 }
 
+function normalizeInteractionOnRead(ix: PrototypeInteraction): PrototypeInteraction {
+  if (ix?.animation && !usesDirection(ix.animation.type) && 'direction' in ix.animation && ix.animation.direction !== undefined) {
+    const { direction: _dropped, ...restAnim } = ix.animation
+    return { ...ix, animation: restAnim }
+  }
+  return ix
+}
+
 export function readNodeInteractions(graph: SceneGraph, nodeId: string): PrototypeInteraction[] {
   const raw = readRaw(graph.getNode(nodeId))
   if (!raw) return []
   try {
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as PrototypeInteraction[]) : []
+    return Array.isArray(parsed) ? (parsed as PrototypeInteraction[]).map(normalizeInteractionOnRead) : []
   } catch {
     return []
   }

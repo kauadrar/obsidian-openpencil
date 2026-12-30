@@ -64,6 +64,8 @@ const confirmedLinks = new Set<string>()
 const frameImages = ref<Record<string, string>>({})
 const animating = ref(false)
 const transitionStyle = ref<Record<string, string>>({})
+// Per-player variable mode overlay (Spec 58 G); reset on restart, never mutates document variables.
+const playerVariableModes = new Map<string, string>()
 
 let fadeTimer: number | null = null
 let noticeTimer: number | null = null
@@ -170,6 +172,12 @@ function runInteraction(ix: PrototypeInteraction) {
     }
     return
   }
+  if (act.type === 'SET_VARIABLE_MODE') {
+    if (act.collectionId && act.modeId) {
+      playerVariableModes.set(act.collectionId, act.modeId)
+    }
+    return
+  }
   if (!act.destinationId || !props.editor.graph.getNode(act.destinationId)) return
 
   void ensureFrameImage(act.destinationId)
@@ -201,11 +209,12 @@ function runInteraction(ix: PrototypeInteraction) {
   }
 }
 
+// Runs every matching interaction in array order (Spec 58 J).
+// Note: ON_DRAG, WHILE_HOVERING, WHILE_PRESSING have no Present handlers yet; SCROLL_TO navigates until P1 scroll viewports ship.
 function triggerEvent(spot: Hotspot, trigger: PrototypeInteraction['trigger']['type']) {
   for (const ix of spot.interactions) {
     if (ix.trigger.type === trigger) {
       runInteraction(ix)
-      return
     }
   }
 }
@@ -244,11 +253,13 @@ function switchFlow(flowId: string) {
   const f = flows.find((x) => x.id === flowId)
   if (!f) return
   selectedFlowId.value = flowId
+  playerVariableModes.clear()
   nav.value = createPresentNavState(f.startNodeId)
 }
 
 function restartFlow() {
   const startId = flows.find((f) => f.id === selectedFlowId.value)?.startNodeId ?? firstStartId
+  playerVariableModes.clear()
   nav.value = createPresentNavState(startId)
 }
 

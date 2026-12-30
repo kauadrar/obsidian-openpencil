@@ -4,8 +4,11 @@ import type { Editor } from '@open-pencil/core'
 import {
   DEFAULT_ANIMATION,
   FRAME_DEST_TYPES,
+  isSafeLinkUrl,
   makeId,
   nextFlowName,
+  requiresDestination,
+  requiresFrameDestination,
   type PrototypeAction,
   type PrototypeInteraction,
 } from '../interactions.ts'
@@ -23,14 +26,18 @@ import {
   waitForPresentController,
 } from '../present/controller.ts'
 import {
+  findPageIdForNode,
+  isNodeInPage,
+  MAX_BATCH_OPS,
   MAX_INTERACTIONS_PER_STATE,
+  ProtoMcpError,
   protoError,
   requireNodeOnPage,
   requireTopLevelFrame,
   resolveDevicePresetDimensions,
   resolvePageId,
   validateAction,
-  validateAnimation,
+  validateAnimationWithIgnored,
   validateFlowName,
   validatePresentationPatch,
   validateTrigger,
@@ -42,6 +49,8 @@ export const PROTOTYPE_WRITE_COMMANDS = new Set<string>([
   'prototype_rename_flow',
   'prototype_remove_flow',
   'prototype_add_interaction',
+  'prototype_batch_interactions',
+  'prototype_propagate_interactions',
   'prototype_update_interaction',
   'prototype_remove_interaction',
   'prototype_clear_node_interactions',
@@ -51,6 +60,7 @@ export const PROTOTYPE_WRITE_COMMANDS = new Set<string>([
 export const PROTOTYPE_READ_COMMANDS = new Set<string>([
   'prototype_get_state',
   'prototype_list_frames',
+  'prototype_audit',
   'prototype_get_presentation_settings',
 ])
 
@@ -107,7 +117,7 @@ function buildPageState(editor: Editor, pageId: string) {
     sourceNodeId: string
     sourceNodeName: string
     trigger: PrototypeInteraction['trigger']
-    action: PrototypeAction & { destinationName?: string | null }
+    action: PrototypeAction & { destinationName?: string | null; destinationPageName?: string | null }
     animation: PrototypeInteraction['animation']
   }> = []
 
@@ -121,10 +131,18 @@ function buildPageState(editor: Editor, pageId: string) {
           `page "${pageId}" exceeds ${MAX_INTERACTIONS_PER_STATE} interactions; query individual pages with page_id`,
         )
       }
-      const action: PrototypeAction & { destinationName?: string | null } = { ...ix.action }
+      const action: PrototypeAction & { destinationName?: string | null; destinationPageName?: string | null } = { ...ix.action }
       if (ix.action.destinationId !== undefined && ix.action.destinationId !== null) {
         const dest = editor.graph.getNode(ix.action.destinationId)
         action.destinationName = dest ? dest.name : null
+        const targetPageId = ix.action.destinationPageId ?? (dest ? findPageIdForNode(editor.graph, dest.id) : null)
+        if (targetPageId) {
+          const targetPage = editor.graph.getNode(targetPageId)
+          if (ix.action.destinationPageId !== undefined) {
+            action.destinationPageId = ix.action.destinationPageId
+          }
+          action.destinationPageName = targetPage ? targetPage.name : null
+        }
       }
       interactions.push({
         id: ix.id,
@@ -151,7 +169,9 @@ function buildPageState(editor: Editor, pageId: string) {
   }
 }
 
-function listTopLevelFrames(editor: Editor, pageId: string) {
+function listTopLevelFrames(editor: Editor, pageId: string, includePageMeta = false) {
+  const page = editor.graph.getNode(pageId)
+  const pageName = page?.name ?? ''
   const pageData = readPagePrototypeData(editor.graph, pageId)
   const flowStarts = new Set(pageData.flows.map((f) => f.startNodeId))
   return editor.graph
@@ -160,6 +180,7 @@ function listTopLevelFrames(editor: Editor, pageId: string) {
     .map((n) => ({
       id: n.id,
       name: n.name,
+      ...(includePageMeta ? { pageId, pageName } : {}),
       isFlowStart: flowStarts.has(n.id),
       validDestination: true as const,
     }))
@@ -170,13 +191,302 @@ function clearedActionFields(prev: PrototypeAction, next: PrototypeAction): stri
   if (prev.destinationId !== undefined && prev.destinationId !== null && next.destinationId === undefined) {
     cleared.push('destinationId')
   }
+  if (prev.destinationPageId !== undefined && next.destinationPageId === undefined) {
+    cleared.push('destinationPageId')
+  }
   if (prev.url !== undefined && next.url === undefined) {
     cleared.push('url')
   }
   if (prev.overlay !== undefined && next.overlay === undefined) {
     cleared.push('overlay')
   }
+  if (prev.collectionId !== undefined && next.collectionId === undefined) {
+    cleared.push('collectionId')
+  }
+  if (prev.modeId !== undefined && next.modeId === undefined) {
+    cleared.push('modeId')
+  }
   return cleared
+}
+
+function findEnclosingTopLevelFrame(
+  editor: Editor,
+  nodeId: string,
+  topFrameIds: Set<string>,
+): string | null {
+  let current = editor.graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 10_000) {
+    if (topFrameIds.has(current.id)) return current.id
+    if (!current.parentId) return null
+    current = editor.graph.getNode(current.parentId)
+    guard++
+  }
+  return null
+}
+
+function runPrototypeAudit(
+  editor: Editor,
+  pageIds: string[],
+  isWildcard: boolean,
+  requestedFlowId?: string,
+) {
+  const frames = new Map<string, { frameId: string; name: string; pageId: string }>()
+  const topFrameIds = new Set<string>()
+  const allFlows: Array<{ flowId: string; name: string; startNodeId: string; pageId: string }> = []
+  const collected: Array<{ nodeId: string; pageId: string; interactions: PrototypeInteraction[] }> = []
+  let totalInteractions = 0
+
+  for (const pid of pageIds) {
+    for (const child of editor.graph.getChildren(pid)) {
+      if (FRAME_DEST_TYPES.has(child.type)) {
+        topFrameIds.add(child.id)
+        frames.set(child.id, { frameId: child.id, name: child.name, pageId: pid })
+      }
+    }
+    const pageData = readPagePrototypeData(editor.graph, pid)
+    for (const f of pageData.flows) {
+      allFlows.push({ flowId: f.id, name: f.name, startNodeId: f.startNodeId, pageId: pid })
+    }
+    for (const entry of collectPageInteractions(editor.graph, pid)) {
+      totalInteractions += entry.interactions.length
+      if (totalInteractions > MAX_INTERACTIONS_PER_STATE) {
+        protoError(
+          'TOO_LARGE',
+          `document exceeds ${MAX_INTERACTIONS_PER_STATE} interactions; query individual pages with page_id`,
+        )
+      }
+      collected.push({ nodeId: entry.nodeId, pageId: pid, interactions: entry.interactions })
+    }
+  }
+
+  let flowsToAudit = allFlows
+  if (requestedFlowId) {
+    flowsToAudit = allFlows.filter((f) => f.flowId === requestedFlowId)
+    if (flowsToAudit.length === 0) {
+      protoError('FLOW_NOT_FOUND', `no flow with id "${requestedFlowId}"`)
+    }
+  }
+
+  const edges = new Map<string, Set<string>>()
+  const hasBack = new Set<string>()
+  const overlayTargets = new Set<string>()
+  const brokenLinks: Array<{ interactionId: string; sourceNodeId: string; reason: string }> = []
+  const duplicateTriggers: Array<{ sourceNodeId: string; trigger: string; interactionIds: string[] }> = []
+
+  const addEdge = (fromFrameId: string, toFrameId: string) => {
+    let set = edges.get(fromFrameId)
+    if (!set) {
+      set = new Set()
+      edges.set(fromFrameId, set)
+    }
+    set.add(toFrameId)
+  }
+
+  // Ensure all destination frames reachable via cross-page links are indexed
+  for (const { nodeId, interactions } of collected) {
+    const triggerBuckets = new Map<string, { label: string; ids: string[] }>()
+    const sourceFrameId = findEnclosingTopLevelFrame(editor, nodeId, topFrameIds)
+
+    for (const ix of interactions) {
+      const trigKey =
+        ix.trigger.type === 'KEY' && ix.trigger.key
+          ? `KEY:${ix.trigger.key.toLowerCase()}`
+          : ix.trigger.type
+      const trigLabel =
+        ix.trigger.type === 'KEY' && ix.trigger.key ? `KEY(${ix.trigger.key})` : ix.trigger.type
+      let bucket = triggerBuckets.get(trigKey)
+      if (!bucket) {
+        bucket = { label: trigLabel, ids: [] }
+        triggerBuckets.set(trigKey, bucket)
+      }
+      bucket.ids.push(ix.id)
+
+      const act = ix.action
+      if (act.type === 'BACK') {
+        if (sourceFrameId) hasBack.add(sourceFrameId)
+        continue
+      }
+      if (act.type === 'CLOSE_OVERLAY') {
+        continue
+      }
+      if (act.type === 'OPEN_LINK') {
+        if (!isSafeLinkUrl(act.url)) {
+          brokenLinks.push({ interactionId: ix.id, sourceNodeId: nodeId, reason: 'BAD_URL' })
+        }
+        continue
+      }
+      if (requiresDestination(act.type)) {
+        const destId = act.destinationId
+        if (!destId) {
+          brokenLinks.push({ interactionId: ix.id, sourceNodeId: nodeId, reason: 'NODE_NOT_FOUND' })
+          continue
+        }
+        const dest = editor.graph.getNode(destId)
+        if (!dest) {
+          brokenLinks.push({ interactionId: ix.id, sourceNodeId: nodeId, reason: 'NODE_NOT_FOUND' })
+          continue
+        }
+        if (requiresFrameDestination(act.type) && !FRAME_DEST_TYPES.has(dest.type)) {
+          brokenLinks.push({ interactionId: ix.id, sourceNodeId: nodeId, reason: 'NOT_A_FRAME' })
+          continue
+        }
+        if (act.destinationPageId && !isNodeInPage(editor.graph, act.destinationPageId, dest.id)) {
+          brokenLinks.push({ interactionId: ix.id, sourceNodeId: nodeId, reason: 'PAGE_MISMATCH' })
+        }
+        if (FRAME_DEST_TYPES.has(dest.type) && !frames.has(dest.id)) {
+          const destPageId = findPageIdForNode(editor.graph, dest.id) ?? ''
+          frames.set(dest.id, { frameId: dest.id, name: dest.name, pageId: destPageId })
+        }
+        if (act.type === 'OPEN_OVERLAY' || act.type === 'SWAP_OVERLAY') {
+          overlayTargets.add(dest.id)
+        }
+        if (sourceFrameId && frames.has(dest.id)) {
+          addEdge(sourceFrameId, dest.id)
+        }
+      }
+    }
+
+    for (const bucket of triggerBuckets.values()) {
+      if (bucket.ids.length > 1) {
+        duplicateTriggers.push({
+          sourceNodeId: nodeId,
+          trigger: bucket.label,
+          interactionIds: bucket.ids,
+        })
+      }
+    }
+  }
+
+  const allReachable = new Set<string>()
+  const flowResults: Array<{
+    flowId: string
+    name: string
+    startNodeId: string
+    reachableFrameIds: string[]
+    maxDepth: number
+  }> = []
+
+  for (const flow of flowsToAudit) {
+    const visited = new Map<string, number>()
+    if (editor.graph.getNode(flow.startNodeId)) {
+      const queue: Array<{ id: string; depth: number }> = [{ id: flow.startNodeId, depth: 0 }]
+      visited.set(flow.startNodeId, 0)
+      let head = 0
+      while (head < queue.length) {
+        const cur = queue[head++]
+        allReachable.add(cur.id)
+        const nexts = edges.get(cur.id)
+        if (!nexts) continue
+        for (const nxt of nexts) {
+          if (!visited.has(nxt)) {
+            visited.set(nxt, cur.depth + 1)
+            queue.push({ id: nxt, depth: cur.depth + 1 })
+          }
+        }
+      }
+    }
+    let maxDepth = 0
+    for (const d of visited.values()) {
+      if (d > maxDepth) maxDepth = d
+    }
+    flowResults.push({
+      flowId: flow.flowId,
+      name: flow.name,
+      startNodeId: flow.startNodeId,
+      reachableFrameIds: [...visited.keys()],
+      maxDepth,
+    })
+  }
+
+  const orphans: Array<{ frameId: string; name: string; pageId: string }> = []
+  const deadEnds: Array<{ frameId: string; name: string; pageId: string }> = []
+
+  for (const frame of frames.values()) {
+    if (topFrameIds.has(frame.frameId) && !allReachable.has(frame.frameId)) {
+      orphans.push(frame)
+    }
+    if (
+      allReachable.has(frame.frameId) &&
+      !overlayTargets.has(frame.frameId) &&
+      !hasBack.has(frame.frameId) &&
+      !(edges.get(frame.frameId)?.size)
+    ) {
+      deadEnds.push(frame)
+    }
+  }
+
+  return {
+    ...(isWildcard ? { pages: pageIds } : { pageId: pageIds[0] }),
+    flows: flowResults,
+    orphans,
+    deadEnds,
+    brokenLinks,
+    duplicateTriggers,
+    summary: {
+      frames: frames.size,
+      reachable: allReachable.size,
+      orphans: orphans.length,
+      deadEnds: deadEnds.length,
+      brokenLinks: brokenLinks.length,
+      duplicateTriggers: duplicateTriggers.length,
+    },
+  }
+}
+
+function getRelativeNamePath(editor: Editor, rootId: string, nodeId: string): string | null {
+  if (rootId === nodeId) return ''
+  const parts: string[] = []
+  let current = editor.graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 1000) {
+    if (current.id === rootId) return parts.reverse().join('/')
+    parts.push(current.name.trim())
+    if (!current.parentId) return null
+    current = editor.graph.getNode(current.parentId)
+    guard++
+  }
+  return null
+}
+
+function findEnclosingComponentId(editor: Editor, nodeId: string): string | null {
+  let current = editor.graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 1000) {
+    if (current.type === 'COMPONENT' || current.type === 'INSTANCE') return current.id
+    if (!current.parentId) return null
+    current = editor.graph.getNode(current.parentId)
+    guard++
+  }
+  return null
+}
+
+function findDescendantsByNamePath(editor: Editor, rootId: string, path: string): string[] {
+  if (path === '') return [rootId]
+  const segments = path.split('/')
+  let currentIds = [rootId]
+  for (const seg of segments) {
+    const nextIds: string[] = []
+    for (const cid of currentIds) {
+      for (const child of editor.graph.getChildren(cid)) {
+        if (child.name.trim() === seg) {
+          nextIds.push(child.id)
+        }
+      }
+    }
+    currentIds = nextIds
+    if (currentIds.length === 0) break
+  }
+  return currentIds
+}
+
+function cloneInteractionWithNewId(ix: PrototypeInteraction): PrototypeInteraction {
+  return {
+    id: makeId('ix'),
+    trigger: { ...ix.trigger },
+    action: { ...ix.action, ...(ix.action.overlay ? { overlay: { ...ix.action.overlay } } : {}) },
+    animation: { ...ix.animation },
+  }
 }
 
 function assertWritable(ctx: PrototypeMcpContext): void {
@@ -206,7 +516,16 @@ async function dispatchPrototypeCommand(
     assertWritable(ctx)
   }
 
-  // Handle wildcard page_id for prototype_get_state
+  // Handle wildcard page_id for prototype_get_state and prototype_audit
+  if (command === 'prototype_audit' && args.page_id === '*') {
+    const pageIds = editor.graph.getPages().map((p) => p.id)
+    const flowId = typeof args.flowId === 'string' && args.flowId ? args.flowId : undefined
+    return {
+      output: withDocPath(runPrototypeAudit(editor, pageIds, true, flowId), ctx.documentPath),
+      mutates: false,
+    }
+  }
+
   if (command === 'prototype_get_state' && args.page_id === '*') {
     const pages = editor.graph.getPages()
     const total: Array<ReturnType<typeof buildPageState>> = []
@@ -234,11 +553,27 @@ async function dispatchPrototypeCommand(
     case 'prototype_get_state':
       return { output: withDocPath(buildPageState(editor, pageId), ctx.documentPath), mutates: false }
 
-    case 'prototype_list_frames':
+    case 'prototype_list_frames': {
+      if (args.all_pages === true) {
+        const frames = editor.graph.getPages().flatMap((p) => listTopLevelFrames(editor, p.id, true))
+        return {
+          output: withDocPath({ frames }, ctx.documentPath),
+          mutates: false,
+        }
+      }
       return {
         output: withDocPath({ pageId, frames: listTopLevelFrames(editor, pageId) }, ctx.documentPath),
         mutates: false,
       }
+    }
+
+    case 'prototype_audit': {
+      const flowId = typeof args.flowId === 'string' && args.flowId ? args.flowId : undefined
+      return {
+        output: withDocPath(runPrototypeAudit(editor, [pageId], false, flowId), ctx.documentPath),
+        mutates: false,
+      }
+    }
 
     case 'prototype_get_presentation_settings': {
       const pageData = readPagePrototypeData(editor.graph, pageId)
@@ -312,7 +647,7 @@ async function dispatchPrototypeCommand(
       const source = requireNodeOnPage(editor.graph, pageId, args.sourceNodeId, 'sourceNodeId')
       const trigger = validateTrigger(args.trigger)
       const action = validateAction(editor.graph, pageId, args.action)
-      const animation = validateAnimation(args.animation, DEFAULT_ANIMATION)
+      const { animation, ignoredFields } = validateAnimationWithIgnored(args.animation, DEFAULT_ANIMATION)
       const interaction: PrototypeInteraction = {
         id: makeId('ix'),
         trigger,
@@ -331,11 +666,363 @@ async function dispatchPrototypeCommand(
             trigger: interaction.trigger,
             action: interaction.action,
             animation: interaction.animation,
+            ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
             pageId,
           },
           ctx.documentPath,
         ),
         mutates: true,
+      }
+    }
+
+    case 'prototype_batch_interactions': {
+      const ops = args.ops
+      if (!Array.isArray(ops) || ops.length === 0) {
+        protoError('BATCH_EMPTY', 'ops must be a non-empty array')
+      }
+      if (ops.length > MAX_BATCH_OPS) {
+        protoError('BATCH_TOO_LARGE', `batch size ${ops.length} exceeds maximum ${MAX_BATCH_OPS}`)
+      }
+      const dryRun = args.dryRun === true
+
+      // Working copy of node interaction lists & index of existing interactions on page
+      const workingLists = new Map<string, PrototypeInteraction[]>()
+      const idToNode = new Map<string, string>()
+      let pageTotalCount = 0
+      for (const entry of collectPageInteractions(editor.graph, pageId)) {
+        const copy = entry.interactions.map((ix) => ({ ...ix }))
+        workingLists.set(entry.nodeId, copy)
+        pageTotalCount += copy.length
+        for (const ix of copy) {
+          idToNode.set(ix.id, entry.nodeId)
+        }
+      }
+
+      const getNodeList = (nodeId: string): PrototypeInteraction[] => {
+        let list = workingLists.get(nodeId)
+        if (!list) {
+          list = readNodeInteractions(editor.graph, nodeId).map((ix) => ({ ...ix }))
+          workingLists.set(nodeId, list)
+          for (const ix of list) {
+            if (!idToNode.has(ix.id)) idToNode.set(ix.id, nodeId)
+          }
+        }
+        return list
+      }
+
+      const refs = new Map<string, string>()
+      const touched = new Set<string>()
+      const results: Array<{
+        index: number
+        op: string
+        id: string
+        sourceNodeId?: string
+        changed?: boolean
+        clearedFields?: string[]
+        ignoredFields?: string[]
+      }> = []
+      let addedCount = 0
+      let updatedCount = 0
+      let removedCount = 0
+      let unchangedCount = 0
+
+      for (let i = 0; i < ops.length; i++) {
+        const rawOp = ops[i]
+        try {
+          if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
+            protoError('BAD_BATCH_OP', 'op must be an object')
+          }
+          const opObj = rawOp as Record<string, unknown>
+          const opKind = opObj.op
+          if (opKind === 'add') {
+            if (typeof opObj.sourceNodeId !== 'string' || !opObj.sourceNodeId) {
+              protoError('BAD_BATCH_OP', 'add op requires sourceNodeId')
+            }
+            const source = requireNodeOnPage(editor.graph, pageId, opObj.sourceNodeId, 'sourceNodeId')
+            if (opObj.ref !== undefined) {
+              if (typeof opObj.ref !== 'string' || !opObj.ref) {
+                protoError('BAD_BATCH_OP', 'add op ref must be a non-empty string')
+              }
+              if (refs.has(opObj.ref)) {
+                protoError('BAD_BATCH_OP', `duplicate batch ref "${opObj.ref}"`)
+              }
+            }
+            const trigger = validateTrigger(opObj.trigger)
+            const action = validateAction(editor.graph, pageId, opObj.action)
+            const { animation, ignoredFields } = validateAnimationWithIgnored(opObj.animation, DEFAULT_ANIMATION)
+            if (pageTotalCount + 1 > MAX_INTERACTIONS_PER_STATE) {
+              protoError('TOO_LARGE', `batch would exceed ${MAX_INTERACTIONS_PER_STATE} interactions on page "${pageId}"`)
+            }
+            const ix: PrototypeInteraction = { id: makeId('ix'), trigger, action, animation }
+            const list = getNodeList(source.id)
+            list.push(ix)
+            idToNode.set(ix.id, source.id)
+            touched.add(source.id)
+            pageTotalCount++
+            addedCount++
+            if (typeof opObj.ref === 'string') refs.set(opObj.ref, ix.id)
+            results.push({
+              index: i,
+              op: 'add',
+              id: ix.id,
+              sourceNodeId: source.id,
+              ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+            })
+          } else if (opKind === 'update') {
+            if (typeof opObj.interactionId !== 'string' || !opObj.interactionId) {
+              protoError('BAD_BATCH_OP', 'update op requires interactionId')
+            }
+            const rawId = opObj.interactionId
+            const targetId = rawId.startsWith('ref:') ? refs.get(rawId.slice(4)) : rawId
+            if (!targetId) {
+              protoError('BAD_BATCH_OP', `unknown batch ref "${rawId}"`)
+            }
+            const nodeId = idToNode.get(targetId)
+            if (!nodeId) {
+              protoError('INTERACTION_NOT_FOUND', `no interaction with id "${targetId}" on this page`)
+            }
+            const list = getNodeList(nodeId)
+            const idx = list.findIndex((x) => x.id === targetId)
+            if (idx === -1) {
+              protoError('INTERACTION_NOT_FOUND', `no interaction with id "${targetId}" on this page`)
+            }
+            if (opObj.trigger === undefined && opObj.action === undefined && opObj.animation === undefined) {
+              protoError('BAD_ACTION', 'nothing to update: provide at least one of trigger, action, or animation')
+            }
+            const current = list[idx]
+            const nextTrigger = opObj.trigger === undefined ? current.trigger : validateTrigger(opObj.trigger)
+            const nextAction =
+              opObj.action === undefined
+                ? current.action
+                : (() => {
+                    if (!opObj.action || typeof opObj.action !== 'object' || Array.isArray(opObj.action)) {
+                      protoError('BAD_ACTION', 'action must be an object')
+                    }
+                    const patch = opObj.action as Record<string, unknown>
+                    const patchType = typeof patch.type === 'string' ? patch.type.trim().toUpperCase() : undefined
+                    const typeChanged = patchType !== undefined && patchType !== current.action.type
+                    const merged = typeChanged ? patch : { ...current.action, ...patch }
+                    return validateAction(editor.graph, pageId, merged)
+                  })()
+            let nextAnimation = current.animation
+            let ignoredFields: string[] = []
+            if (opObj.animation !== undefined) {
+              const animRes = validateAnimationWithIgnored(opObj.animation, current.animation)
+              nextAnimation = animRes.animation
+              ignoredFields = animRes.ignoredFields
+            }
+            const clearedFields = clearedActionFields(current.action, nextAction)
+            const updated: PrototypeInteraction = {
+              id: current.id,
+              trigger: nextTrigger,
+              action: nextAction,
+              animation: nextAnimation,
+            }
+            const changed = JSON.stringify(updated) !== JSON.stringify(current)
+            if (changed) {
+              list[idx] = updated
+              touched.add(nodeId)
+              updatedCount++
+            } else {
+              unchangedCount++
+            }
+            results.push({
+              index: i,
+              op: 'update',
+              id: current.id,
+              sourceNodeId: nodeId,
+              changed,
+              clearedFields,
+              ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+            })
+          } else if (opKind === 'remove') {
+            if (typeof opObj.interactionId !== 'string' || !opObj.interactionId) {
+              protoError('BAD_BATCH_OP', 'remove op requires interactionId')
+            }
+            const rawId = opObj.interactionId
+            const targetId = rawId.startsWith('ref:') ? refs.get(rawId.slice(4)) : rawId
+            if (!targetId) {
+              protoError('BAD_BATCH_OP', `unknown batch ref "${rawId}"`)
+            }
+            const nodeId = idToNode.get(targetId)
+            if (!nodeId) {
+              protoError('INTERACTION_NOT_FOUND', `no interaction with id "${targetId}" on this page`)
+            }
+            const list = getNodeList(nodeId)
+            const idx = list.findIndex((x) => x.id === targetId)
+            if (idx === -1) {
+              protoError('INTERACTION_NOT_FOUND', `no interaction with id "${targetId}" on this page`)
+            }
+            list.splice(idx, 1)
+            idToNode.delete(targetId)
+            touched.add(nodeId)
+            pageTotalCount--
+            removedCount++
+            results.push({
+              index: i,
+              op: 'remove',
+              id: targetId,
+              sourceNodeId: nodeId,
+            })
+          } else {
+            protoError('BAD_BATCH_OP', `unknown batch op "${String(opKind)}"`)
+          }
+        } catch (err) {
+          if (err instanceof ProtoMcpError) {
+            const detail = err.message.startsWith(`${err.code}: `)
+              ? err.message.slice(err.code.length + 2)
+              : err.message
+            protoError('BATCH_FAILED', `op[${i}]: ${err.code}: ${detail}`, {
+              index: i,
+              cause: err.code,
+            })
+          }
+          throw err
+        }
+      }
+
+      const applied = dryRun ? 0 : touched.size > 0 ? addedCount + updatedCount + removedCount : 0
+      if (!dryRun && touched.size > 0) {
+        runProtoWrite(
+          editor,
+          { label: 'MCP: Batch prototype interactions', nodeIds: [...touched], checkPageId: pageId },
+          () => {
+            for (const nodeId of touched) {
+              writeNodeInteractions(editor.graph, nodeId, workingLists.get(nodeId) ?? [])
+            }
+          },
+        )
+      }
+
+      return {
+        output: withDocPath(
+          {
+            pageId,
+            applied,
+            dryRun,
+            results,
+            removedCount,
+            addedCount,
+            updatedCount,
+            unchangedCount,
+          },
+          ctx.documentPath,
+        ),
+        mutates: !dryRun && touched.size > 0,
+      }
+    }
+
+    case 'prototype_propagate_interactions': {
+      const sourceId = args.sourceNodeId
+      if (typeof sourceId !== 'string' || !sourceId) {
+        protoError('NODE_NOT_FOUND', `no sourceNodeId with id "${String(sourceId ?? '')}"`)
+      }
+      const sourceNode = editor.graph.getNode(sourceId)
+      if (!sourceNode) {
+        protoError('NODE_NOT_FOUND', `no sourceNodeId with id "${sourceId}"`)
+      }
+      const sourceInteractions = readNodeInteractions(editor.graph, sourceNode.id)
+      const scope = (args.targetScope && typeof args.targetScope === 'object'
+        ? args.targetScope
+        : {}) as { componentId?: string; pageId?: string; nodeIds?: string[] }
+      const matchBy = args.matchBy === 'nodeId' ? 'nodeId' : 'name'
+      const mode = args.mode === 'append' ? 'append' : 'replace'
+      const dryRun = args.dryRun === true
+
+      const targetRoots: string[] = []
+      if (Array.isArray(scope.nodeIds)) {
+        for (const nid of scope.nodeIds) {
+          if (nid !== sourceNode.id && editor.graph.getNode(nid)) targetRoots.push(nid)
+        }
+      } else if (typeof scope.componentId === 'string' && scope.componentId) {
+        for (const p of editor.graph.getPages()) {
+          const stack = [...editor.graph.getChildren(p.id)]
+          while (stack.length > 0) {
+            const node = stack.pop()!
+            if (
+              node.type === 'INSTANCE' &&
+              (node as unknown as { componentId?: string }).componentId === scope.componentId &&
+              node.id !== sourceNode.id
+            ) {
+              targetRoots.push(node.id)
+            }
+            for (const child of editor.graph.getChildren(node.id)) {
+              stack.push(child)
+            }
+          }
+        }
+      } else if (typeof scope.pageId === 'string' && scope.pageId) {
+        const targetPage = editor.graph.getPages().find((p) => p.id === scope.pageId)
+        if (!targetPage) {
+          protoError('NODE_NOT_FOUND', `no page with id "${scope.pageId}"`)
+        }
+        for (const child of editor.graph.getChildren(targetPage.id)) {
+          if (child.id !== sourceNode.id) targetRoots.push(child.id)
+        }
+      } else {
+        protoError('BAD_ARGUMENT', 'targetScope must specify componentId, pageId, or nodeIds')
+      }
+
+      const sourceComponentId = findEnclosingComponentId(editor, sourceNode.id)
+      const relPath =
+        matchBy === 'name' && sourceComponentId
+          ? (getRelativeNamePath(editor, sourceComponentId, sourceNode.id) ?? '')
+          : ''
+
+      const skipped: Array<{ instanceId: string; reason: string }> = []
+      const writes: Array<{ nodeId: string; next: PrototypeInteraction[] }> = []
+      let propagatedTo = 0
+      let created = 0
+      let replaced = 0
+
+      for (const rootId of targetRoots) {
+        if (matchBy === 'nodeId') {
+          const existing = readNodeInteractions(editor.graph, rootId)
+          const clones = sourceInteractions.map(cloneInteractionWithNewId)
+          const next = mode === 'append' ? [...existing, ...clones] : clones
+          writes.push({ nodeId: rootId, next })
+          propagatedTo++
+          created += clones.length
+          if (mode === 'replace') replaced += existing.length
+          continue
+        }
+        const matches = findDescendantsByNamePath(editor, rootId, relPath)
+        if (matches.length === 0) {
+          skipped.push({ instanceId: rootId, reason: 'NODE_NOT_FOUND' })
+          continue
+        }
+        if (matches.length > 1) {
+          skipped.push({ instanceId: rootId, reason: 'AMBIGUOUS_TARGET' })
+          continue
+        }
+        const targetNodeId = matches[0]
+        const existing = readNodeInteractions(editor.graph, targetNodeId)
+        const clones = sourceInteractions.map(cloneInteractionWithNewId)
+        const next = mode === 'append' ? [...existing, ...clones] : clones
+        writes.push({ nodeId: targetNodeId, next })
+        propagatedTo++
+        created += clones.length
+        if (mode === 'replace') replaced += existing.length
+      }
+
+      if (!dryRun && writes.length > 0) {
+        runProtoWrite(
+          editor,
+          { label: 'MCP: Propagate prototype interactions', nodeIds: writes.map((w) => w.nodeId) },
+          () => {
+            for (const w of writes) {
+              writeNodeInteractions(editor.graph, w.nodeId, w.next)
+            }
+          },
+        )
+      }
+
+      return {
+        output: withDocPath(
+          { propagatedTo, skipped, created, replaced, dryRun },
+          ctx.documentPath,
+        ),
+        mutates: !dryRun && writes.length > 0,
       }
     }
 
@@ -354,14 +1041,18 @@ async function dispatchPrototypeCommand(
                 protoError('BAD_ACTION', 'action must be an object')
               }
               const patch = args.action as Record<string, unknown>
-              const typeChanged = patch.type !== undefined && patch.type !== current.action.type
+              const patchType = typeof patch.type === 'string' ? patch.type.trim().toUpperCase() : undefined
+              const typeChanged = patchType !== undefined && patchType !== current.action.type
               const merged = typeChanged ? patch : { ...current.action, ...patch }
               return validateAction(editor.graph, pageId, merged)
             })()
-      const nextAnimation =
-        args.animation === undefined
-          ? current.animation
-          : validateAnimation(args.animation, current.animation)
+      let nextAnimation = current.animation
+      let ignoredFields: string[] = []
+      if (args.animation !== undefined) {
+        const animRes = validateAnimationWithIgnored(args.animation, current.animation)
+        nextAnimation = animRes.animation
+        ignoredFields = animRes.ignoredFields
+      }
 
       const clearedFields = clearedActionFields(current.action, nextAction)
       const updated: PrototypeInteraction = {
@@ -373,7 +1064,17 @@ async function dispatchPrototypeCommand(
       const changed = JSON.stringify(updated) !== JSON.stringify(current)
       if (!changed) {
         return {
-          output: withDocPath({ ...current, sourceNodeId: nodeId, changed: false, clearedFields: [], pageId }, ctx.documentPath),
+          output: withDocPath(
+            {
+              ...current,
+              sourceNodeId: nodeId,
+              changed: false,
+              clearedFields: [],
+              ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+              pageId,
+            },
+            ctx.documentPath,
+          ),
           mutates: false,
         }
       }
@@ -383,7 +1084,14 @@ async function dispatchPrototypeCommand(
       })
       return {
         output: withDocPath(
-          { ...updated, sourceNodeId: nodeId, changed: true, clearedFields, pageId },
+          {
+            ...updated,
+            sourceNodeId: nodeId,
+            changed: true,
+            clearedFields,
+            ...(ignoredFields.length > 0 ? { ignoredFields } : {}),
+            pageId,
+          },
           ctx.documentPath,
         ),
         mutates: true,

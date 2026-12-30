@@ -11,9 +11,11 @@ import {
   EASING_OPTIONS,
   FRAME_DEST_TYPES,
   isSafeLinkUrl,
+  OVERLAY_POSITION_OPTIONS,
   requiresDestination,
   requiresFrameDestination,
   TRIGGER_OPTIONS,
+  usesDirection,
   type ActionType,
   type AnimationType,
   type Direction,
@@ -49,18 +51,29 @@ export type ProtoErrorCode =
   | 'PHASE2_UNSUPPORTED'
   | 'TOO_LARGE'
   | 'INTERNAL'
+  | 'BATCH_EMPTY'
+  | 'BATCH_TOO_LARGE'
+  | 'BAD_BATCH_OP'
+  | 'BATCH_FAILED'
+  | 'BAD_ARGUMENT'
+  | 'BAD_SCROLL'
+  | 'VARIABLE_NOT_FOUND'
+  | 'AMBIGUOUS_TARGET'
+  | 'PAGE_MISMATCH'
 
 export class ProtoMcpError extends Error {
   readonly code: ProtoErrorCode
-  constructor(code: ProtoErrorCode, message: string) {
+  readonly details?: Record<string, unknown>
+  constructor(code: ProtoErrorCode, message: string, details?: Record<string, unknown>) {
     super(`${code}: ${message}`)
     this.name = 'ProtoMcpError'
     this.code = code
+    if (details !== undefined) this.details = details
   }
 }
 
-export function protoError(code: ProtoErrorCode, message: string): never {
-  throw new ProtoMcpError(code, message)
+export function protoError(code: ProtoErrorCode, message: string, details?: Record<string, unknown>): never {
+  throw new ProtoMcpError(code, message, details)
 }
 
 export const MAX_URL_LENGTH = 2048
@@ -68,24 +81,47 @@ export const MAX_DELAY_MS = 60_000
 export const MAX_DURATION_MS = 3000
 export const MAX_FLOW_NAME_LENGTH = 60
 export const MAX_INTERACTIONS_PER_STATE = 5000
+export const MAX_BATCH_OPS = 1000
 
-const TRIGGER_TYPES = new Set<string>(TRIGGER_OPTIONS.map((o) => o.value))
-const ACTION_TYPES = new Set<string>(ACTION_OPTIONS.map((o) => o.value))
-const ANIMATION_TYPES = new Set<string>(ANIMATION_OPTIONS.map((o) => o.value))
-const DIRECTION_TYPES = new Set<string>(DIRECTION_OPTIONS.map((o) => o.value))
-const EASING_TYPES = new Set<string>(EASING_OPTIONS.map((o) => o.value))
-const OVERLAY_POSITIONS = new Set<string>(['CENTER', 'TRIGGER', 'OFFSET'])
+const TRIGGER_LIST = TRIGGER_OPTIONS.map((o) => o.value)
+const ACTION_LIST = ACTION_OPTIONS.map((o) => o.value)
+const ANIMATION_LIST = ANIMATION_OPTIONS.map((o) => o.value)
+const DIRECTION_LIST = DIRECTION_OPTIONS.map((o) => o.value)
+const EASING_LIST = EASING_OPTIONS.map((o) => o.value)
+
+const TRIGGER_TYPES = new Set<string>(TRIGGER_LIST)
+const ACTION_TYPES = new Set<string>(ACTION_LIST)
+const ANIMATION_TYPES = new Set<string>(ANIMATION_LIST)
+const DIRECTION_TYPES = new Set<string>(DIRECTION_LIST)
+const EASING_TYPES = new Set<string>(EASING_LIST)
+const OVERLAY_POSITIONS = new Set<string>(OVERLAY_POSITION_OPTIONS)
 
 const PHASE2_TRIGGERS = new Set<string>(['GAMEPAD', 'ON_GAMEPAD'])
 const PHASE2_ACTIONS = new Set<string>([
   'CHANGE_TO',
   'SET_VARIABLE',
-  'SET_VARIABLE_MODE',
   'CONDITIONAL',
   'UPDATE_MEDIA_RUNTIME',
 ])
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
+
+function normalizeEnum(raw: string): string {
+  return raw.trim().toUpperCase()
+}
+
+export function findPageIdForNode(graph: SceneGraph, nodeId: string): string | null {
+  const pageIds = new Set(graph.getPages().map((p) => p.id))
+  let current: SceneNode | undefined = graph.getNode(nodeId)
+  let guard = 0
+  while (current && guard < 10_000) {
+    if (pageIds.has(current.id)) return current.id
+    if (!current.parentId) return null
+    current = graph.getNode(current.parentId)
+    guard++
+  }
+  return null
+}
 
 export function isNodeInPage(graph: SceneGraph, pageId: string, nodeId: string): boolean {
   let current: SceneNode | undefined = graph.getNode(nodeId)
@@ -173,15 +209,15 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
     protoError('BAD_TRIGGER', 'trigger must be an object with a type field')
   }
   const obj = raw as Record<string, unknown>
-  const type = obj.type
-  if (typeof type !== 'string') {
+  if (typeof obj.type !== 'string') {
     protoError('BAD_TRIGGER', 'trigger.type must be a string')
   }
-  if (PHASE2_TRIGGERS.has(type.toUpperCase())) {
-    protoError('PHASE2_UNSUPPORTED', `trigger "${type}" is not supported in Phase 1`)
+  const type = normalizeEnum(obj.type)
+  if (PHASE2_TRIGGERS.has(type)) {
+    protoError('PHASE2_UNSUPPORTED', `trigger "${obj.type}" is not supported in Phase 1`)
   }
   if (!TRIGGER_TYPES.has(type)) {
-    protoError('BAD_TRIGGER', `unknown trigger type "${type}"`)
+    protoError('BAD_TRIGGER', `unknown trigger type "${obj.type}"; expected one of: ${TRIGGER_LIST.join(', ')}`)
   }
   const trigger: PrototypeTrigger = { type: type as TriggerType }
   if (type === 'AFTER_DELAY') {
@@ -194,9 +230,7 @@ export function validateTrigger(raw: unknown): PrototypeTrigger {
     }
     trigger.delayMs = delayMs
   } else if (obj.delayMs !== undefined) {
-    if (typeof obj.delayMs !== 'number' || !Number.isFinite(obj.delayMs) || obj.delayMs < 0 || obj.delayMs > MAX_DELAY_MS) {
-      protoError('BAD_TRIGGER', `trigger.delayMs must be between 0 and ${MAX_DELAY_MS}`)
-    }
+    protoError('BAD_TRIGGER', `trigger.delayMs is only allowed on AFTER_DELAY triggers (got ${type})`)
   }
   if (type === 'KEY') {
     if (typeof obj.key !== 'string' || obj.key.length === 0) {
@@ -215,9 +249,13 @@ function validateOverlay(raw: unknown): OverlayOptions {
     protoError('BAD_ACTION', 'action.overlay must be an object')
   }
   const obj = raw as Record<string, unknown>
-  const position = obj.position === undefined ? DEFAULT_OVERLAY_OPTIONS.position : obj.position
-  if (typeof position !== 'string' || !OVERLAY_POSITIONS.has(position)) {
-    protoError('BAD_ACTION', `unknown overlay position "${String(position)}"`)
+  const rawPos = obj.position === undefined ? DEFAULT_OVERLAY_OPTIONS.position : obj.position
+  if (typeof rawPos !== 'string') {
+    protoError('BAD_ACTION', `unknown overlay position "${String(rawPos)}"; expected one of: ${OVERLAY_POSITION_OPTIONS.join(', ')}`)
+  }
+  const position = normalizeEnum(rawPos)
+  if (!OVERLAY_POSITIONS.has(position)) {
+    protoError('BAD_ACTION', `unknown overlay position "${rawPos}"; expected one of: ${OVERLAY_POSITION_OPTIONS.join(', ')}`)
   }
   const closeOnOutside = obj.closeOnOutside === undefined ? DEFAULT_OVERLAY_OPTIONS.closeOnOutside : obj.closeOnOutside
   if (typeof closeOnOutside !== 'boolean') {
@@ -249,20 +287,20 @@ function validateOverlay(raw: unknown): OverlayOptions {
   return out
 }
 
-export function validateAction(graph: SceneGraph, pageId: string, raw: unknown): PrototypeAction {
+export function validateAction(graph: SceneGraph, _pageId: string, raw: unknown): PrototypeAction {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_ACTION', 'action must be an object with a type field')
   }
   const obj = raw as Record<string, unknown>
-  const type = obj.type
-  if (typeof type !== 'string') {
+  if (typeof obj.type !== 'string') {
     protoError('BAD_ACTION', 'action.type must be a string')
   }
-  if (PHASE2_ACTIONS.has(type.toUpperCase())) {
-    protoError('PHASE2_UNSUPPORTED', `action "${type}" is not supported in Phase 1`)
+  const type = normalizeEnum(obj.type)
+  if (PHASE2_ACTIONS.has(type)) {
+    protoError('PHASE2_UNSUPPORTED', `action "${obj.type}" is not supported in Phase 1`)
   }
   if (!ACTION_TYPES.has(type)) {
-    protoError('BAD_ACTION', `unknown action type "${type}"`)
+    protoError('BAD_ACTION', `unknown action type "${obj.type}"; expected one of: ${ACTION_LIST.join(', ')}`)
   }
   const actionType = type as ActionType
   const action: PrototypeAction = { type: actionType }
@@ -272,11 +310,48 @@ export function validateAction(graph: SceneGraph, pageId: string, raw: unknown):
     return action
   }
 
+  if (actionType === 'SET_VARIABLE_MODE') {
+    if (typeof obj.collectionId !== 'string' || !obj.collectionId) {
+      protoError('BAD_ACTION', 'action "SET_VARIABLE_MODE" requires collectionId')
+    }
+    if (typeof obj.modeId !== 'string' || !obj.modeId) {
+      protoError('BAD_ACTION', 'action "SET_VARIABLE_MODE" requires modeId')
+    }
+    const collection = graph.variableCollections.get(obj.collectionId)
+    if (!collection) {
+      protoError('VARIABLE_NOT_FOUND', `no variable collection with id "${obj.collectionId}"`)
+    }
+    const mode = collection.modes.find((m) => m.modeId === obj.modeId)
+    if (!mode) {
+      protoError('VARIABLE_NOT_FOUND', `no mode with id "${obj.modeId}" in collection "${obj.collectionId}"`)
+    }
+    action.collectionId = collection.id
+    action.modeId = mode.modeId
+    return action
+  }
+
   if (requiresDestination(actionType)) {
     if (typeof obj.destinationId !== 'string' || !obj.destinationId) {
       protoError('BAD_ACTION', `action "${actionType}" requires destinationId`)
     }
-    const dest = requireNodeOnPage(graph, pageId, obj.destinationId, 'destination')
+    // Global document lookup; never parse "pageId:nodeId" because Figma IDs may contain ":".
+    const dest = graph.getNode(obj.destinationId)
+    if (!dest) {
+      protoError('NODE_NOT_FOUND', `no destination with id "${obj.destinationId}" in this document`)
+    }
+    if (obj.destinationPageId !== undefined && obj.destinationPageId !== null) {
+      if (typeof obj.destinationPageId !== 'string' || !obj.destinationPageId) {
+        protoError('PAGE_MISMATCH', `invalid destinationPageId "${String(obj.destinationPageId)}"`)
+      }
+      const targetPage = graph.getPages().find((p) => p.id === obj.destinationPageId)
+      if (!targetPage || !isNodeInPage(graph, obj.destinationPageId, dest.id)) {
+        protoError(
+          'PAGE_MISMATCH',
+          `destination "${dest.id}" is not a descendant of page "${obj.destinationPageId}"`,
+        )
+      }
+      action.destinationPageId = obj.destinationPageId
+    }
     if (requiresFrameDestination(actionType) && !FRAME_DEST_TYPES.has(dest.type)) {
       protoError('NOT_A_FRAME', `destination "${dest.id}" (${dest.type}) is not a valid frame`)
     }
@@ -288,21 +363,41 @@ export function validateAction(graph: SceneGraph, pageId: string, raw: unknown):
   return action
 }
 
-export function validateAnimation(raw: unknown, base: PrototypeAnimation = DEFAULT_ANIMATION): PrototypeAnimation {
+export function validateAnimationWithIgnored(
+  raw: unknown,
+  base: PrototypeAnimation = DEFAULT_ANIMATION,
+): { animation: PrototypeAnimation; ignoredFields: string[] } {
+  const ignoredFields: string[] = []
   if (raw === undefined || raw === null) {
-    return { ...base }
+    const out: PrototypeAnimation = {
+      type: base.type,
+      durationMs: base.durationMs,
+      easing: base.easing,
+    }
+    if (usesDirection(out.type)) {
+      out.direction = base.direction ?? 'LEFT'
+    }
+    return { animation: out, ignoredFields }
   }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     protoError('BAD_ANIMATION', 'animation must be an object')
   }
   const obj = raw as Record<string, unknown>
-  const type = obj.type === undefined ? base.type : obj.type
-  if (typeof type !== 'string' || !ANIMATION_TYPES.has(type)) {
-    protoError('BAD_ANIMATION', `unknown animation type "${String(type)}"`)
+  const rawType = obj.type === undefined ? base.type : obj.type
+  if (typeof rawType !== 'string') {
+    protoError('BAD_ANIMATION', `unknown animation type "${String(rawType)}"; expected one of: ${ANIMATION_LIST.join(', ')}`)
   }
-  const easing = obj.easing === undefined ? base.easing : obj.easing
-  if (typeof easing !== 'string' || !EASING_TYPES.has(easing)) {
-    protoError('BAD_ANIMATION', `unknown animation easing "${String(easing)}"`)
+  const type = normalizeEnum(rawType)
+  if (!ANIMATION_TYPES.has(type)) {
+    protoError('BAD_ANIMATION', `unknown animation type "${rawType}"; expected one of: ${ANIMATION_LIST.join(', ')}`)
+  }
+  const rawEasing = obj.easing === undefined ? base.easing : obj.easing
+  if (typeof rawEasing !== 'string') {
+    protoError('BAD_ANIMATION', `unknown animation easing "${String(rawEasing)}"; expected one of: ${EASING_LIST.join(', ')}`)
+  }
+  const easing = normalizeEnum(rawEasing)
+  if (!EASING_TYPES.has(easing)) {
+    protoError('BAD_ANIMATION', `unknown animation easing "${rawEasing}"; expected one of: ${EASING_LIST.join(', ')}`)
   }
   const durationMs = obj.durationMs === undefined ? base.durationMs : obj.durationMs
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs)) {
@@ -311,16 +406,29 @@ export function validateAnimation(raw: unknown, base: PrototypeAnimation = DEFAU
   if (durationMs < 0 || durationMs > MAX_DURATION_MS) {
     protoError('BAD_ANIMATION', `animation.durationMs must be between 0 and ${MAX_DURATION_MS} (got ${durationMs})`)
   }
-  const direction = obj.direction === undefined ? base.direction : obj.direction
-  if (direction !== undefined && (typeof direction !== 'string' || !DIRECTION_TYPES.has(direction))) {
-    protoError('BAD_ANIMATION', `unknown animation direction "${String(direction)}"`)
-  }
-  return {
+  const animation: PrototypeAnimation = {
     type: type as AnimationType,
-    direction: direction as Direction | undefined,
     durationMs,
     easing: easing as EasingType,
   }
+  if (usesDirection(animation.type)) {
+    const rawDir = obj.direction === undefined ? (base.direction ?? 'LEFT') : obj.direction
+    if (typeof rawDir !== 'string') {
+      protoError('BAD_ANIMATION', `unknown animation direction "${String(rawDir)}"; expected one of: ${DIRECTION_LIST.join(', ')}`)
+    }
+    const direction = normalizeEnum(rawDir)
+    if (!DIRECTION_TYPES.has(direction)) {
+      protoError('BAD_ANIMATION', `unknown animation direction "${rawDir}"; expected one of: ${DIRECTION_LIST.join(', ')}`)
+    }
+    animation.direction = direction as Direction
+  } else if (obj.direction !== undefined) {
+    ignoredFields.push('direction')
+  }
+  return { animation, ignoredFields }
+}
+
+export function validateAnimation(raw: unknown, base: PrototypeAnimation = DEFAULT_ANIMATION): PrototypeAnimation {
+  return validateAnimationWithIgnored(raw, base).animation
 }
 
 export function resolveDevicePresetDimensions(

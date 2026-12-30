@@ -32,8 +32,8 @@ test('document commands are not live-only: they work on the vault files with Obs
   }
 })
 
-test('all 18 Spec 55 prototype_* tools are registered as live-only', () => {
-  assert.equal(PROTOTYPE_MCP_TOOLS.length, 18)
+test('all 21 Spec 55 + Spec 58 prototype_* tools are registered as live-only', () => {
+  assert.equal(PROTOTYPE_MCP_TOOLS.length, 21)
   for (const tool of PROTOTYPE_MCP_TOOLS) {
     assert.equal(LIVE_ONLY_TOOLS.has(tool.name), true, tool.name)
     assert.deepEqual(routeTool(tool.name, true), { kind: 'live' }, tool.name)

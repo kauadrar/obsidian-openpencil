@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createDocumentGraph, createEditor } from '@open-pencil/core'
+import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import {
   ACTION_OPTIONS,
   DEVICE_PRESETS,
+  TRIGGER_COMPATIBILITY_MATRIX,
   TRIGGER_OPTIONS,
 } from '../src/editor/prototype/interactions.ts'
 import {
@@ -21,6 +23,7 @@ import {
   PROTOTYPE_READ_COMMANDS,
   PROTOTYPE_WRITE_COMMANDS,
 } from '../src/editor/prototype/mcp/handle.ts'
+import { PROTOTYPE_MCP_TOOLS } from '../src/editor/prototype/mcp/tools.ts'
 import {
   ProtoMcpError,
 } from '../src/editor/prototype/mcp/validate.ts'
@@ -66,13 +69,13 @@ function hasUndoSteps(editor) {
   return Boolean(editor.undo.canUndo)
 }
 
-test('command classification covers all 18 Spec 55 prototype_* commands', () => {
+test('command classification covers all 21 Spec 55 + Spec 58 prototype_* commands', () => {
   const all = [
     ...PROTOTYPE_READ_COMMANDS,
     ...PROTOTYPE_WRITE_COMMANDS,
     ...PROTOTYPE_PRESENT_COMMANDS,
   ]
-  assert.equal(all.length, 18)
+  assert.equal(all.length, 21)
   for (const cmd of all) {
     assert.equal(isPrototypeMcpCommand(cmd), true, cmd)
   }
@@ -241,6 +244,8 @@ test('interactions CRUD covers all 10 triggers, all 7 actions, instance children
       action = { type: opt.value, destinationId: label.id }
     } else if (opt.value === 'OPEN_LINK') {
       action = { type: opt.value, url: 'http://example.com/docs' }
+    } else if (opt.value === 'SET_VARIABLE_MODE') {
+      continue // Tested separately with a variable collection fixture
     } else {
       action = { type: opt.value }
     }
@@ -735,4 +740,344 @@ test('wildcard page_id: "*" returns all pages and 500 interactions read under 50
   const all = await executePrototypeMcpCommand(editor, 'prototype_get_state', { page_id: '*' })
   assert.equal(all.output.pages.length, 2)
   assert.equal(all.output.pages[1].flows.length, 1)
+})
+
+test('Spec 58 A: prototype_batch_interactions atomic add/update/remove, ref, dryRun, limits, and 1 undo step', async () => {
+  const { editor, graph, page, f1, f2, f3, btn } = makeRichEditor()
+
+  // Limits: empty & too large
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_batch_interactions', { ops: [] }),
+    'BATCH_EMPTY',
+  )
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+      ops: Array.from({ length: 1001 }, () => ({ op: 'remove', interactionId: 'x' })),
+    }),
+    'BATCH_TOO_LARGE',
+  )
+  // Mobile read-only rejected
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+      ops: [{ op: 'add', sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'BACK' } }],
+    }, { mobile: true }),
+    'READ_ONLY',
+  )
+
+  // dryRun writes nothing and creates no undo step
+  const dry = await executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+    dryRun: true,
+    ops: [
+      { op: 'add', ref: 'a', sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'NAVIGATE', destinationId: f2.id } },
+      { op: 'update', interactionId: 'ref:a', action: { type: 'NAVIGATE', destinationId: f3.id } },
+    ],
+  })
+  assert.equal(dry.mutates, false)
+  assert.equal(dry.output.dryRun, true)
+  assert.equal(dry.output.addedCount, 1)
+  assert.equal(dry.output.updatedCount, 1)
+  assert.equal(readNodeInteractions(graph, btn.id).length, 0)
+  assert.equal(hasUndoSteps(editor), false)
+
+  // Atomicity: failing op at index 1 writes nothing
+  await assert.rejects(
+    executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+      ops: [
+        { op: 'add', sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'NAVIGATE', destinationId: f2.id } },
+        { op: 'add', sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'NAVIGATE', destinationId: 'missing-id' } },
+      ],
+    }),
+    (err) => {
+      assert.ok(err instanceof ProtoMcpError)
+      assert.equal(err.code, 'BATCH_FAILED')
+      assert.equal(err.details?.index, 1)
+      assert.equal(err.details?.cause, 'NODE_NOT_FOUND')
+      return true
+    },
+  )
+  assert.equal(readNodeInteractions(graph, btn.id).length, 0)
+  assert.equal(hasUndoSteps(editor), false)
+
+  // Real batch with ref update + remove
+  const res = await executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+    ops: [
+      { op: 'add', ref: 'first', sourceNodeId: btn.id, trigger: { type: 'ON_CLICK' }, action: { type: 'NAVIGATE', destinationId: f2.id } },
+      { op: 'add', ref: 'temp', sourceNodeId: btn.id, trigger: { type: 'MOUSE_ENTER' }, action: { type: 'BACK' } },
+      { op: 'update', interactionId: 'ref:first', action: { type: 'OPEN_OVERLAY', destinationId: f3.id } },
+      { op: 'remove', interactionId: 'ref:temp' },
+    ],
+  })
+  assert.equal(res.mutates, true)
+  assert.equal(res.output.addedCount, 2)
+  assert.equal(res.output.updatedCount, 1)
+  assert.equal(res.output.removedCount, 1)
+  const stored = readNodeInteractions(graph, btn.id)
+  assert.equal(stored.length, 1)
+  assert.equal(stored[0].action.type, 'OPEN_OVERLAY')
+  assert.equal(stored[0].action.overlay.position, 'CENTER')
+
+  // Single undo removes the whole batch; redo restores it
+  editor.undo.undo()
+  assert.equal(readNodeInteractions(graph, btn.id).length, 0)
+  editor.undo.redo()
+  assert.equal(readNodeInteractions(graph, btn.id).length, 1)
+
+  // Performance: 510 adds in one call < 2000ms and 1 undo step
+  const perfFrames = Array.from({ length: 510 }, (_, i) =>
+    graph.createNode('FRAME', page.id, { name: `Perf_${i}`, x: i * 10, y: 0, width: 100, height: 100 }),
+  )
+  const t0 = performance.now()
+  const perfRes = await executePrototypeMcpCommand(editor, 'prototype_batch_interactions', {
+    ops: perfFrames.map((fr) => ({
+      op: 'add',
+      sourceNodeId: f1.id,
+      trigger: { type: 'ON_CLICK' },
+      action: { type: 'NAVIGATE', destinationId: fr.id },
+    })),
+  })
+  const elapsed = performance.now() - t0
+  assert.equal(perfRes.output.addedCount, 510)
+  assert.ok(elapsed < 2000, `Expected 510 batch adds < 2000ms, got ${elapsed.toFixed(1)}ms`)
+  editor.undo.undo()
+  assert.equal(readNodeInteractions(graph, f1.id).length, 0)
+})
+
+test('Spec 58 C: cross-page destinations, PAGE_MISMATCH, pageId:nodeId rejected, and list_frames all_pages', async () => {
+  const { editor, graph, page } = makeEditor()
+  const page2 = graph.createNode('CANVAS', graph.rootId, { name: 'Screens' })
+  const compFrame = graph.createNode('COMPONENT', page.id, { name: 'NavBar', x: 0, y: 0, width: 390, height: 60 })
+  const screenHome = graph.createNode('FRAME', page2.id, { name: 'HomeScreen', x: 0, y: 0, width: 390, height: 844 })
+
+  // Cross-page add accepted
+  const added = await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    page_id: page.id,
+    sourceNodeId: compFrame.id,
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'NAVIGATE', destinationId: screenHome.id, destinationPageId: page2.id },
+  })
+  assert.equal(added.output.action.destinationId, screenHome.id)
+  assert.equal(added.output.action.destinationPageId, page2.id)
+
+  // State shows destinationName & destinationPageName
+  const st = await executePrototypeMcpCommand(editor, 'prototype_get_state', { page_id: page.id })
+  assert.equal(st.output.interactions[0].action.destinationName, 'HomeScreen')
+  assert.equal(st.output.interactions[0].action.destinationPageId, page2.id)
+  assert.equal(st.output.interactions[0].action.destinationPageName, 'Screens')
+
+  // Wrong destinationPageId -> PAGE_MISMATCH
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+      page_id: page.id,
+      sourceNodeId: compFrame.id,
+      trigger: { type: 'ON_CLICK' },
+      action: { type: 'NAVIGATE', destinationId: screenHome.id, destinationPageId: page.id },
+    }),
+    'PAGE_MISMATCH',
+  )
+
+  // "pageId:nodeId" is not parsed -> NODE_NOT_FOUND
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+      page_id: page.id,
+      sourceNodeId: compFrame.id,
+      trigger: { type: 'ON_CLICK' },
+      action: { type: 'NAVIGATE', destinationId: `${page2.id}:${screenHome.id}` },
+    }),
+    'NODE_NOT_FOUND',
+  )
+
+  // list_frames({ all_pages: true })
+  const allFrames = await executePrototypeMcpCommand(editor, 'prototype_list_frames', { all_pages: true })
+  assert.equal(allFrames.output.frames.length, 2)
+  const screenEntry = allFrames.output.frames.find((f) => f.id === screenHome.id)
+  assert.equal(screenEntry.pageId, page2.id)
+  assert.equal(screenEntry.pageName, 'Screens')
+})
+
+test('Spec 58 D: prototype_audit detects orphans, deadEnds, brokenLinks, duplicateTriggers, excludes overlays, allowed on mobile', async () => {
+  const { editor, graph, page } = makeEditor()
+  const home = graph.createNode('FRAME', page.id, { name: 'Home', x: 0, y: 0, width: 390, height: 844 })
+  const deadEnd = graph.createNode('FRAME', page.id, { name: 'DeadEnd', x: 420, y: 0, width: 390, height: 844 })
+  const overlay = graph.createNode('FRAME', page.id, { name: 'Overlay', x: 840, y: 0, width: 320, height: 400 })
+  const orphan = graph.createNode('FRAME', page.id, { name: 'Orphan', x: 1200, y: 0, width: 390, height: 844 })
+  const btn = graph.createNode('RECTANGLE', home.id, { name: 'Btn', x: 10, y: 10, width: 80, height: 40 })
+
+  await executePrototypeMcpCommand(editor, 'prototype_add_flow', { startNodeId: home.id, name: 'Main' })
+  // Duplicate ON_CLICK on btn
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: btn.id,
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'NAVIGATE', destinationId: deadEnd.id },
+  })
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: btn.id,
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'OPEN_OVERLAY', destinationId: overlay.id },
+  })
+  // Broken link (deleted node)
+  const ghost = graph.createNode('FRAME', page.id, { name: 'Ghost', x: 1600, y: 0, width: 100, height: 100 })
+  const brokenIx = await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: home.id,
+    trigger: { type: 'KEY', key: 'g' },
+    action: { type: 'NAVIGATE', destinationId: ghost.id },
+  })
+  graph.deleteNode(ghost.id)
+
+  // Audit allowed on mobile
+  const audit = await executePrototypeMcpCommand(editor, 'prototype_audit', {}, { mobile: true })
+  assert.equal(audit.mutates, false)
+  assert.deepEqual(audit.output.orphans.map((f) => f.frameId), [orphan.id])
+  assert.deepEqual(audit.output.deadEnds.map((f) => f.frameId), [deadEnd.id]) // overlay excluded
+  assert.equal(audit.output.brokenLinks.length, 1)
+  assert.equal(audit.output.brokenLinks[0].interactionId, brokenIx.output.id)
+  assert.equal(audit.output.brokenLinks[0].reason, 'NODE_NOT_FOUND')
+  assert.equal(audit.output.duplicateTriggers.length, 1)
+  assert.equal(audit.output.duplicateTriggers[0].sourceNodeId, btn.id)
+  assert.equal(audit.output.duplicateTriggers[0].trigger, 'ON_CLICK')
+  assert.equal(audit.output.summary.reachable, 3)
+  assert.equal(audit.output.summary.orphans, 1)
+  assert.equal(audit.output.summary.deadEnds, 1)
+  assert.equal(audit.output.summary.brokenLinks, 1)
+  assert.equal(audit.output.summary.duplicateTriggers, 1)
+})
+
+test('Spec 58 E/F/I/J: enum JSON schema, case-insensitive input, OPEN_OVERLAY default CENTER, direction stripping, and delayMs rule', async () => {
+  // E1: JSON Schema contains enum for all six fields
+  const addTool = PROTOTYPE_MCP_TOOLS.find((t) => t.name === 'prototype_add_interaction')
+  const jsonSchema = toolStandardJSONSchema(addTool.schema)['~standard'].jsonSchema.input({ target: 'draft-2020-12' })
+  assert.ok(Array.isArray(jsonSchema.properties.trigger.properties.type.enum))
+  assert.ok(Array.isArray(jsonSchema.properties.action.properties.type.enum))
+  assert.ok(Array.isArray(jsonSchema.properties.action.properties.overlay.properties.position.enum))
+  assert.ok(Array.isArray(jsonSchema.properties.animation.properties.type.enum))
+  assert.ok(Array.isArray(jsonSchema.properties.animation.properties.direction.enum))
+  assert.ok(Array.isArray(jsonSchema.properties.animation.properties.easing.enum))
+
+  const { editor, graph, f2, f3, btn } = makeRichEditor()
+
+  // E2 + I1: lowercase enums accepted & normalized; DISSOLVE ignores direction and reports ignoredFields
+  const dissolve = await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: btn.id,
+    trigger: { type: ' on_click ' },
+    action: { type: 'navigate', destinationId: f2.id },
+    animation: { type: 'dissolve', direction: 'LEFT', durationMs: 200, easing: 'ease_in_out' },
+  })
+  assert.equal(dissolve.output.trigger.type, 'ON_CLICK')
+  assert.equal(dissolve.output.action.type, 'NAVIGATE')
+  assert.equal(dissolve.output.animation.type, 'DISSOLVE')
+  assert.equal(dissolve.output.animation.easing, 'EASE_IN_OUT')
+  assert.equal('direction' in dissolve.output.animation, false)
+  assert.deepEqual(dissolve.output.ignoredFields, ['direction'])
+
+  // I2: read normalization strips direction from legacy stored DISSOLVE
+  graph.updateNode(btn.id, {
+    pluginData: [{
+      pluginId: 'open-pencil',
+      key: PROTO_KEY,
+      value: JSON.stringify([{
+        id: 'ix_legacy',
+        trigger: { type: 'ON_CLICK' },
+        action: { type: 'BACK' },
+        animation: { type: 'DISSOLVE', direction: 'LEFT', durationMs: 300, easing: 'EASE_OUT' },
+      }]),
+    }],
+  })
+  const readLegacy = readNodeInteractions(graph, btn.id)
+  assert.equal('direction' in readLegacy[0].animation, false)
+
+  // F1: OPEN_OVERLAY defaults position to CENTER for omitted, {}, and { closeOnOutside: true }
+  for (const overlay of [undefined, {}, { closeOnOutside: true }]) {
+    const ovRes = await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+      sourceNodeId: btn.id,
+      trigger: { type: 'ON_CLICK' },
+      action: { type: 'OPEN_OVERLAY', destinationId: f3.id, ...(overlay !== undefined ? { overlay } : {}) },
+    })
+    assert.equal(ovRes.output.action.overlay.position, 'CENTER')
+  }
+
+  // J2: delayMs on non-AFTER_DELAY rejected with BAD_TRIGGER
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+      sourceNodeId: btn.id,
+      trigger: { type: 'ON_CLICK', delayMs: 500 },
+      action: { type: 'BACK' },
+    }),
+    'BAD_TRIGGER',
+  )
+  assert.equal(TRIGGER_COMPATIBILITY_MATRIX.ON_CLICK.web, 'yes')
+  assert.equal(TRIGGER_COMPATIBILITY_MATRIX.WHILE_HOVERING.mobile, 'no')
+})
+
+test('Spec 58 G/H: SET_VARIABLE_MODE validation and prototype_propagate_interactions', async () => {
+  const { editor, graph, page, f2 } = makeRichEditor()
+  // Create a variable collection with two modes
+  const col = graph.createCollection('Theme')
+  const modeId = col.modes[0].modeId
+
+  const comp = graph.createNode('COMPONENT', page.id, { name: 'Card', x: 0, y: 1200, width: 200, height: 100 })
+  const compBtn = graph.createNode('RECTANGLE', comp.id, { name: 'Action', x: 10, y: 10, width: 80, height: 32 })
+  const inst1 = graph.createInstance(comp.id, page.id, { name: 'Card1', x: 250, y: 1200 })
+  const inst2 = graph.createInstance(comp.id, page.id, { name: 'Card2', x: 500, y: 1200 })
+
+  // SET_VARIABLE_MODE accepted for valid collection/mode
+  const vmRes = await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: compBtn.id,
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'SET_VARIABLE_MODE', collectionId: col.id, modeId },
+  })
+  assert.equal(vmRes.output.action.type, 'SET_VARIABLE_MODE')
+  assert.equal(vmRes.output.action.collectionId, col.id)
+  assert.equal(vmRes.output.action.modeId, modeId)
+
+  // Invalid collection/mode -> VARIABLE_NOT_FOUND
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+      sourceNodeId: compBtn.id,
+      trigger: { type: 'ON_CLICK' },
+      action: { type: 'SET_VARIABLE_MODE', collectionId: 'missing', modeId: 'missing' },
+    }),
+    'VARIABLE_NOT_FOUND',
+  )
+
+  // Add a navigate interaction on compBtn too, then propagate to instances
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', {
+    sourceNodeId: compBtn.id,
+    trigger: { type: 'ON_CLICK' },
+    action: { type: 'NAVIGATE', destinationId: f2.id },
+  })
+
+  // Mobile read-only rejected
+  await expectErrorCode(
+    executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', {
+      sourceNodeId: compBtn.id,
+      targetScope: { componentId: comp.id },
+    }, { mobile: true }),
+    'READ_ONLY',
+  )
+
+  // Dry run
+  const dry = await executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', {
+    sourceNodeId: compBtn.id,
+    targetScope: { componentId: comp.id },
+    dryRun: true,
+  })
+  assert.equal(dry.mutates, false)
+  assert.equal(dry.output.propagatedTo, 2)
+  assert.equal(dry.output.created, 4)
+
+  // Real propagate in 1 undo step
+  const prop = await executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', {
+    sourceNodeId: compBtn.id,
+    targetScope: { componentId: comp.id },
+  })
+  assert.equal(prop.mutates, true)
+  assert.equal(prop.output.propagatedTo, 2)
+  const inst1Btn = graph.getChildren(inst1.id).find((n) => n.name === 'Action')
+  const inst2Btn = graph.getChildren(inst2.id).find((n) => n.name === 'Action')
+  assert.equal(readNodeInteractions(graph, inst1Btn.id).length, 2)
+  assert.equal(readNodeInteractions(graph, inst2Btn.id).length, 2)
+
+  // Undo reverts all propagated writes in 1 step
+  editor.undo.undo()
+  assert.equal(readNodeInteractions(graph, inst1Btn.id).length, 0)
+  assert.equal(readNodeInteractions(graph, inst2Btn.id).length, 0)
 })

@@ -2,6 +2,14 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
+import {
+  ACTION_OPTIONS,
+  ANIMATION_OPTIONS,
+  DIRECTION_OPTIONS,
+  EASING_OPTIONS,
+  OVERLAY_POSITION_OPTIONS,
+  TRIGGER_OPTIONS,
+} from '../interactions.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -9,14 +17,21 @@ const commonDocArgs = {
   page_id: v.optional(v.string()),
 }
 
+const triggerPicklist = v.picklist(TRIGGER_OPTIONS.map((o) => o.value) as [string, ...string[]])
+const actionPicklist = v.picklist(ACTION_OPTIONS.map((o) => o.value) as [string, ...string[]])
+const animationPicklist = v.picklist(ANIMATION_OPTIONS.map((o) => o.value) as [string, ...string[]])
+const directionPicklist = v.picklist(DIRECTION_OPTIONS.map((o) => o.value) as [string, ...string[]])
+const easingPicklist = v.picklist(EASING_OPTIONS.map((o) => o.value) as [string, ...string[]])
+const overlayPositionPicklist = v.picklist([...OVERLAY_POSITION_OPTIONS] as [string, ...string[]])
+
 const triggerSchema = v.object({
-  type: v.string(),
+  type: triggerPicklist,
   delayMs: v.optional(v.number()),
   key: v.optional(v.string()),
 })
 
 const overlaySchema = v.object({
-  position: v.optional(v.string()),
+  position: v.optional(overlayPositionPicklist),
   offsetX: v.optional(v.number()),
   offsetY: v.optional(v.number()),
   closeOnOutside: v.optional(v.boolean()),
@@ -25,18 +40,53 @@ const overlaySchema = v.object({
 })
 
 const actionSchema = v.object({
-  type: v.string(),
+  type: actionPicklist,
   destinationId: v.optional(v.nullable(v.string())),
+  destinationPageId: v.optional(v.string()),
   url: v.optional(v.string()),
   overlay: v.optional(overlaySchema),
+  collectionId: v.optional(v.string()),
+  modeId: v.optional(v.string()),
 })
 
 const animationSchema = v.object({
-  type: v.optional(v.string()),
-  direction: v.optional(v.string()),
+  type: v.optional(animationPicklist),
+  direction: v.optional(directionPicklist),
   durationMs: v.optional(v.number()),
-  easing: v.optional(v.string()),
+  easing: v.optional(easingPicklist),
 })
+
+const batchOpSchema = v.union([
+  v.strictObject({
+    op: v.literal('add'),
+    ref: v.optional(v.string()),
+    sourceNodeId: v.string(),
+    trigger: triggerSchema,
+    action: actionSchema,
+    animation: v.optional(animationSchema),
+  }),
+  v.strictObject({
+    op: v.literal('update'),
+    interactionId: v.string(),
+    trigger: v.optional(triggerSchema),
+    action: v.optional(
+      v.object({
+        type: v.optional(actionPicklist),
+        destinationId: v.optional(v.nullable(v.string())),
+        destinationPageId: v.optional(v.string()),
+        url: v.optional(v.string()),
+        overlay: v.optional(overlaySchema),
+        collectionId: v.optional(v.string()),
+        modeId: v.optional(v.string()),
+      }),
+    ),
+    animation: v.optional(animationSchema),
+  }),
+  v.strictObject({
+    op: v.literal('remove'),
+    interactionId: v.string(),
+  }),
+])
 
 export interface PrototypeToolDef {
   name: string
@@ -54,8 +104,20 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_list_frames',
     description:
-      'List top-level frames on a page with id, name, isFlowStart, and validDestination: true. Use this to pick valid flow start frames and navigation/overlay destinations. Read-only.',
-    schema: v.strictObject({ ...commonDocArgs }),
+      'List top-level frames on a page with id, name, isFlowStart, and validDestination: true. Set all_pages: true to list top-level frames across every page with pageId and pageName for cross-page destinations. Read-only.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      all_pages: v.optional(v.boolean()),
+    }),
+  },
+  {
+    name: 'prototype_audit',
+    description:
+      'Audit the prototype graph (BFS per flow; use page_id: "*" for all pages, or flowId to audit one flow). Reports reachable frames, orphans, deadEnds (overlays excluded), brokenLinks (NODE_NOT_FOUND, NOT_A_FRAME, PAGE_MISMATCH, BAD_URL), duplicateTriggers, and summary counts. Read-only; allowed on mobile.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      flowId: v.optional(v.string()),
+    }),
   },
   {
     name: 'prototype_add_flow',
@@ -89,7 +151,7 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
   {
     name: 'prototype_add_interaction',
     description:
-      'Add a prototype interaction (wire) to any node on the page (including instance children). Validates trigger, action, destination, URL (http/https <= 2048 chars), and animation (duration 0-3000 ms, never clamped). Defaults animation to Instant. Returns the new interaction id. One undo step.',
+      'Add a prototype interaction (wire) to any node on the page (including instance children). Cross-page destinations are allowed globally (optional destinationPageId validated with PAGE_MISMATCH; never pass "pageId:nodeId"). OPEN_OVERLAY / SWAP_OVERLAY default overlay.position to "CENTER" when omitted. Enum inputs are accepted case-insensitively and normalized to uppercase. Direction is stored only for PUSH, SLIDE_IN, SLIDE_OUT, MOVE_IN, MOVE_OUT; direction on other types is ignored and reported in ignoredFields. delayMs is only allowed on AFTER_DELAY (BAD_TRIGGER otherwise). SET_VARIABLE_MODE validates collectionId/modeId against document variables. Trigger compatibility: ON_CLICK/AFTER_DELAY work on web & mobile; MOUSE_ENTER/LEAVE/DOWN/UP are web-only; KEY is keyboard-only; WHILE_HOVERING/WHILE_PRESSING/ON_DRAG are stored only (not yet run in Present). One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       sourceNodeId: v.string(),
@@ -99,19 +161,51 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
     }),
   },
   {
+    name: 'prototype_batch_interactions',
+    description:
+      'Atomically apply 1..1000 add/update/remove interaction operations in one undo step. Optional add.ref lets later ops reference the new interaction via interactionId: "ref:<ref>". Set dryRun: true to validate and preview without writing. All-or-nothing: any failing op aborts with BATCH_FAILED (details.index, details.cause) and writes nothing.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      ops: v.array(batchOpSchema),
+      dryRun: v.optional(v.boolean()),
+    }),
+  },
+  {
+    name: 'prototype_propagate_interactions',
+    description:
+      'One-shot copy of interactions from sourceNodeId to target nodes in targetScope ({ componentId } | { pageId } | { nodeIds }). matchBy: "name" matches descendants by relative name path (ambiguous matches are skipped with AMBIGUOUS_TARGET); "nodeId" targets the scoped nodes directly. mode: "replace" (default) or "append". Supports dryRun. One undo step.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      sourceNodeId: v.string(),
+      targetScope: v.strictObject({
+        componentId: v.optional(v.string()),
+        pageId: v.optional(v.string()),
+        nodeIds: v.optional(v.array(v.string())),
+      }),
+      matchBy: v.optional(v.picklist(['name', 'nodeId'])),
+      mode: v.optional(v.picklist(['replace', 'append'])),
+      dryRun: v.optional(v.boolean()),
+    }),
+  },
+  {
     name: 'prototype_update_interaction',
     description:
-      'Partially update an existing interaction by interactionId. Changing action.type clears fields that do not apply to the new type and reports them in clearedFields. One undo step.',
+      'Partially update an existing interaction by interactionId. Changing action.type clears fields that do not apply to the new type and reports them in clearedFields. Non-directional animations ignore direction and report it in ignoredFields. One undo step.',
     schema: v.strictObject({
       ...commonDocArgs,
       interactionId: v.string(),
       trigger: v.optional(triggerSchema),
-      action: v.optional(v.object({
-        type: v.optional(v.string()),
-        destinationId: v.optional(v.nullable(v.string())),
-        url: v.optional(v.string()),
-        overlay: v.optional(overlaySchema),
-      })),
+      action: v.optional(
+        v.object({
+          type: v.optional(actionPicklist),
+          destinationId: v.optional(v.nullable(v.string())),
+          destinationPageId: v.optional(v.string()),
+          url: v.optional(v.string()),
+          overlay: v.optional(overlaySchema),
+          collectionId: v.optional(v.string()),
+          modeId: v.optional(v.string()),
+        }),
+      ),
       animation: v.optional(animationSchema),
     }),
   },
