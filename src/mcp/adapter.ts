@@ -44,6 +44,11 @@ export interface McpHost {
   updateSettings(patch: Record<string, unknown>): Promise<Record<string, unknown>>
   getCodegenPrompt(): Promise<string>
   executeCoreTool(command: string, args: Record<string, unknown>, documentPath?: string): Promise<unknown>
+  writeExportFile?(
+    relPath: string,
+    bytes: Uint8Array,
+    options: { format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; overwrite?: boolean },
+  ): Promise<{ ok: true; path: string; bytes: number } | { ok: false; code: string; error: string; message: string; details?: Record<string, unknown> }>
   beginTransaction?(path: string | undefined, name?: unknown, pageId?: string): Promise<{ transaction_id: string; name: string; started_at: string }>
   commitTransaction?(transactionId: unknown): Promise<{ committed: true; transaction_id: string; steps: number }>
   rollbackTransaction?(transactionId: unknown): Promise<{ rolled_back: true; transaction_id: string; steps: number }>

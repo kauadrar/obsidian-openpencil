@@ -5,10 +5,12 @@
 // - `update_node`: recomputes text bounds (WIDTH_AND_HEIGHT / HEIGHT) when text, font_size, or
 //   font_weight changes on a TEXT node, and returns post-recompute `width` and `height`.
 import type { McpServer } from '@modelcontextprotocol/server'
+import { graphOf } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
 import { buildUpdateNodeStandardSchema, installSpec64NodeScrollPatches } from '../../editor/prototype/mcp/node-scroll.ts'
 import { normalizeSpacingResult, type RawSpacingResult } from './args.ts'
+import { checkGlyphs, missingGlyphsToLintIssues } from './glyphs.ts'
 import { enhanceQueryError, enhanceQueryResult } from './query.ts'
 import { safeRecomputeTextBounds } from './text-bounds.ts'
 import {
@@ -59,6 +61,36 @@ function patchQueryNodes(): void {
       )
     }
     return output
+  }
+  ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
+}
+
+function patchLint(): void {
+  const tool = ALL_TOOLS.find((entry) => entry.name === 'lint')
+  if (!tool || (tool as unknown as Record<symbol, unknown>)[PATCHED]) return
+  const execute = tool.execute.bind(tool)
+  tool.execute = async (figma, args) => {
+    const output = (await execute(figma, args)) as Record<string, unknown>
+    if (!output || typeof output !== 'object' || !Array.isArray(output.issues)) return output
+    let graph
+    try {
+      graph = graphOf(figma as never)
+    } catch {
+      return output
+    }
+    const scopeIds =
+      Array.isArray(args.ids) && args.ids.length > 0
+        ? args.ids.map(String)
+        : [figma.currentPage.id]
+    const glyphResult = await checkGlyphs(graph, scopeIds)
+    const glyphIssues = missingGlyphsToLintIssues(glyphResult)
+    if (glyphIssues.length === 0) return output
+    const prevErrors = typeof output.errors === 'number' ? output.errors : 0
+    return {
+      ...output,
+      errors: prevErrors + glyphIssues.length,
+      issues: [...glyphIssues, ...(output.issues as unknown[])],
+    }
   }
   ;(tool as unknown as Record<symbol, unknown>)[PATCHED] = true
 }
@@ -114,6 +146,7 @@ function patchUpdateNode(): void {
 export function installSpec62ToolPatches(): void {
   patchAnalyzeSpacing()
   patchQueryNodes()
+  patchLint()
   patchUpdateNode()
   installSpec64NodeScrollPatches()
 }

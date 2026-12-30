@@ -50,9 +50,20 @@ import {
   isUnifiedPrimaryCommand,
   executeSpec62Command,
   registerSpec62McpTools,
+  checkGlyphs,
+  missingGlyphsToExportWarnings,
 } from '../stdio/spec62/index.ts'
 import { LIST_RECENT_DOCUMENTS_SCHEMA, SAVE_DOCUMENT_SCHEMA, wrapSpec62ToolRegistration } from '../stdio/spec62/patch.ts'
 import { applyTargetPage, normalizeGetPageTreeArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
+import {
+  checkPdfInlineLimit,
+  computeSpec69Scale,
+  findUnknownExportImageField,
+  normalizeSpec69Format,
+  spec69Error,
+  validateOnMissingGlyph,
+  validateVaultRelativePathSyntax,
+} from '../export/spec69.ts'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
@@ -459,7 +470,32 @@ export function getCodegenPrompt(): string {
   return CODEGEN_PROMPT
 }
 
-const LIVE_FILE_OUTPUT_TOOLS = new Set(['export_svg', 'get_jsx', 'export_image', 'export_pdf'])
+const LIVE_FILE_OUTPUT_TOOLS = new Set(['export_svg', 'get_jsx'])
+
+const LIVE_EXPORT_IMAGE_SCHEMA = v.looseObject({
+  document_id: v.optional(v.string()),
+  page_id: v.optional(v.string()),
+  agent_name: v.optional(v.string()),
+  ids: v.optional(v.array(v.string())),
+  path: v.optional(v.string()),
+  format: v.optional(v.picklist(['PNG', 'JPG', 'WEBP', 'png', 'jpg', 'jpeg', 'webp']), 'PNG'),
+  scale: v.optional(v.number(), 1),
+  maxEdge: v.optional(v.number()),
+  scale_policy: v.optional(v.string(), 'fit'),
+  on_missing_glyph: v.optional(v.string(), 'warn'),
+  overwrite: v.optional(v.boolean(), false),
+})
+
+const LIVE_EXPORT_PDF_SCHEMA = v.strictObject({
+  document_id: v.optional(v.string()),
+  page_id: v.optional(v.string()),
+  agent_name: v.optional(v.string()),
+  ids: v.optional(v.array(v.string())),
+  path: v.optional(v.string()),
+  mode: v.optional(v.picklist(['single', 'frames', 'pages']), 'single'),
+  page_ids: v.optional(v.array(v.string())),
+  overwrite: v.optional(v.boolean(), false),
+})
 
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
@@ -497,6 +533,61 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
           cb,
         )
       }
+    }
+    if (name === 'export_image') {
+      return (originalRegisterTool as Function)(
+        name,
+        {
+          ...(config && typeof config === 'object' ? (config as Record<string, unknown>) : {}),
+          inputSchema: toolStandardJSONSchema(LIVE_EXPORT_IMAGE_SCHEMA),
+        },
+        async (args: Record<string, unknown>) => {
+          const unknownField = findUnknownExportImageField(args)
+          if (unknownField) {
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(spec69Error('UNKNOWN_FIELD', `Unknown field "${unknownField}" for export_image.`, { field: unknownField })) }],
+              isError: true,
+            }
+          }
+          const res = (await sendRPC({ command: 'export_image', args })) as { ok?: boolean; result?: unknown; error?: string }
+          if (res.ok === false) {
+            return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+          }
+          const r = res.result as Record<string, unknown> | undefined
+          if (r && r.ok === false && typeof r.code === 'string') {
+            return { content: [{ type: 'text' as const, text: JSON.stringify(r) }], isError: true }
+          }
+          if (r && r.__mcpImage === true && typeof r.data === 'string' && typeof r.mimeType === 'string') {
+            return {
+              content: [
+                { type: 'image' as const, data: r.data, mimeType: r.mimeType },
+                { type: 'text' as const, text: JSON.stringify(r.meta ?? {}) },
+              ],
+            }
+          }
+          return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+        },
+      )
+    }
+    if (name === 'export_pdf') {
+      return (originalRegisterTool as Function)(
+        name,
+        {
+          ...(config && typeof config === 'object' ? (config as Record<string, unknown>) : {}),
+          inputSchema: toolStandardJSONSchema(LIVE_EXPORT_PDF_SCHEMA),
+        },
+        async (args: Record<string, unknown>) => {
+          const res = (await sendRPC({ command: 'export_pdf', args })) as { ok?: boolean; result?: unknown; error?: string }
+          if (res.ok === false) {
+            return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+          }
+          const r = res.result as Record<string, unknown> | undefined
+          if (r && r.ok === false && typeof r.code === 'string') {
+            return { content: [{ type: 'text' as const, text: JSON.stringify(r) }], isError: true }
+          }
+          return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+        },
+      )
     }
     if (!LIVE_FILE_OUTPUT_TOOLS.has(name)) {
       return (originalRegisterTool as Function)(name, config, cb)
@@ -614,7 +705,210 @@ export async function parseDesignCounts(
   return { nodeCount, pageCount: pages.length }
 }
 
-export interface EditorToolContext extends PrototypeMcpContext, ComponentMcpContext {}
+export type ExportFileWriter = (
+  relPath: string,
+  bytes: Uint8Array,
+  options: { format: 'png' | 'jpg' | 'webp' | 'svg' | 'pdf'; overwrite?: boolean },
+) => Promise<{ ok: true; path: string; bytes: number } | { ok: false; code: string; error: string; message: string; details?: Record<string, unknown> }>
+
+export interface EditorToolContext extends PrototypeMcpContext, ComponentMcpContext {
+  writeExportFile?: ExportFileWriter
+}
+
+const MIME_BY_EXPORT_FORMAT: Readonly<Record<'PNG' | 'JPG' | 'WEBP', string>> = {
+  PNG: 'image/png',
+  JPG: 'image/jpeg',
+  WEBP: 'image/webp',
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
+function readPngSizeBrowser(bytes: Uint8Array): { w: number; h: number } | null {
+  if (bytes.length < 24) return null
+  if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return { w: dv.getUint32(16, false), h: dv.getUint32(20, false) }
+}
+
+async function runLiveExportImage(
+  graph: SceneGraph,
+  figma: FigmaAPI,
+  args: Record<string, unknown>,
+  writeExportFile?: ExportFileWriter,
+): Promise<unknown> {
+  const unknownField = findUnknownExportImageField(args)
+  if (unknownField) {
+    return spec69Error('UNKNOWN_FIELD', `Unknown field "${unknownField}" for export_image.`, { field: unknownField })
+  }
+  const glyphPolicy = validateOnMissingGlyph(args.on_missing_glyph)
+  if (!('value' in glyphPolicy)) return glyphPolicy
+
+  const normalizedFmt = normalizeSpec69Format(args.format ?? 'PNG')
+  if (!normalizedFmt || normalizedFmt === 'pdf') {
+    return spec69Error('INVALID_VALUE', `Unsupported image format: ${JSON.stringify(args.format)}`)
+  }
+  const format = normalizedFmt.toUpperCase() as 'PNG' | 'JPG' | 'WEBP'
+  const targetPath = typeof args.path === 'string' && args.path.length > 0 ? args.path : null
+  const overwrite = args.overwrite === true
+
+  if (targetPath !== null) {
+    const syntax = validateVaultRelativePathSyntax(targetPath, normalizedFmt)
+    if (!('segments' in syntax)) return syntax
+    if (!writeExportFile) {
+      return spec69Error('PATH_WRITE_UNAVAILABLE', 'Live plugin export_write handler is unavailable.')
+    }
+  }
+
+  const requestedIds = Array.isArray(args.ids) && args.ids.length > 0 ? args.ids.map(String) : null
+  const ids = requestedIds ?? figma.currentPage.children.map((n) => n.id)
+  const missing = ids.find((id) => !figma.getNodeById(id))
+  if (missing) return spec69Error('NODE_NOT_FOUND', `Node "${missing}" not found.`, { id: missing })
+  const nodes = ids.map((id) => figma.getNodeById(id)).filter((n): n is NonNullable<typeof n> => n !== null)
+  if (!nodes.some((n) => n.visible)) {
+    return spec69Error('NOTHING_TO_EXPORT', 'No visible content to export.')
+  }
+
+  const bounds = nodes.reduce(
+    (acc, node) => {
+      const box = node.absoluteBoundingBox
+      return {
+        minX: Math.min(acc.minX, box.x),
+        minY: Math.min(acc.minY, box.y),
+        maxX: Math.max(acc.maxX, box.x + box.width),
+        maxY: Math.max(acc.maxY, box.y + box.height),
+      }
+    },
+    { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+  )
+  const scaleResult = computeSpec69Scale(
+    bounds.maxX - bounds.minX,
+    bounds.maxY - bounds.minY,
+    args.scale,
+    args.maxEdge,
+    args.scale_policy,
+  )
+  if (!('actualScale' in scaleResult)) return scaleResult
+
+  const glyphResult = await checkGlyphs(graph, ids)
+  if (glyphPolicy.value === 'error' && glyphResult.missing.length > 0) {
+    return {
+      ok: false,
+      code: 'MISSING_GLYPH',
+      error: `Missing ${glyphResult.missing.length} glyph(s) in export scope.`,
+      missing: glyphResult.missing,
+    }
+  }
+  const warnings = missingGlyphsToExportWarnings(glyphResult)
+
+  if (!figma.exportImage) {
+    return spec69Error('NOTHING_TO_EXPORT', 'Image export is not available in this environment.')
+  }
+  const bytes = await figma.exportImage(ids, { scale: scaleResult.actualScale, format })
+  if (!bytes || bytes.length === 0) {
+    return spec69Error('NOTHING_TO_EXPORT', 'The renderer returned no image for these nodes.')
+  }
+
+  const pngSize = format === 'PNG' ? readPngSizeBrowser(bytes) : null
+  const outputSize = pngSize ?? scaleResult.outputSize
+  const meta = {
+    scaled: scaleResult.scaled,
+    actualScale: scaleResult.actualScale,
+    originalSize: scaleResult.originalSize,
+    outputSize,
+    warnings,
+  }
+
+  if (targetPath !== null && writeExportFile) {
+    const written = await writeExportFile(targetPath, bytes, { format: normalizedFmt, overwrite })
+    if (!('bytes' in written)) return written
+    return {
+      ok: true,
+      path: written.path,
+      bytes: written.bytes,
+      format: normalizedFmt,
+      ...meta,
+    }
+  }
+
+  return {
+    __mcpImage: true,
+    data: uint8ToBase64(bytes),
+    mimeType: MIME_BY_EXPORT_FORMAT[format],
+    meta: {
+      ok: true,
+      mimeType: MIME_BY_EXPORT_FORMAT[format],
+      format: normalizedFmt,
+      bytes: bytes.byteLength,
+      ...meta,
+    },
+  }
+}
+
+async function runLiveExportPdf(
+  figma: FigmaAPI,
+  pdfTool: ToolDef,
+  args: Record<string, unknown>,
+  writeExportFile?: ExportFileWriter,
+): Promise<unknown> {
+  const targetPath = typeof args.path === 'string' && args.path.length > 0 ? args.path : null
+  const overwrite = args.overwrite === true
+  if (targetPath !== null) {
+    const syntax = validateVaultRelativePathSyntax(targetPath, 'pdf')
+    if (!('segments' in syntax)) return syntax
+    if (!writeExportFile) {
+      return spec69Error('PATH_WRITE_UNAVAILABLE', 'Live plugin export_write handler is unavailable.')
+    }
+  }
+  const coreArgs: Record<string, unknown> = {}
+  if (args.ids !== undefined) coreArgs.ids = args.ids
+  if (args.mode !== undefined) coreArgs.mode = args.mode
+  if (args.page_ids !== undefined) coreArgs.page_ids = args.page_ids
+  await pdfTool.loadFonts(figma, coreArgs)
+  const result = (await pdfTool.execute(figma, coreArgs)) as Record<string, unknown>
+  if (typeof result.error === 'string' && result.error) {
+    const code = result.error === 'No visible nodes to export' ? 'NOTHING_TO_EXPORT' : 'EXPORT_FAILED'
+    return spec69Error(code, result.error)
+  }
+  const rawBytesLength =
+    typeof result.byteLength === 'number' && Number.isFinite(result.byteLength)
+      ? result.byteLength
+      : typeof result.base64 === 'string'
+        ? Math.floor((result.base64.length * 3) / 4)
+        : 0
+  if (targetPath !== null && writeExportFile) {
+    const pdfBytes = base64ToUint8(typeof result.base64 === 'string' ? result.base64 : '')
+    const written = await writeExportFile(targetPath, pdfBytes, { format: 'pdf', overwrite })
+    if (!('bytes' in written)) return written
+    return {
+      ok: true,
+      path: written.path,
+      bytes: written.bytes,
+      byteLength: written.bytes,
+      mimeType: 'application/pdf',
+      pageCount: result.pageCount,
+      pages: result.pages,
+    }
+  }
+  const limitErr = checkPdfInlineLimit(rawBytesLength)
+  if (limitErr) return limitErr
+  return result
+}
 
 export async function executeEditorTool(
   editor: Editor,
@@ -661,16 +955,14 @@ export async function executeEditorTool(
       return { output: selectionResponse([...editor.state.selectedIds]), mutates: false }
     }
     if (command === 'switch_page') {
-      const pageRef = typeof args.page === 'string' ? args.page : ''
-      const pages = editor.graph.getPages()
-      const target = pages.find((p) => p.name === pageRef) ?? pages.find((p) => p.id === pageRef)
-      if (!target) {
-        return { output: { error: `Page "${pageRef}" not found` }, mutates: false }
+      const target = resolveSwitchPageTarget(editor.graph, args, ctx?.documentPath)
+      const changed = editor.state.currentPageId !== target.id
+      if (changed) {
+        await editor.switchPage(target.id)
       }
-      await editor.switchPage(target.id)
       editor.clearSelection()
       editor.requestRender()
-      return { output: { page: target.name, id: target.id }, mutates: false }
+      return { output: { page: target.name, id: target.id, changed }, mutates: false }
     }
 
     if (isTokensMcpCommand(command)) {
@@ -773,9 +1065,10 @@ export async function executeEditorTool(
       const target = resolveSwitchPageTarget(editor.graph, args, ctx?.documentPath)
       const changed = editor.state.currentPageId !== target.id
       if (changed) {
-        editor.switchPage(target.id)
-        editor.requestRender()
+        await editor.switchPage(target.id)
       }
+      editor.clearSelection()
+      editor.requestRender()
       return { output: { page: target.name, id: target.id, changed }, mutates: false }
     }
 
@@ -788,6 +1081,12 @@ export async function executeEditorTool(
       fallbackCurrentPageId: editor.state.currentPageId,
     })
     wireExportImage(figma, editor.graph)
+    if (command === 'export_image') {
+      return { output: await runLiveExportImage(editor.graph, figma, args, ctx?.writeExportFile), mutates: false }
+    }
+    if (command === 'export_pdf') {
+      return { output: await runLiveExportPdf(figma, tool, args, ctx?.writeExportFile), mutates: false }
+    }
     const toolArgs = command === 'get_page_tree' ? normalizeGetPageTreeArgs(args) : args
     await tool.loadFonts(figma, toolArgs)
 
@@ -865,7 +1164,7 @@ export async function executeHeadlessTool(
   extension: DesignExtension,
   command: string,
   args: Record<string, unknown>,
-  ctx?: ComponentMcpContext,
+  ctx?: ComponentMcpContext & { writeExportFile?: ExportFileWriter },
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
   const isTokenTool = isTokensMcpCommand(command)
   const isComponentTool = isComponentMcpCommand(command)
@@ -930,8 +1229,8 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    applyTargetPage(graph, figma, args, { documentId: ctx?.documentName })
-    const rawOut = await executeSpec62Command(figma, command, args)
+    applyTargetPage(graph, figma, args, { documentId: options?.documentName ?? ctx?.documentName })
+    const rawOut = await executeSpec62Command(figma, command, args, { graph })
     const docKey = ctx?.docKey ?? graph
     const isNotFound =
       rawOut !== null &&
@@ -956,6 +1255,12 @@ export async function executeHeadlessTool(
       if (proxy) await figma.setCurrentPageAsync(proxy)
     }
     output = { page: target.name, id: target.id, changed }
+    mutates = false
+  } else if (command === 'export_image') {
+    output = await runLiveExportImage(graph, figma, args, ctx?.writeExportFile)
+    mutates = false
+  } else if (command === 'export_pdf' && tool) {
+    output = await runLiveExportPdf(figma, tool, args, ctx?.writeExportFile)
     mutates = false
   } else {
     const resolvedTool = tool ?? CORE_TOOLS_BY_NAME.get(command)

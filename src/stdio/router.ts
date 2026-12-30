@@ -136,16 +136,24 @@ export function coreOutput(mcp: unknown): unknown {
   const blocks = Array.isArray(reply.content) ? reply.content : []
   if (blocks.length === 0) throw new Error('The plugin returned no result for this tool')
   if (reply.isError) throw new Error(pluginErrorText(blocks[0].text))
-  // registerTools sends one image block per result; forward any companion warnings JSON block if present (spec 62).
+  // registerTools sends one image block per result; forward companion metadata JSON block if present (spec 62 / spec 69).
   const image = blocks.find((b) => b.type === 'image' && typeof b.data === 'string')
   if (image) {
-    const base = { mimeType: image.mimeType, base64: image.data, byteLength: Buffer.byteLength(image.data as string, 'base64') }
+    const base: Record<string, unknown> = {
+      mimeType: image.mimeType,
+      base64: image.data,
+      byteLength: Buffer.byteLength(image.data as string, 'base64'),
+    }
     const textBlock = blocks.find((b) => b.type === 'text' && typeof b.text === 'string')
     if (textBlock?.text) {
       try {
-        const parsed = JSON.parse(textBlock.text) as { warnings?: unknown }
-        if (Array.isArray(parsed.warnings) && parsed.warnings.length > 0) {
-          return { ...base, warnings: parsed.warnings }
+        const parsed = JSON.parse(textBlock.text) as Record<string, unknown>
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.warnings)) base.warnings = parsed.warnings
+          if (typeof parsed.scaled === 'boolean') base.scaled = parsed.scaled
+          if (typeof parsed.actualScale === 'number') base.actualScale = parsed.actualScale
+          if (parsed.originalSize && typeof parsed.originalSize === 'object') base.originalSize = parsed.originalSize
+          if (parsed.outputSize && typeof parsed.outputSize === 'object') base.outputSize = parsed.outputSize
         }
       } catch {
         // Ignore non-JSON companion text blocks.

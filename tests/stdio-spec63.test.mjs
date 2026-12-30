@@ -83,7 +83,7 @@ test('export_image writes to temp openpencil-exports, blocks outside paths, allo
     assert.equal(tmpJson.written, fs.realpathSync(tmpTarget))
     assert.ok(fs.existsSync(tmpTarget))
     assert.equal(tmpJson.base64, undefined)
-    assert.deepEqual(tmpJson.outputSize, { width: 100, height: 80 })
+    assert.deepEqual(tmpJson.outputSize, { w: 100, h: 80 })
 
     // 2. Outside root is refused with PATH_OUTSIDE_ALLOWED_ROOTS.
     const badPath = path.join(outside, 'blocked.png')
@@ -114,29 +114,29 @@ test('export_image discloses scale inline, errors on scale_policy=error, and rai
     await s.tool('create_document', { path: 'design/large.fig' })
     await s.tool('create_shape', { document_id: 'design/large.fig', type: 'RECTANGLE', name: 'Big', x: 0, y: 0, width: 3000, height: 2000 })
 
-    // Inline default maxEdge = 1280 -> scaled: true with disclosure block.
-    const inline = await s.tool('export_image', { document_id: 'design/large.fig' })
+    // Explicit maxEdge = 1280 -> scaled: true with disclosure block (Spec 69 R3).
+    const inline = await s.tool('export_image', { document_id: 'design/large.fig', maxEdge: 1280 })
     assert.equal(inline.isError, false, inline.text)
     const metaBlock = inline.content.find((c) => c.type === 'text')
     assert.ok(metaBlock, 'inline reply includes scale metadata text block')
     const meta = JSON.parse(metaBlock.text)
     assert.equal(meta.scaled, true)
-    assert.deepEqual(meta.originalSize, { width: 3000, height: 2000 })
-    assert.ok(meta.outputSize.width <= 1280)
+    assert.deepEqual(meta.originalSize, { w: 3000, h: 2000 })
+    assert.ok(meta.outputSize.w <= 1280)
     assert.ok(Math.abs(meta.actualScale - 1280 / 3000) < 0.005)
 
     // scale_policy: "error" refuses instead of downscaling.
-    const errRes = await s.tool('export_image', { document_id: 'design/large.fig', scale_policy: 'error' })
+    const errRes = await s.tool('export_image', { document_id: 'design/large.fig', maxEdge: 1280, scale_policy: 'error' })
     assert.equal(errRes.isError, true)
-    assert.equal(JSON.parse(errRes.text).code, 'OUTPUT_EXCEEDS_MAX_EDGE')
+    assert.equal(JSON.parse(errRes.text).code, 'MAX_EDGE_EXCEEDED')
 
-    // path mode raises default maxEdge to 8192 -> full 3000x2000 written.
+    // path mode with no maxEdge -> full 3000x2000 written.
     const outPath = path.join(vault, 'exports', 'full.png')
     const pathRes = await s.tool('export_image', { document_id: 'design/large.fig', path: 'exports/full.png' })
     assert.equal(pathRes.isError, false, pathRes.text)
     const pathJson = JSON.parse(pathRes.text)
     assert.equal(pathJson.scaled, false)
-    assert.deepEqual(pathJson.outputSize, { width: 3000, height: 2000 })
+    assert.deepEqual(pathJson.outputSize, { w: 3000, h: 2000 })
     const buf = fs.readFileSync(outPath)
     assert.equal(buf.readUInt32BE(16), 3000)
     assert.equal(buf.readUInt32BE(20), 2000)
@@ -228,17 +228,18 @@ test('export_pdf returns metadata on path and RESULT_TOO_LARGE when inline cap e
     assert.equal(tooLarge.isError, true)
     const errJson = JSON.parse(tooLarge.text)
     assert.equal(errJson.code, 'RESULT_TOO_LARGE')
-    assert.match(errJson.hint, /path/)
+    assert.equal(errJson.hint.param, 'path')
 
     // Path write returns metadata.
     const written = await s.tool('export_pdf', { document_id: 'design/pdf.fig', path: 'out/doc.pdf' })
     assert.equal(written.isError, false, written.text)
     const meta = JSON.parse(written.text)
-    assert.ok(meta.written.endsWith('out/doc.pdf'))
+    assert.equal(meta.ok, true)
+    assert.equal(meta.path, 'out/doc.pdf')
     assert.ok(meta.byteLength > 0)
     assert.equal(meta.pageCount, 1)
     assert.ok(Array.isArray(meta.pages))
-    assert.equal(fs.readFileSync(meta.written).subarray(0, 4).toString(), '%PDF')
+    assert.equal(fs.readFileSync(path.join(vault, meta.path)).subarray(0, 4).toString(), '%PDF')
   } finally {
     s.stop()
     removeTempDir(vault)

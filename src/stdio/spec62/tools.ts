@@ -9,8 +9,9 @@ import { applyExtendedBatch, type BatchFigmaLike } from './batch.ts'
 import { compactNodeResult } from './compact.ts'
 import { findNodesEnhanced, type FindNodesEnhancedArgs } from './find.ts'
 import { resizeNodeWithReflow, type ResizeReflowArgs } from './reflow.ts'
-import { checkMissingGlyphs, lintMissingGlyphIssues, type ShapedTextNodeInput } from './glyphs.ts'
+import { graphOf } from '@open-pencil/core/figma-api'
 import type { SceneGraph } from '@open-pencil/scene-graph'
+import { checkGlyphs, missingGlyphsToSpec62Response } from './glyphs.ts'
 import { computeSpacingCoverage } from '../../editor/tokens/mcp/coverage.ts'
 
 const commonDocArgs = {
@@ -114,12 +115,12 @@ export const SPEC62_MCP_TOOLS: readonly Spec62ToolDef[] = [
   {
     name: 'spec62_check_glyphs',
     description:
-      'Check shaped text node entries for missing glyphs using @open-pencil/core missingGlyphOccurrences. Returns matching warnings and missing-glyph lint issues.',
+      'Check visible text nodes for missing glyphs using the shared renderer fallback chain. Pass exactly one of ids: string[] or nodes: [{id: string}].',
     mutates: false,
     schema: v.strictObject({
       ...commonDocArgs,
       ids: v.optional(v.array(v.string())),
-      nodes: v.array(v.any()),
+      nodes: v.optional(v.array(v.strictObject({ id: v.string() }))),
     }),
   },
 ]
@@ -229,11 +230,69 @@ export async function executeSpec62Command(
     }
 
     case 'spec62_check_glyphs': {
-      const nodes = Array.isArray(args.nodes) ? (args.nodes as ShapedTextNodeInput[]) : []
-      const ids = Array.isArray(args.ids) ? (args.ids as string[]) : undefined
-      const warnings = checkMissingGlyphs(nodes, ids)
-      const lint_issues = lintMissingGlyphIssues(warnings)
-      return { warnings, lint_issues }
+      const hasIds = args.ids !== undefined
+      const hasNodes = args.nodes !== undefined
+      if (hasIds && hasNodes) {
+        return {
+          ok: false,
+          code: 'INVALID_PARAMS',
+          error: 'Pass exactly one of "ids" or "nodes", not both.',
+        }
+      }
+      if (!hasIds && !hasNodes) {
+        return {
+          ok: false,
+          code: 'INVALID_PARAMS',
+          error: 'Pass exactly one of "ids" or "nodes".',
+        }
+      }
+      let targetIds: string[]
+      if (hasIds) {
+        if (!Array.isArray(args.ids) || args.ids.length === 0 || !args.ids.every((id) => typeof id === 'string' && id.length > 0)) {
+          return {
+            ok: false,
+            code: 'INVALID_PARAMS',
+            error: '"ids" must be a non-empty array of node id strings.',
+          }
+        }
+        targetIds = args.ids
+      } else {
+        if (
+          !Array.isArray(args.nodes) ||
+          args.nodes.length === 0 ||
+          !args.nodes.every((n) => n && typeof n === 'object' && typeof (n as { id?: unknown }).id === 'string' && (n as { id: string }).id.length > 0)
+        ) {
+          return {
+            ok: false,
+            code: 'INVALID_PARAMS',
+            error: '"nodes" must be a non-empty array of { id: string } objects.',
+          }
+        }
+        targetIds = (args.nodes as Array<{ id: string }>).map((n) => n.id)
+      }
+
+      const missingId = targetIds.find((id) => !api.getNodeById(id))
+      if (missingId) {
+        return {
+          ok: false,
+          code: 'NODE_NOT_FOUND',
+          error: `Node "${missingId}" not found.`,
+        }
+      }
+
+      let graph: unknown = options?.graph
+      if (!graph) {
+        try {
+          graph = graphOf(api as never)
+        } catch {
+          graph = (api as { graph?: unknown }).graph
+        }
+      }
+      if (!graph) {
+        return { ok: true, checked_nodes: 0, missing_count: 0, missing: [] }
+      }
+      const result = await checkGlyphs(graph as never, targetIds)
+      return missingGlyphsToSpec62Response(result)
     }
 
     default:

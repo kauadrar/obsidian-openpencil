@@ -1,8 +1,10 @@
 // Pure export path boundary, root validation, image header sizing, and batch filename utilities (Spec 63).
 // Designed to be testable on both 'darwin'/'linux' and 'win32' platforms without mutating global state.
-import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { lstatSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path, { join } from 'node:path'
+import { isForbiddenTopSegment } from '../export/spec69.ts'
 
 export type ExportFormat = 'PNG' | 'JPG' | 'WEBP' | 'PDF' | 'SVG'
 
@@ -393,6 +395,20 @@ export function resolveExportPath(
     })
   }
 
+  // Case-insensitive forbidden segment check (`.obsidian/`, `.git/`) on resolved realpath relative to matching root / vault root.
+  for (const root of normalizedRoots) {
+    if (!isInsideRoot(finalReal, root, platform)) continue
+    const rel = p.relative(root, finalReal)
+    const firstSeg = rel.split(/[\\/]+/).filter(Boolean)[0]
+    if (firstSeg && isForbiddenTopSegment(firstSeg)) {
+      throw new ExportError(
+        'PATH_OUTSIDE_EXPORT_ROOTS',
+        `Refusing to write inside "${firstSeg}/": ${inputPath}`,
+        { path: inputPath },
+      )
+    }
+  }
+
   return finalReal
 }
 
@@ -574,8 +590,21 @@ export function readImageHeaderSize(bytes: Uint8Array, format: ExportFormat): { 
   return null
 }
 
-/** Convenience helper to write a PNG/binary file safely under an already-validated path. */
+/** Atomically writes a PNG/binary file under an already-validated path (temp file + rename, cleanup on failure). */
 export function writeExportFile(targetPath: string, data: Uint8Array): void {
-  mkdirSync(path.dirname(targetPath), { recursive: true })
-  writeFileSync(targetPath, data)
+  const parentDir = path.dirname(targetPath)
+  mkdirSync(parentDir, { recursive: true })
+  const baseName = path.basename(targetPath)
+  const tmpPath = path.join(parentDir, `.${baseName}.tmp-${randomBytes(8).toString('hex')}`)
+  try {
+    writeFileSync(tmpPath, data)
+    renameSync(tmpPath, targetPath)
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath)
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
+    throw err
+  }
 }
