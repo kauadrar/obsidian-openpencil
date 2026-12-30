@@ -326,7 +326,7 @@ export function resolveExportPath(
           cur = p.join(cur, part)
           try {
             if (lstatFn(cur).isSymbolicLink()) {
-              throw new ExportError('PATH_SYMLINK_REFUSED', `Refusing symlink or junction in export path: ${cur}`, {
+              throw new ExportError('PATH_SYMLINK_REJECTED', `Refusing symlink or junction in export path: ${cur}`, {
                 path: inputPath,
                 symlink: cur,
               })
@@ -364,7 +364,7 @@ export function resolveExportPath(
       throw e
     }
     if (st.isSymbolicLink()) {
-      throw new ExportError('PATH_SYMLINK_REFUSED', `Refusing symlink or junction in export path: ${current}`, {
+      throw new ExportError('PATH_SYMLINK_REJECTED', `Refusing symlink or junction in export path: ${current}`, {
         path: inputPath,
         symlink: current,
       })

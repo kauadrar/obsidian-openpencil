@@ -76,7 +76,7 @@ test('resolveExportPath refuses symlinks inside allowed roots', () => {
     fs.symlinkSync(outside, link)
     assert.throws(
       () => resolveExportPath(path.join(link, 'a.png'), [fs.realpathSync(root)], { format: 'PNG' }),
-      (err) => err instanceof ExportError && err.code === 'PATH_SYMLINK_REFUSED',
+      (err) => err instanceof ExportError && err.code === 'PATH_SYMLINK_REJECTED',
     )
   } finally {
     removeTempDir(root)

@@ -68,7 +68,7 @@ for (const [name, ext, extra] of textTools) {
     fs.symlinkSync(path.join(outside, `leaf.${ext}`), at(`leaf.${ext}`))
     refused(await call(`link-dir-${ext}/y.${ext}`), 'PATH_SYMLINK_REJECTED', at('.git', `y.${ext}`))
     refused(await call(`leaf.${ext}`), 'PATH_SYMLINK_REJECTED', path.join(outside, `leaf.${ext}`))
-    refused(await call(at(`leaf.${ext}`)), 'PATH_SYMLINK_REFUSED', path.join(outside, `leaf.${ext}`))
+    refused(await call(at(`leaf.${ext}`)), 'PATH_SYMLINK_REJECTED', path.join(outside, `leaf.${ext}`))
     refused(await call(path.join(outside, `a.${ext}`)), 'PATH_OUTSIDE_ALLOWED_ROOTS', path.join(outside, `a.${ext}`))
     refused(await call(`../a.${ext}`), 'PATH_TRAVERSAL', path.join(vault, '..', `a.${ext}`))
   })
@@ -138,7 +138,7 @@ test('verify_screens does not write its report through a link', async () => {
   fs.writeFileSync(victim, 'keep')
   fs.symlinkSync(victim, at('artifacts', 'verify-report.json'))
   const reply = await bin.tool('verify_screens', { document_id: 'screen.fig', ids: [frame], artifacts_dir: 'artifacts' })
-  refused(reply, 'PATH_SYMLINK_REFUSED')
+  refused(reply, 'PATH_SYMLINK_REJECTED')
   assert.equal(fs.readFileSync(victim, 'utf8'), 'keep')
 })
 
@@ -153,5 +153,45 @@ test('the export tools refuse the same folders', async () => {
     for (const [name, args, target] of calls) {
       refused(await bin.tool(name, { document_id: 'screen.fig', ...args }), 'PATH_OUTSIDE_EXPORT_ROOTS', target)
     }
+  }
+})
+
+test('disk edits work through a relative link to a sibling folder in the vault', async () => {
+  fs.mkdirSync(at('Design'))
+  fs.mkdirSync(at('realdir'))
+  fs.copyFileSync(at('screen.fig'), at('realdir', 'inner.fig'))
+  fs.symlinkSync('../realdir', at('Design', 'linkdir'))
+  const reply = await bin.tool('create_page', { document_id: 'Design/linkdir/inner.fig', name: 'Added' })
+  assert.equal(reply.isError, false, reply.text)
+  assert.notDeepEqual(fs.readFileSync(at('realdir', 'inner.fig')), fs.readFileSync(at('screen.fig')))
+  assert.equal(fs.lstatSync(at('Design', 'linkdir')).isSymbolicLink(), true)
+  // Batch exports refuse a linked folder with the same code as the other export writers.
+  const frames = await bin.tool('export_frames', { document_id: 'screen.fig', output_dir: 'Design/linkdir' })
+  refused(frames, 'PATH_SYMLINK_REJECTED', at('realdir', 'Home.png'))
+})
+
+test('a --vault spelled through a link takes both spellings and still refuses paths outside', async () => {
+  const alias = path.join(outside, 'vault-alias')
+  fs.symlinkSync(vault, alias)
+  const plugin = at('.obsidian', 'plugins', 'openpencil', 'bin', 'openpencil-mcp.mjs')
+  const aliased = startBin(plugin, await freePort(), ['--vault', alias])
+  try {
+    await aliased.initialize()
+    for (const [target, created] of [['aliased/a.fig', 'a.fig'], [path.join(alias, 'aliased', 'b.fig'), 'b.fig'], [at('aliased', 'c.fig'), 'c.fig']]) {
+      const reply = await aliased.tool('create_document', { path: target })
+      assert.equal(reply.isError, false, reply.text)
+      assert.equal(fs.existsSync(at('aliased', created)), true, target)
+    }
+    for (const document_id of ['aliased/a.fig', path.join(alias, 'aliased', 'b.fig'), at('aliased', 'c.fig')]) {
+      const reply = await aliased.tool('create_page', { document_id, name: 'Added' })
+      assert.equal(reply.isError, false, reply.text)
+    }
+    const out = path.join(outside, 'screen.fig')
+    fs.copyFileSync(at('screen.fig'), out)
+    refused(await aliased.tool('create_page', { document_id: out, name: 'No' }), 'PATH_OUTSIDE_ALLOWED_ROOTS')
+    assert.deepEqual(fs.readFileSync(out), fs.readFileSync(at('screen.fig')))
+    refused(await aliased.tool('create_document', { path: path.join(alias, '.obsidian', 'no.fig') }), 'PATH_OUTSIDE_EXPORT_ROOTS', at('.obsidian', 'no.fig'))
+  } finally {
+    aliased.stop()
   }
 })

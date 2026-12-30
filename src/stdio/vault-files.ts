@@ -13,15 +13,22 @@ export function resolveVaultRoot(override: string | undefined, pluginDir: string
   return resolve(override ?? join(dirname(dirname(dirname(pluginDir)))))
 }
 
-/** A path inside the vault, resolved from `name` (relative to the vault root, or absolute inside it). Throws outside it. */
+/**
+ * A path inside the vault, resolved from `name` (relative to the vault root, or absolute inside it). The root may be
+ * spelled through a link (`/tmp` for `/private/tmp`), so both spellings are accepted. Throws outside it.
+ */
 export function vaultFile(vaultRoot: string, name: unknown): string {
   if (typeof name !== 'string' || !name.trim()) throw new Error('Missing document path')
   const root = resolve(vaultRoot)
   const full = resolve(root, name.trim())
-  if (full !== root && !full.startsWith(root + sep)) {
-    throw new Error(`Document is outside the vault: ${name}`)
+  if (full === root || full.startsWith(root + sep)) return full
+  // Another spelling of the root: find the ancestor that is the vault, and keep the links below it unresolved.
+  const real = realpathSync(root)
+  for (let dir = dirname(full); dir !== dirname(dir); dir = dirname(dir)) {
+    if (existsSync(dir) && realpathSync(dir) === real) return join(root, relative(dir, full))
   }
-  return full
+  const err = new ExportError('PATH_OUTSIDE_ALLOWED_ROOTS', `Document is outside the vault: ${name}`, { path: name })
+  throw Object.assign(err, { payload: err.toPayload() })
 }
 
 /** `file` with every link followed, also one that points at a file or folder that is not there yet. */

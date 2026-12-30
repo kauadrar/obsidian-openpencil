@@ -33,8 +33,8 @@ export function freePort() {
 }
 
 /** Starts the bin and returns a `call(method, params)` that resolves with the JSON-RPC reply, plus `stop()`. */
-export function startBin(bin, port) {
-  const p = trackChild(spawn(process.execPath, [bin, '--port', String(port)], { stdio: ['pipe', 'pipe', 'pipe'] }))
+export function startBin(bin, port, args = []) {
+  const p = trackChild(spawn(process.execPath, [bin, '--port', String(port), ...args], { stdio: ['pipe', 'pipe', 'pipe'] }))
   let buf = ''
   let id = 0
   const waiters = new Map()
