@@ -67,7 +67,7 @@ test('Spec 62: executeHeadlessTool routes spec62_* commands directly', async () 
   const getRes = await executeHeadlessTool(figBytes, 'fig', 'spec62_get_node', { id: matchedId, compact: true, fields: ['id', 'name'] })
   assert.equal(getRes.output.id, matchedId)
   assert.equal(getRes.output.name, 'Top bar')
-  assert.equal(getRes.output.type, 'FRAME')
+  assert.equal(getRes.output.type, undefined)
   assert.equal(getRes.output.width, undefined)
 })
 

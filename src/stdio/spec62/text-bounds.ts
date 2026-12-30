@@ -19,14 +19,9 @@ export function recomputeTextBounds(graph: SceneGraph, nodeId: string): TextBoun
   const node = graph.getNode(nodeId)
   if (!node || node.type !== 'TEXT') return null
 
-  if (node.textAutoResize === 'WIDTH_AND_HEIGHT' && node.text === '') {
-    // Let core measure line height first, then read back the resulting bounds.
-    sizeAutoResizingText(graph, nodeId)
-    const after = graph.getNode(nodeId)
-    return after ? { width: after.width, height: after.height } : null
-  }
-
   sizeAutoResizingText(graph, nodeId)
+  // Core keeps the old width when the measured one is 0, which is what empty text measures.
+  if (node.textAutoResize === 'WIDTH_AND_HEIGHT' && node.text === '') graph.updateNode(nodeId, { width: 0 })
   const after = graph.getNode(nodeId)
   return after ? { width: after.width, height: after.height } : null
 }

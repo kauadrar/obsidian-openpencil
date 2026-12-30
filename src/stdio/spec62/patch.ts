@@ -17,7 +17,7 @@ import {
   ANALYZE_SPACING_DESCRIPTION,
   ANALYZE_SPACING_SCHEMA,
   BATCH_UPDATE_DESCRIPTION,
-  BATCH_UPDATE_SCHEMA,
+  BATCH_UPDATE_INPUT_SCHEMA,
   FIND_NODES_DESCRIPTION,
   FIND_NODES_SCHEMA,
   GET_NODE_DESCRIPTION,
@@ -296,7 +296,7 @@ export function wrapSpec62ToolRegistration(
     if (name === 'batch_update') {
       return (originalRegisterTool as Function)(
         name,
-        { ...config, description: BATCH_UPDATE_DESCRIPTION, inputSchema: toolStandardJSONSchema(BATCH_UPDATE_SCHEMA) },
+        { ...config, description: BATCH_UPDATE_DESCRIPTION, inputSchema: BATCH_UPDATE_INPUT_SCHEMA },
         async (args: Record<string, unknown>) => {
           const { agent_name: _an, ...specArgs } = args
           return forwardUnified('spec62_batch_update', specArgs)

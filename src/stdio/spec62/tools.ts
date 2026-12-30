@@ -21,10 +21,22 @@ const commonDocArgs = {
   agent_name: v.optional(v.string()),
 }
 
+/** Lists `schema` to clients but validates with `accepts`, so the handler can answer with its own error code. */
+export function advertisedSchema(schema: v.GenericSchema, accepts: v.GenericSchema) {
+  const base = toolStandardJSONSchema(schema)
+  return { '~standard': { ...base['~standard'], validate: accepts['~standard'].validate } }
+}
+
 export const BATCH_UPDATE_SCHEMA = v.strictObject({
   ...commonDocArgs,
   operations: v.string(),
 })
+
+/** `operations` of any shape reaches the handler, which refuses a non-string with a JSON error (Spec 68 R7). */
+export const BATCH_UPDATE_INPUT_SCHEMA = advertisedSchema(
+  BATCH_UPDATE_SCHEMA,
+  v.strictObject({ ...commonDocArgs, operations: v.optional(v.unknown()) }),
+)
 
 export const FIND_NODES_SCHEMA = v.strictObject({
   ...commonDocArgs,
@@ -217,10 +229,10 @@ export async function executeSpec62Command(
         ...(options?.graph ? scrollSettings(options.graph, node) : {}),
         parent: parent && parent.type !== 'DOCUMENT' ? { id: parent.id, name: parent.name, type: parent.type } : null,
       }
-      return compactNodeResult(full, {
-        compact: args.compact === true,
-        fields: Array.isArray(args.fields) ? (args.fields as string[]) : undefined,
-      })
+      const fields = Array.isArray(args.fields) ? (args.fields as string[]) : undefined
+      // The serializer leaves the stroke weight out too; only a `fields` request reads it.
+      if (fields?.length) full.strokeWeight = (node as { strokeWeight?: unknown }).strokeWeight
+      return compactNodeResult(full, { compact: args.compact === true, fields })
     }
 
     case 'spec62_resize_reflow':
@@ -309,9 +321,9 @@ export function registerSpec62McpTools(
       tool.name,
       {
         description: tool.description,
-        inputSchema: toolStandardJSONSchema(tool.schema),
+        inputSchema: tool.schema === BATCH_UPDATE_SCHEMA ? BATCH_UPDATE_INPUT_SCHEMA : toolStandardJSONSchema(tool.schema),
       },
-      (args) => callDocTool(tool.name, args as Record<string, unknown>),
+      (args: unknown) => callDocTool(tool.name, args as Record<string, unknown>),
     )
   }
 }

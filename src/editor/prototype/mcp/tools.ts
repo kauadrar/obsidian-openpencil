@@ -152,6 +152,8 @@ export interface PrototypeToolDef {
   name: string
   description: string
   schema: ReturnType<typeof v.strictObject>
+  /** Validates calls when it is looser than the listed `schema`, so the handler can answer with its own code. */
+  accepts?: v.GenericSchema
 }
 
 export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
@@ -395,6 +397,12 @@ export const PROTOTYPE_MCP_TOOLS: readonly PrototypeToolDef[] = [
       scale: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(3))),
       includeOverlays: v.optional(v.boolean()),
     }),
+    // Any scale reaches the handler, which answers SCALE_OUT_OF_RANGE or INVALID_INPUT (Spec 64 §9).
+    accepts: v.strictObject({
+      ...commonDocArgs,
+      scale: v.optional(v.unknown()),
+      includeOverlays: v.optional(v.boolean()),
+    }),
   },
 ]
 
@@ -481,7 +489,8 @@ export function registerPrototypeMcpTools(
       '~standard': {
         ...base['~standard'],
         validate(input: unknown) {
-          return base['~standard'].validate(normalizePrototypeToolArgs(input))
+          const args = normalizePrototypeToolArgs(input)
+          return tool.accepts ? tool.accepts['~standard'].validate(args) : base['~standard'].validate(args)
         },
       },
     }

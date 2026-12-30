@@ -1472,9 +1472,9 @@ async function dispatchPrototypeCommand(
     }
 
     case 'prototype_present_screenshot': {
+      const scale = validateScreenshotScale(args.scale)
       const ctrl = getPresentController(editor)
       if (!ctrl || !ctrl.screenshot) protoError('PRESENT_NOT_OPEN', 'Present player is not open')
-      const scale = validateScreenshotScale(args.scale)
       const includeOverlays = args.includeOverlays === undefined ? true : Boolean(args.includeOverlays)
       const shot = await ctrl.screenshot({ scale, includeOverlays })
       return { output: shot, mutates: false }

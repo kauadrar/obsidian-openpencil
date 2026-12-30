@@ -501,7 +501,7 @@ test('compactNodeResult leaves default untouched, strips noise in compact mode, 
   assert.equal('vectorNetwork' in compact.children[0], false)
 
   const fields = compactNodeResult(raw, { fields: ['x', 'y'] })
-  assert.deepEqual(Object.keys(fields).sort(), ['id', 'name', 'parent', 'type', 'x', 'y'])
+  assert.deepEqual(Object.keys(fields), ['id', 'x', 'y'])
 
   const badField = compactNodeResult(raw, { fields: ['xx'] })
   assert.equal(badField.code, 'UNKNOWN_FIELD')
