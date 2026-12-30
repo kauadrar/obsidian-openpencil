@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.2-beta.7](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.6...0.6.2-beta.7) (2026-12-30)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Changes
+
+* Removed the desktop Preview mode: its button, floating pill, pane menu item, shortcut (Cmd+Alt+Enter) and styles are gone. The read-only mobile preview is unchanged.
+
+### Bug Fixes
+
+* **present:** Present now fills the window. The Pages/Layers sidebar and the Design panel are hidden, the frame and the bottom control pill are centred, and the backdrop matches the theme (dark or light) unless the design sets its own background.
+* **present:** the control pill is frosted in both themes, a short toast appears when a flow target is missing, and the leftover "Present" tooltip no longer overlaps the view.
+* **mobile:** read-only Present works on phones and small windows. It has a larger touch button and a compact control pill that clears the safe area at the bottom. Mobile stays read-only: no editing, no Prototype tab, no link opening.
+
+### Known limits for this beta
+
+* Tests: 305 of 309 pass. The 4 failures are existing Playwright tests that need Chromium, which is not installed here.
+* Live QA ran on `test_vault` in dark and light themes and at 390x844. Obsidian mobile device mode and the DevTools console were not checked on desktop.
+
 ## [0.6.2-beta.6](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.5...0.6.2-beta.6) (2026-12-30)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
