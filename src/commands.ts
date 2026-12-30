@@ -77,6 +77,7 @@ export const PLUGIN_COMMANDS: readonly PluginCommandDef[] = [
   { id: 'app.toggleRulers', name: 'Toggle rulers' },
   { id: 'app.togglePixelGrid', name: 'Toggle pixel grid' },
   { id: 'app.toggleSnapPixelGrid', name: 'Toggle snap to pixel grid' },
+  { id: 'app.togglePreview', name: 'Preview mode' },
   { id: 'app.copyAsSVG', name: 'Copy as SVG' },
   { id: 'app.copyAsPNG', name: 'Copy as PNG' },
   { id: 'app.exportSelection', name: 'Export selection' },
