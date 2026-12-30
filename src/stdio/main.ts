@@ -28,6 +28,7 @@ import {
 import { executeHeadlessTool } from './headless'
 import { liveReachable } from './bridge'
 import { addErrorCodes } from '../mcp/error-code'
+import { addBaseVersion } from '../mcp/base-version.ts'
 import { keepErrorPayloads } from './error-payload'
 import { routeTool } from './route'
 import { createLiveStateTracker, routeRpc, type RouterDeps } from './router'
@@ -162,6 +163,7 @@ async function main(): Promise<void> {
   addErrorCodes(server)
   const route = (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
   const sendRPC = keepErrorPayloads(server, guardFileOutputs({ vaultRoot, allowedRoots, exportRoots }, route))
+  addBaseVersion(server, sendRPC)
   const wrappedServer = wrapSpec62ToolRegistration(wrapExportToolRegistration(server, spec63Ctx), sendRPC)
   const origWrapRegister = wrappedServer.registerTool.bind(wrappedServer)
   const stdioServerForCore = Object.create(wrappedServer) as McpServer

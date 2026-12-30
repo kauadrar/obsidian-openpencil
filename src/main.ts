@@ -35,6 +35,7 @@ import { createMcpRpcSender, type McpDocumentSummary, type McpHost, type McpRece
 import { mcpError } from './mcp/errors'
 import { buildSaveProof } from './mcp/save-proof'
 import { TransactionManager } from './mcp/transaction'
+import { DocumentVersions } from './mcp/versions'
 import type { McpServerController, McpServerStatus } from './mcp/server'
 import type { HostFontCatalog } from './host-fonts'
 
@@ -50,6 +51,7 @@ export default class OpenPencilPlugin extends Plugin {
   private editorBlobs: LoadedEditor | null = null
   private embedManager: DesignEmbedManager | null = null
   private mcpServer: McpServerController | null = null
+  readonly versions = new DocumentVersions()
   readonly transactions = new TransactionManager({
     onAutoExpire: (record) => {
       const leaf = this.app.workspace
@@ -579,7 +581,20 @@ export default class OpenPencilPlugin extends Plugin {
         return mod.getCodegenPrompt()
       },
       writeExportFile: (relPath, bytes, options) => this.writeExportFile(relPath, bytes, options),
-      executeCoreTool: async (command, args, documentPath) => {
+      versioning: {
+        versions: this.versions,
+        key: (path) =>
+          path
+            ? normalizePath(toVaultPath(vaultBase(this), path))
+            : this.app.workspace.getActiveViewOfType(DesignView)?.file?.path,
+        stamp: (path) => {
+          if (findOpenView(path)) return undefined
+          const file = this.app.vault.getAbstractFileByPath(path)
+          return file instanceof TFile ? fileStamp(file) : undefined
+        },
+        transactionId: (path) => this.transactions.getActiveForDocument(path)?.id,
+      },
+      executeCoreTool: async (command, args, documentPath, onMutated) => {
         let targetView = documentPath
           ? findOpenView(documentPath)
           : this.app.workspace.getActiveViewOfType(DesignView)
@@ -590,7 +605,7 @@ export default class OpenPencilPlugin extends Plugin {
           if (leaf?.view instanceof DesignView) targetView = leaf.view
         }
         if (targetView) {
-          return await targetView.executeMcpTool(command, args)
+          return await targetView.executeMcpTool(command, args, onMutated)
         }
         if (!documentPath) {
           if (command.startsWith('prototype_')) {
@@ -643,6 +658,8 @@ export default class OpenPencilPlugin extends Plugin {
             timestamp: new Date().toISOString(),
           })
           await this.app.vault.modifyBinary(file, result.updatedBytes.buffer as ArrayBuffer)
+          this.versions.note(file.path, fileStamp(file))
+          onMutated?.()
         }
         return result.output
       },
@@ -829,7 +846,7 @@ class DesignView extends FileView {
     }
   }
 
-  async executeMcpTool(command: string, args: Record<string, unknown>): Promise<unknown> {
+  async executeMcpTool(command: string, args: Record<string, unknown>, onMutated?: () => void): Promise<unknown> {
     if (!this.mounted) {
       const ready = await this.waitForMount(MCP_MOUNT_WAIT_MS)
       if (!ready || !this.mounted) {
@@ -856,6 +873,7 @@ class DesignView extends FileView {
         this.plugin.transactions.recordStep(txId)
       }
       this.markDirty()
+      onMutated?.()
     }
     return output
   }
@@ -992,6 +1010,8 @@ class DesignView extends FileView {
         const [mod, data] = await Promise.all([this.plugin.loadEditor(), this.app.vault.readBinary(file)])
         if (this.host !== host) return // another file was opened meanwhile
         loading.remove()
+        // Advances the version when the file changed since we last saw it, such as a reload after a sync.
+        this.plugin.versions.current(file.path, fileStamp(file))
         console.info(`[openpencil] mounting ${file.name}`)
         // The fonts installed on this computer (spec 49). They are read in the background, so a design opens at once
         // and the picker lists the system fonts a moment later; blocking here delayed every open by the whole scan.
@@ -1002,6 +1022,7 @@ class DesignView extends FileView {
           extension: file.extension as EditorModule.DesignExtension,
           readAsset: (rel) => this.readSibling(file, rel),
           onChange: () => {
+            this.plugin.versions.bump(file.path) // every recorded edit, undo and redo, the person's included
             if (!Platform.isMobile) this.markDirty()
           },
           onSaveRequest: () => {
@@ -1085,6 +1106,7 @@ class DesignView extends FileView {
         const bytes = await mounted.exportNative(file.basename)
         this.lastWritten = Date.now()
         await this.app.vault.modifyBinary(file, toArrayBuffer(bytes))
+        this.plugin.versions.note(file.path, fileStamp(file))
       } catch (e) {
         this.dirty = true
         reportError(`Could not save ${file.name}`, e)
@@ -1117,6 +1139,7 @@ class DesignView extends FileView {
         const bytes = await mounted.exportNative(file.basename)
         this.lastWritten = Date.now()
         await this.app.vault.modifyBinary(file, toArrayBuffer(bytes))
+        this.plugin.versions.note(file.path, fileStamp(file))
       } catch (e) {
         this.dirty = true
         throw mcpError('SAVE_FAILED', e instanceof Error ? e.message : String(e))
@@ -1370,6 +1393,10 @@ function copyText(text: string): boolean {
 }
 
 /** The vault's folder on this computer, for the stdio config path (desktop only). */
+function fileStamp(file: TFile): string {
+  return `${file.stat.mtime}:${file.stat.size}`
+}
+
 function vaultBase(plugin: OpenPencilPlugin): string {
   const adapter = plugin.app.vault.adapter as { getBasePath?: () => string }
   return adapter.getBasePath?.() ?? ''

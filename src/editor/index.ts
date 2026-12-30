@@ -57,6 +57,7 @@ import {
 } from '../stdio/spec62/index.ts'
 import { LIST_RECENT_DOCUMENTS_SCHEMA, SAVE_DOCUMENT_SCHEMA, wrapSpec62ToolRegistration } from '../stdio/spec62/patch.ts'
 import { addErrorCodes } from '../mcp/error-code'
+import { addBaseVersion } from '../mcp/base-version.ts'
 import { applyTargetPage, coreToolArgs, resolveSwitchPageTarget } from '../mcp/page-target.ts'
 import {
   checkPdfInlineLimit,
@@ -506,6 +507,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   installSpec62ToolPatches()
   // Must run before any tool is registered.
   addErrorCodes(mcpServer)
+  addBaseVersion(mcpServer, sendRPC)
   const spec62Server = wrapSpec62ToolRegistration(mcpServer, sendRPC)
   const originalRegisterTool = spec62Server.registerTool.bind(spec62Server)
   const patchedServer = Object.create(spec62Server) as McpServer

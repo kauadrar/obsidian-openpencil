@@ -10,6 +10,7 @@ import { parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { createMcpRpcSender } from '../../src/mcp/adapter.ts'
 import { loadTab } from '../../src/mcp/deferred-tab.ts'
 import { McpServerController } from '../../src/mcp/server.ts'
+import { DocumentVersions } from '../../src/mcp/versions.ts'
 import { writeVaultExportFileAtomic } from '../../src/export/vault-write.ts'
 import { createNodeBatchIo } from '../../src/stdio/export-paths.ts'
 import { freePort, repo } from './stdio-vault.mjs'
@@ -80,7 +81,19 @@ export async function startLiveServer({ vault, activePath, openTab = false, defe
   const mod = await loadEditorModule(name)
   const root = fs.realpathSync(vault)
   const read = (file) => new Uint8Array(fs.readFileSync(path.join(root, file)))
-  const openEditor = async (file) => createEditor({ graph: await parseFigFile(read(file).buffer) })
+  const versions = new DocumentVersions()
+  const stamp = (file) => {
+    const s = fs.statSync(path.join(root, file), { throwIfNoEntry: false })
+    return s && `${s.mtimeMs}:${s.size}`
+  }
+  const openEditor = async (file) => {
+    versions.current(file, stamp(file))
+    const opened = createEditor({ graph: await parseFigFile(read(file).buffer) })
+    opened.onEditorEvent('history:changed', (change) => {
+      if (change !== 'clear') versions.bump(file)
+    })
+    return opened
+  }
   const views = new Map()
   const editor = openTab ? await openEditor(activePath) : null
   if (editor) views.set(activePath, editor)
@@ -98,15 +111,40 @@ export async function startLiveServer({ vault, activePath, openTab = false, defe
     writeExportFile: (rel, bytes, options) => writeVaultExportFileAtomic(root, rel, bytes, options),
     batchIo: async () => createNodeBatchIo([root]),
   }
+  // Undo and redo act on an open view, as main.ts runs edit.undo and edit.redo.
+  const replay = (kind) => async (file = activePath) => {
+    const view = views.get(file)
+    if (!view || !(kind === 'undo' ? view.undo.canUndo : view.undo.canRedo)) return false
+    view[`${kind}Action`]()
+    return true
+  }
   const sendRPC = createMcpRpcSender({
+    undo: replay('undo'),
+    redo: replay('redo'),
     getSettings: () => ({ capabilities: ['export_write'] }),
-    executeCoreTool: async (command, args, documentPath = activePath) => {
+    versioning: {
+      versions,
+      key: (file) => file ?? activePath,
+      stamp: (file) => (views.has(file) ? undefined : stamp(file)),
+      transactionId: () => undefined,
+    },
+    executeCoreTool: async (command, args, documentPath = activePath, onMutated) => {
       const context = { ...ctx, documentPath, documentName: path.basename(documentPath, '.fig') }
       if (!views.has(documentPath) && command === 'switch_page') await loadTab(leaves, documentPath)
       const view = views.get(documentPath)
-      if (view) return (await mod.executeEditorTool(view, command, args, context)).output
+      if (view) {
+        const { output, mutates } = await mod.executeEditorTool(view, command, args, context)
+        if (mutates) onMutated?.()
+        return output
+      }
       if (!fs.existsSync(path.join(root, documentPath))) throw new Error(`Design file not found: ${documentPath}`)
-      return (await mod.executeHeadlessTool(read(documentPath), 'fig', command, args, context)).output
+      const { output, updatedBytes } = await mod.executeHeadlessTool(read(documentPath), 'fig', command, args, context)
+      if (updatedBytes) {
+        fs.writeFileSync(path.join(root, documentPath), updatedBytes)
+        versions.note(documentPath, stamp(documentPath))
+        onMutated?.()
+      }
+      return output
     },
   })
   const controller = new McpServerController({ sendRPC, loadRegisterTools: async () => mod.registerMcpTools })

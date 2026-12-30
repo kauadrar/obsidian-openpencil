@@ -10,6 +10,8 @@ import { isRetryableReadError, isRetryableWriteError, mcpError, parseMcpErrorCod
 import { buildSaveProof, type ParsedCounts } from '../mcp/save-proof.ts'
 import { attachTarget, buildTargetMetadata, resolveTarget, targetArgs, type TargetSource } from '../mcp/target.ts'
 import { filterRecentDocuments } from '../mcp/page-target.ts'
+import { checkBaseVersion, DocumentVersions, isFailedOutput, withVersion } from '../mcp/versions.ts'
+import { createHash } from 'node:crypto'
 
 // The core reads .pen but cannot write it, so a new .pen is refused (spec 35). Same text as the plugin's createDocument.
 const PEN_CREATE_REFUSAL = 'OpenPencil cannot create .pen files yet. Create a .fig file instead.'
@@ -327,6 +329,13 @@ async function documentCommand(deps: RouterDeps, command: string, args: Record<s
   }
 }
 
+/** Versions of the documents this process edits on disk; a change to the file by anyone else advances them. */
+const diskVersions = new DocumentVersions()
+
+function sha256(data: Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
 /** One RPC from the tool layer. */
 export async function routeRpc(deps: RouterDeps, port: number, body: Record<string, unknown>): Promise<unknown> {
   const { command, tool, args, document, pageId, source } = unwrap(body)
@@ -393,9 +402,17 @@ export async function routeRpc(deps: RouterDeps, port: number, body: Record<stri
   return await withDocumentLock(deps.vault, document, async () => {
     const { file, data } = deps.vault.readDocumentFile(document)
     const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-    const result = await deps.executeTool(data, ext, tool, args, file)
-    const output = failedOutput(result.output)
-    if (result.updatedBytes) deps.vault.writeDocumentFile(file, result.updatedBytes)
+    const { base_version, ...toolArgs } = args
+    const key = `${deps.vault.lockScope}/${file}`
+    const version = diskVersions.current(key, sha256(data))
+    checkBaseVersion(base_version, version, file)
+    const result = await deps.executeTool(data, ext, tool, toolArgs, file)
+    let output = failedOutput(result.output)
+    if (result.updatedBytes) {
+      deps.vault.writeDocumentFile(file, result.updatedBytes)
+      diskVersions.note(key, sha256(result.updatedBytes))
+      if (!isFailedOutput(output)) output = withVersion(output, diskVersions.bump(key))
+    }
     return { ok: true, result: attachTarget(output, buildTargetMetadata(document, pageId, source)) }
   })
 }

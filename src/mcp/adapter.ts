@@ -2,6 +2,7 @@ import { mcpError } from './errors.ts'
 import type { SaveProof } from './save-proof.ts'
 import { attachTarget, buildTargetMetadata, resolveTarget, targetArgs } from './target.ts'
 import { filterRecentDocuments } from './page-target.ts'
+import { checkBaseVersion, isFailedOutput, withVersion, type DocumentVersions } from './versions.ts'
 
 export type RPCSender = (body: Record<string, unknown>) => Promise<unknown>
 
@@ -43,7 +44,21 @@ export interface McpHost {
   getSettings(): Record<string, unknown>
   updateSettings(patch: Record<string, unknown>): Promise<Record<string, unknown>>
   getCodegenPrompt(): Promise<string>
-  executeCoreTool(command: string, args: Record<string, unknown>, documentPath?: string): Promise<unknown>
+  /** `onMutated` is called when the tool changed the document. */
+  executeCoreTool(
+    command: string,
+    args: Record<string, unknown>,
+    documentPath?: string,
+    onMutated?: () => void,
+  ): Promise<unknown>
+  versioning?: {
+    versions: DocumentVersions
+    /** The document a call runs on: the named one, else the active tab's. */
+    key(path: string | undefined): string | undefined
+    /** Identifies the file's content on disk; undefined while a view holds the document. */
+    stamp(key: string): string | undefined
+    transactionId(key: string): string | undefined
+  }
   writeExportFile?(
     relPath: string,
     bytes: Uint8Array,
@@ -63,6 +78,34 @@ function asString(value: unknown, field: string): string {
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/**
+ * Runs a call that may change a document, one at a time per document: refuses a stale `base_version` before anything
+ * runs, and reports the transaction id and new version of a change.
+ */
+async function versioned(
+  host: McpHost,
+  path: string | undefined,
+  args: Record<string, unknown>,
+  run: (args: Record<string, unknown>, path: string | undefined, onMutated: () => void) => Promise<unknown>,
+): Promise<unknown> {
+  const { base_version, ...rest } = args
+  const versioning = host.versioning
+  const key = versioning?.key(path)
+  if (!versioning || !key) return await run(rest, path, () => {})
+  const { versions } = versioning
+  return await versions.lock(key, async () => {
+    checkBaseVersion(base_version, versions.current(key, versioning.stamp(key)), key)
+    let mutated = false
+    // Keep the caller's target (the active view itself) unless the active tab moved on while waiting.
+    const output = await run(rest, versioning.key(path) === key ? path : key, () => {
+      mutated = true
+    })
+    if (!mutated || isFailedOutput(output)) return output
+    const named = optionalString(rest.transaction_id) ?? versioning.transactionId(key)
+    return withVersion(output, versions.bump(key), named)
+  })
 }
 
 export function createMcpRpcSender(host: McpHost): RPCSender {
@@ -130,43 +173,24 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
         result = { files: filterRecentDocuments(host.listRecentDocuments(), args) }
         break
 
-      case 'undo': {
-        const resolved = resolveTarget(args)
-        const out = await host.undo(resolved.documentPath)
-        const target = buildTargetMetadata(
-          typeof out === 'object' ? (out.documentId ?? resolved.documentPath) : resolved.documentPath,
-          resolved.pageId,
-          resolved.source,
-        )
-        if (typeof out === 'boolean') {
-          result = out
-            ? { undone: true, target }
-            : { undone: false, reason: 'NOTHING_TO_UNDO', target }
-        } else {
-          result = out.ok
-            ? { undone: true, target }
-            : { undone: false, reason: out.reason ?? 'NOTHING_TO_UNDO', target }
-        }
-        break
-      }
-
+      case 'undo':
       case 'redo': {
         const resolved = resolveTarget(args)
-        const out = await host.redo(resolved.documentPath)
-        const target = buildTargetMetadata(
-          typeof out === 'object' ? (out.documentId ?? resolved.documentPath) : resolved.documentPath,
-          resolved.pageId,
-          resolved.source,
-        )
-        if (typeof out === 'boolean') {
-          result = out
-            ? { redone: true, target }
-            : { redone: false, reason: 'NOTHING_TO_UNDO', target }
-        } else {
-          result = out.ok
-            ? { redone: true, target }
-            : { redone: false, reason: out.reason ?? 'NOTHING_TO_UNDO', target }
-        }
+        const done = command === 'undo' ? 'undone' : 'redone'
+        result = await versioned(host, resolved.documentPath, args, async (_args, path, onMutated) => {
+          const out = await host[command](path)
+          const target = buildTargetMetadata(
+            typeof out === 'object' ? (out.documentId ?? resolved.documentPath) : resolved.documentPath,
+            resolved.pageId,
+            resolved.source,
+          )
+          if (typeof out === 'boolean' ? out : out.ok) {
+            onMutated()
+            return { [done]: true, target }
+          }
+          const reason = typeof out === 'object' ? out.reason : undefined
+          return { [done]: false, reason: reason ?? 'NOTHING_TO_UNDO', target }
+        })
         break
       }
 
@@ -220,7 +244,9 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
           extraDocumentId: args.document_id,
           extraPath: args.path,
         })
-        const rawResult = await host.executeCoreTool(toolName, toolArgs, resolved.documentPath)
+        const rawResult = await versioned(host, resolved.documentPath, toolArgs, (callArgs, path, onMutated) =>
+          host.executeCoreTool(toolName, callArgs, path, onMutated),
+        )
         result = attachTarget(
           rawResult,
           buildTargetMetadata(resolved.documentPath, resolved.pageId, resolved.source),
@@ -233,7 +259,9 @@ export function createMcpRpcSender(host: McpHost): RPCSender {
           throw mcpError('INVALID_ARGUMENT', 'Missing MCP command')
         }
         const resolved = resolveTarget(targetArgs(command, args))
-        const rawResult = await host.executeCoreTool(command, args, resolved.documentPath)
+        const rawResult = await versioned(host, resolved.documentPath, args, (callArgs, path, onMutated) =>
+          host.executeCoreTool(command, callArgs, path, onMutated),
+        )
         result = attachTarget(
           rawResult,
           buildTargetMetadata(resolved.documentPath, resolved.pageId, resolved.source),

@@ -18,6 +18,7 @@ export type McpErrorCode =
   | 'TRANSACTION_EXPIRED'
   | 'DOC_NOT_OPEN'
   | 'READ_ONLY'
+  | 'CONFLICT'
 
 export interface McpErrorOptions {
   retryable?: boolean
@@ -53,6 +54,7 @@ const DEFAULT_RETRYABLE: Readonly<Record<McpErrorCode, boolean>> = {
   TRANSACTION_EXPIRED: false,
   DOC_NOT_OPEN: false,
   READ_ONLY: false,
+  CONFLICT: false,
 }
 
 export function mcpError(code: McpErrorCode, message: string, opts: McpErrorOptions = {}): McpStructuredError {
