@@ -3,7 +3,7 @@
 // the canvas with rulers, and a floating icon toolbar. Built from @open-pencil/vue's unstyled
 // primitives; the look lives in styles.css under .op-shell.
 import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, type Ref } from 'vue'
-import { EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
+import { EDIT_VIEW, EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
 import SplitCanvas from './SplitCanvas.vue'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
 import { readIcon } from '@open-pencil/scene-graph/icons'
@@ -19,6 +19,7 @@ import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model'
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
+import PreviewPill from './PreviewPill.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
 import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
 import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
@@ -49,12 +50,69 @@ const props = defineProps<{
 const emit = defineEmits<{ save: [] }>()
 
 const notify = inject(NOTIFY, null)
+const previewing = ref(false)
+const previewRevision = ref(0)
+let sidebarBeforePreview = true
+
+function nextPlayView() {
+  previewRevision.value += 1
+  return { id: 'play' as const, revision: previewRevision.value, motion: { startedAt: performance.now() / 1000, pausedAt: null, started: true } }
+}
+
+function enterPreview(): void {
+  if (props.previewOnly || previewing.value) return
+  const activeEl = document.activeElement
+  if (activeEl instanceof HTMLElement && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
+    activeEl.blur()
+  }
+  if (props.editor.state.editingTextId) {
+    props.editor.commitTextEdit()
+  }
+  sidebarBeforePreview = sidebarOpen.value
+  previewing.value = true
+  props.editor.state.canvasView = nextPlayView()
+  props.editor.requestRender()
+}
+
+function exitPreview(): void {
+  if (!previewing.value) return
+  previewing.value = false
+  props.editor.state.canvasView = EDIT_VIEW
+  sidebarOpen.value = sidebarBeforePreview
+  props.editor.requestRender()
+}
+
+function togglePreview(): void {
+  if (previewing.value) exitPreview()
+  else enterPreview()
+}
+
+function resetPreview(): void {
+  if (!previewing.value) return
+  props.editor.state.canvasView = nextPlayView()
+}
+
+function isPreviewing(): boolean {
+  return previewing.value
+}
+
 useEditorKeyboard({
   active: () => !props.previewOnly && props.active.value,
-  shortcuts: createAppShortcuts(props.editor, () => emit('save'), notify ?? undefined),
+  shortcuts: [
+    { id: 'toggle-preview', keys: 'Mod+Alt+Enter', run: () => togglePreview() },
+    {
+      id: 'exit-preview',
+      keys: 'Escape',
+      run: () => {
+        if (!previewing.value) return false
+        exitPreview()
+      },
+    },
+    ...createAppShortcuts(props.editor, () => emit('save'), notify ?? undefined),
+  ],
 })
 const showRulers = computed(
-  () => !props.previewOnly && (props.editor.state as typeof props.editor.state & { showRulers?: boolean }).showRulers !== false,
+  () => !props.previewOnly && !previewing.value && (props.editor.state as typeof props.editor.state & { showRulers?: boolean }).showRulers !== false,
 )
 
 const showContextMenu = inject(SHOW_CONTEXT_MENU, null)
@@ -63,8 +121,6 @@ const writeExport = inject(WRITE_EXPORT, null)
 const resolveDropFiles = inject(RESOLVE_DROP_FILES, null)
 const designName = props.fileName.replace(/\.[^.]+$/, '')
 provide(DESIGN_NAME, designName)
-function togglePreview(): void {}
-function isPreviewing(): boolean { return false }
 function openCommandPalette(): void {}
 provide(TOGGLE_PREVIEW, togglePreview)
 const { canvasMenu } = useMenuModel()
@@ -392,6 +448,7 @@ function canRunCommand(id: string): boolean {
     case 'app.toggleRulers':
     case 'app.togglePixelGrid':
     case 'app.toggleSnapPixelGrid':
+    case 'app.togglePreview':
       return true
     default:
       return false
@@ -438,6 +495,9 @@ function runCommand(id: string): void {
     case 'app.toggleSnapPixelGrid':
       props.editor.state.snappingPreferences.pixelGrid = !props.editor.state.snappingPreferences.pixelGrid
       break
+    case 'app.togglePreview':
+      togglePreview()
+      break
     case 'app.copyAsSVG':
       void copySelectionAsSVG(props.editor, notify ?? undefined)
       break
@@ -483,8 +543,8 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
 </script>
 
 <template>
-  <div class="op-shell" :class="{ 'is-collapsed': !sidebarOpen, 'is-preview': previewOnly }">
-    <aside v-if="!previewOnly && sidebarOpen" class="op-sidebar">
+  <div class="op-shell" :class="{ 'is-collapsed': !sidebarOpen || previewing, 'is-preview': previewOnly, 'op-preview-mode': previewing }">
+    <aside v-if="!previewOnly && !previewing && sidebarOpen" class="op-sidebar">
       <header class="op-doc">
         <span class="op-doc-name" :title="fileName">{{ fileName }}</span>
         <button class="op-icon-btn" title="Hide sidebar" @click="sidebarOpen = false">
@@ -642,6 +702,7 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         :editor="editor"
         :show-rulers="showRulers"
         :preview-only="previewOnly"
+        :previewing="previewing"
         :zoom-speed="zoomSpeed"
         @ready="onReady"
         @failed="onFailed"
@@ -654,14 +715,14 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         @touchend="onPreviewTouchEnd"
       />
 
-      <button v-if="!previewOnly && !sidebarOpen" class="op-icon-btn op-sidebar-toggle" title="Show sidebar" @click="sidebarOpen = true">
+      <button v-if="!previewOnly && !previewing && !sidebarOpen" class="op-icon-btn op-sidebar-toggle" title="Show sidebar" @click="sidebarOpen = true">
         <svg class="op-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
           <rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M6 2.5v11" />
         </svg>
       </button>
 
       <ToolbarRoot
-        v-if="!previewOnly"
+        v-if="!previewOnly && !previewing"
         :tools="designTools"
         v-slot="{ tools, activeTool, flyoutSelections, expandedFlyout, actions }"
       >
@@ -704,8 +765,9 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       </ToolbarRoot>
 
       <!-- Bottom-left: the top-right of a view is where other Obsidian plugins draw status overlays. -->
-      <button class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
-      <ZoomMenu v-if="zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
+      <button v-if="!previewing" class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
+      <ZoomMenu v-if="!previewing && zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
+      <PreviewPill v-if="previewing && !previewOnly" :name="designName" @reset="resetPreview" @exit="exitPreview" />
 
       <PageListRoot v-if="previewOnly" v-slot="{ pages, currentPageId, isDivider, actions }">
         <template v-if="pages.filter((p) => !isDivider(p)).length > 1">
@@ -737,7 +799,7 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         </template>
       </PageListRoot>
 
-      <div v-if="readOnly && !previewOnly" class="op-banner">
+      <div v-if="readOnly && !previewOnly && !previewing" class="op-banner">
         OpenPencil can't write this file format. Run “Save as .fig” to keep your edits.
       </div>
       <div v-if="status === 'loading'" class="op-overlay">Starting OpenPencil…</div>
@@ -746,6 +808,6 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       </div>
     </main>
 
-    <DesignPanel v-if="!previewOnly" />
+    <DesignPanel v-if="!previewOnly && !previewing" />
   </div>
 </template>
