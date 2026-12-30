@@ -86,8 +86,8 @@ export async function executeHeadlessTool(
     const failed =
       output !== null &&
       typeof output === 'object' &&
-      'error' in output &&
-      typeof (output as { error: unknown }).error === 'string'
+      (('ok' in output && (output as { ok?: unknown }).ok === false) ||
+        ('error' in output && typeof (output as { error: unknown }).error === 'string'))
     if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
       return { output }
     }
@@ -130,7 +130,7 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    output = await executeSpec62Command(figma, command, args)
+    output = await executeSpec62Command(figma, command, args, { graph, pageId: currentPage?.id })
     mutates = isSpec62MutatingCommand(command)
   } else {
     const resolvedTool = tool ?? TOOLS_BY_NAME.get(command)

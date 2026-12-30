@@ -257,7 +257,7 @@ test('analyzeSpacingScoped walks only requested subtree and handles errors', () 
   ])
   const figma = { currentPage: page, getNodeById: (id) => byId.get(id) ?? null }
 
-  const res = analyzeSpacingScoped(figma, { id: '1:2', gridSize: 4 })
+  const res = analyzeSpacingScoped(figma, { root_id: '1:2', gridSize: 4 })
   assert.equal('error' in res, false)
   assert.equal(res.totalNodes, 2)
   assert.equal(res.gridSize, 4)

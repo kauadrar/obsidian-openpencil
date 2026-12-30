@@ -3,7 +3,7 @@
 import type { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS, type ToolDef } from '@open-pencil/core/tools'
 import type { SceneGraph } from '@open-pencil/scene-graph'
-import { execBatchBindVariables, execBindVariablesByValue } from './bind.ts'
+import { execBatchBindVariables, execBindVariable, execBindVariablesByValue } from './bind.ts'
 import { computeColorsCoverage, computeSpacingCoverage, execListCollections } from './coverage.ts'
 import { isMobileReadOnly, readOnlyRefusal, tokenError } from './errors.ts'
 import {
@@ -25,6 +25,7 @@ import {
   execRenameStyle,
 } from './styles.ts'
 import { TOKENS_MCP_TOOLS } from './tools.ts'
+import { execGetVariable, execListVariables } from './variables.ts'
 
 export interface TokensMcpContext {
   readOnly?: boolean
@@ -138,6 +139,12 @@ export async function executeTokensTool(
       const coreSet = CORE_BY_NAME.get('set_variable')
       return execSetVariable(graph, figma, args, (f, a) => coreSet?.execute(f, a))
     }
+    case 'get_variable':
+      return execGetVariable(graph, args)
+    case 'list_variables':
+      return execListVariables(graph, args)
+    case 'bind_variable':
+      return execBindVariable(graph, figma, args)
 
     // ── P0-B: Batch binding & auto-tokenization ─────────────────────────────
     case 'batch_bind_variables':
@@ -149,6 +156,8 @@ export async function executeTokensTool(
       if (selectedIds.length === 0) {
         return {
           total: 0,
+          selection_count: 0,
+          skipped: [],
           would_bind: 0,
           would_unbind: 0,
           unchanged: 0,
@@ -161,15 +170,37 @@ export async function executeTokensTool(
           applied: false,
         }
       }
-      return execBindVariablesByValue(graph, figma, pageId, args, selectedIds)
+      const res = execBindVariablesByValue(graph, figma, pageId, args, selectedIds)
+      if ('error' in res) return res
+      const matchedSet = new Set(res.sample_node_ids ?? [])
+      const skipped: { node_id: string; reason: string }[] = []
+      for (const nodeId of selectedIds) {
+        const node = graph.getNode(nodeId)
+        if (!node) {
+          skipped.push({ node_id: nodeId, reason: 'Node not found' })
+        } else if (node.locked) {
+          skipped.push({ node_id: nodeId, reason: 'Node is locked' })
+        } else if (!matchedSet.has(nodeId)) {
+          skipped.push({ node_id: nodeId, reason: 'No matching tokenizable values' })
+        }
+      }
+      return {
+        ...res,
+        total: matchedSet.size,
+        selection_count: selectedIds.length,
+        skipped,
+      }
     }
 
     // ── P1-B: Binding coverage ──────────────────────────────────────────────
     case 'list_collections':
       return execListCollections(graph)
     case 'analyze_spacing': {
-      const gridSize = typeof args.grid === 'number' && args.grid > 0 ? args.grid : 8
-      return computeSpacingCoverage(graph, pageId, gridSize)
+      const rawGrid = args.grid ?? args.gridSize
+      const gridSize = typeof rawGrid === 'number' && rawGrid > 0 ? rawGrid : 8
+      const id = typeof args.id === 'string' && args.id.length > 0 ? args.id : undefined
+      const rootId = typeof args.root_id === 'string' && args.root_id.length > 0 ? args.root_id : undefined
+      return computeSpacingCoverage(graph, pageId, gridSize, { id, root_id: rootId })
     }
     case 'analyze_colors':
       return computeColorsCoverage(graph, pageId, {

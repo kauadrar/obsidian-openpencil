@@ -53,6 +53,46 @@ function addCount(
   }
 }
 
+export function computeCoveragePct(bound: number, unbound: number): number | null {
+  const total = bound + unbound
+  if (total === 0) return null
+  return Math.round((bound / total) * 1000) / 10
+}
+
+function roundSpacingVal(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function isDescendantOrSelf(graph: SceneGraph, candidateId: string, rootId: string): boolean {
+  if (candidateId === rootId) return true
+  let cursor = graph.getNode(candidateId)
+  const visited = new Set<string>()
+  while (cursor && !visited.has(cursor.id)) {
+    visited.add(cursor.id)
+    if (cursor.id === rootId) return true
+    if (!cursor.parentId) break
+    cursor = graph.getNode(cursor.parentId)
+  }
+  return false
+}
+
+function collectNodeAndDescendants(graph: SceneGraph, root: SceneNode): SceneNode[] {
+  const result: SceneNode[] = []
+  const stack: SceneNode[] = [root]
+  const visited = new Set<string>()
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (visited.has(node.id)) continue
+    visited.add(node.id)
+    result.push(node)
+    for (let i = node.childIds.length - 1; i >= 0; i--) {
+      const child = graph.getNode(node.childIds[i])
+      if (child) stack.push(child)
+    }
+  }
+  return result
+}
+
 function collectSubtreeNodes(graph: SceneGraph, pageId: string): SceneNode[] {
   const result: SceneNode[] = []
   const page = graph.getNode(pageId)
@@ -84,12 +124,65 @@ function toSortedEntries(
     }))
 }
 
-/** Shared binding-coverage computation for all three P1-B tools. */
-export function computeSpacingCoverage(graph: SceneGraph, pageId: string, gridSize: number) {
-  const nodes = collectSubtreeNodes(graph, pageId)
+export interface SpacingScopeOptions {
+  id?: string
+  root_id?: string
+}
+
+/** Shared binding-coverage computation for analyze_spacing and spec62_analyze_spacing (Spec 66 R3). */
+export function computeSpacingCoverage(
+  graph: SceneGraph,
+  pageId: string,
+  gridSize: number,
+  scopeOpts?: SpacingScopeOptions,
+) {
+  const hasId = typeof scopeOpts?.id === 'string' && scopeOpts.id.length > 0
+  const hasRootId = typeof scopeOpts?.root_id === 'string' && scopeOpts.root_id.length > 0
+  let nodes: SceneNode[]
+  let scope: { id: string; name: string; type: string } | null = null
+
+  if (hasRootId) {
+    const rootNode = graph.getNode(scopeOpts!.root_id!)
+    if (!rootNode) {
+      return { ok: false, code: 'NODE_NOT_FOUND' as const, error: `Node "${scopeOpts!.root_id!}" not found` }
+    }
+    if (hasId) {
+      const targetNode = graph.getNode(scopeOpts!.id!)
+      if (!targetNode) {
+        return { ok: false, code: 'NODE_NOT_FOUND' as const, error: `Node "${scopeOpts!.id!}" not found` }
+      }
+      if (!isDescendantOrSelf(graph, targetNode.id, rootNode.id)) {
+        return {
+          ok: false,
+          code: 'SCOPE_MISMATCH' as const,
+          error: `Node "${targetNode.id}" is not inside root_id "${rootNode.id}"`,
+        }
+      }
+      nodes = [targetNode]
+      scope = { id: targetNode.id, name: targetNode.name, type: targetNode.type }
+    } else {
+      nodes = collectNodeAndDescendants(graph, rootNode)
+      scope = { id: rootNode.id, name: rootNode.name, type: rootNode.type }
+    }
+  } else if (hasId) {
+    const targetNode = graph.getNode(scopeOpts!.id!)
+    if (!targetNode) {
+      return { ok: false, code: 'NODE_NOT_FOUND' as const, error: `Node "${scopeOpts!.id!}" not found` }
+    }
+    nodes = [targetNode]
+    scope = { id: targetNode.id, name: targetNode.name, type: targetNode.type }
+  } else {
+    nodes = collectSubtreeNodes(graph, pageId)
+  }
+
   const gapMap = new Map<number, { count: number; boundCount: number }>()
   const paddingMap = new Map<number, { count: number; boundCount: number }>()
-  const radiusMap = new Map<number, { count: number; boundCount: number }>()
+  const spacingValueSet = new Set<number>()
+  const radiiValueSet = new Set<number>()
+  let spacingBound = 0
+  let spacingUnbound = 0
+  let radiiBound = 0
+  let radiiUnbound = 0
   let boundNodes = 0
   let unboundNodes = 0
 
@@ -100,26 +193,47 @@ export function computeSpacingCoverage(graph: SceneGraph, pageId: string, gridSi
     if (raw.layoutMode !== 'NONE') {
       if (raw.itemSpacing !== null && raw.itemSpacing > 0) {
         hasRelevantValue = true
+        const rounded = roundSpacingVal(raw.itemSpacing)
+        spacingValueSet.add(rounded)
         const bound = Boolean(raw.boundVariables['itemSpacing'])
-        if (bound) hasAnyBinding = true
-        addCount(gapMap, raw.itemSpacing, bound)
+        if (bound) {
+          hasAnyBinding = true
+          spacingBound++
+        } else {
+          spacingUnbound++
+        }
+        addCount(gapMap, rounded, bound)
       }
       if (raw.layoutWrap === 'WRAP') {
         const wrapGap = counterAxisSpacingOf(raw)
         if (wrapGap !== null && wrapGap > 0) {
           hasRelevantValue = true
+          const rounded = roundSpacingVal(wrapGap)
+          spacingValueSet.add(rounded)
           const bound = Boolean(raw.boundVariables['counterAxisSpacing'])
-          if (bound) hasAnyBinding = true
-          addCount(gapMap, wrapGap, bound)
+          if (bound) {
+            hasAnyBinding = true
+            spacingBound++
+          } else {
+            spacingUnbound++
+          }
+          addCount(gapMap, rounded, bound)
         }
       }
       for (const field of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'] as const) {
         const val = raw[field]
         if (val !== null && val > 0) {
           hasRelevantValue = true
+          const rounded = roundSpacingVal(val)
+          spacingValueSet.add(rounded)
           const bound = Boolean(raw.boundVariables[field])
-          if (bound) hasAnyBinding = true
-          addCount(paddingMap, val, bound)
+          if (bound) {
+            hasAnyBinding = true
+            spacingBound++
+          } else {
+            spacingUnbound++
+          }
+          addCount(paddingMap, rounded, bound)
         }
       }
     }
@@ -128,9 +242,15 @@ export function computeSpacingCoverage(graph: SceneGraph, pageId: string, gridSi
       const val = raw[field]
       if (typeof val === 'number' && val > 0) {
         hasRelevantValue = true
+        const rounded = roundSpacingVal(val)
+        radiiValueSet.add(rounded)
         const bound = Boolean(raw.boundVariables[field])
-        if (bound) hasAnyBinding = true
-        addCount(radiusMap, val, bound)
+        if (bound) {
+          hasAnyBinding = true
+          radiiBound++
+        } else {
+          radiiUnbound++
+        }
       }
     }
 
@@ -146,16 +266,34 @@ export function computeSpacingCoverage(graph: SceneGraph, pageId: string, gridSi
 
   const gaps = toSortedEntries(gapMap, gridSize)
   const paddings = toSortedEntries(paddingMap, gridSize)
-  const radii = toSortedEntries(radiusMap, gridSize)
+  const numericBound = spacingBound + radiiBound
+  const numericUnbound = spacingUnbound + radiiUnbound
 
   return {
+    scope,
     totalNodes: nodes.length,
     gridSize,
     boundNodes,
     unboundNodes,
+    spacing: {
+      values: [...spacingValueSet].sort((a, b) => a - b),
+      bound: spacingBound,
+      unbound: spacingUnbound,
+      coverage_pct: computeCoveragePct(spacingBound, spacingUnbound),
+    },
+    radii: {
+      values: [...radiiValueSet].sort((a, b) => a - b),
+      bound: radiiBound,
+      unbound: radiiUnbound,
+      coverage_pct: computeCoveragePct(radiiBound, radiiUnbound),
+    },
+    numeric_variable_binding: {
+      bound: numericBound,
+      unbound: numericUnbound,
+      coverage_pct: computeCoveragePct(numericBound, numericUnbound),
+    },
     gaps,
     paddings,
-    radii,
     offGridGaps: gaps.filter((g) => !g.onGrid).map((g) => g.value),
     offGridPaddings: paddings.filter((p) => !p.onGrid).map((p) => p.value),
   }

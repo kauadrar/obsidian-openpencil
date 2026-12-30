@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import { VARIABLE_TYPES } from '@open-pencil/scene-graph'
 import * as v from 'valibot'
+import { ENHANCED_SELECTION_TOOLS, SELECTION_MCP_TOOLS } from './selection.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -29,10 +30,14 @@ export const ENHANCED_CORE_TOKEN_TOOLS: readonly string[] = [
   'create_collection',
   'create_variable',
   'set_variable',
+  'get_variable',
+  'list_variables',
+  'bind_variable',
   'list_collections',
   'analyze_spacing',
   'analyze_colors',
   'import_design_tokens',
+  ...ENHANCED_SELECTION_TOOLS,
 ]
 
 export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
@@ -148,19 +153,56 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     }),
   },
 
+  {
+    name: 'get_variable',
+    mutates: false,
+    description:
+      'Get a variable by ID with scopes (always present as an array) and metadata (description, code_syntax).',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      id: v.string(),
+    }),
+  },
+  {
+    name: 'list_variables',
+    mutates: false,
+    description:
+      'List design variables, optionally filtered by query, collection, or type. Each item includes scopes and metadata (description, code_syntax).',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      query: v.optional(v.string()),
+      collection: v.optional(v.string()),
+      type: v.optional(v.picklist(VARIABLE_TYPES)),
+    }),
+  },
+  {
+    name: 'bind_variable',
+    mutates: true,
+    description:
+      'Bind a variable to a node property, unbind with variable_id: null, or bind composite textStyle atomically with field "textStyle" and value object of text subfields.',
+    schema: v.strictObject({
+      ...commonDocArgs,
+      node_id: v.string(),
+      field: v.string(),
+      variable_id: v.optional(v.nullable(v.string())),
+      value: v.optional(v.any()),
+    }),
+  },
+
   // ── P0-B: Batch binding & auto-tokenization ───────────────────────────────
   {
     name: 'batch_bind_variables',
     mutates: true,
     description:
-      'Bind or unbind up to 10,000 variable-to-field operations in one undo step. Validates every operation first; if any entry is rejected, writes nothing and returns BATCH_REJECTED with rejections. Supports dry_run (default false).',
+      'Bind or unbind up to 10,000 variable-to-field operations atomically in one undo step. Supports composite field "textStyle" with object value. On rejection returns BATCH_VALIDATION_FAILED with sorted per-op errors. Supports dry_run (default false).',
     schema: v.strictObject({
       ...commonDocArgs,
       operations: v.array(
         v.strictObject({
           node_id: v.string(),
           field: v.string(),
-          variable_id: v.nullable(v.string()),
+          variable_id: v.optional(v.nullable(v.string())),
+          value: v.optional(v.any()),
         }),
       ),
       dry_run: v.optional(v.boolean()),
@@ -206,10 +248,13 @@ export const TOKENS_MCP_TOOLS: readonly TokenToolDef[] = [
     name: 'analyze_spacing',
     mutates: false,
     description:
-      'Analyze spacing values (gaps, paddings) and radii across the current page with grid compliance and variable binding coverage (boundCount, boundNodes, unboundNodes).',
+      'Analyze spacing values and corner radii with numeric variable binding coverage. Supports optional id (single node) and root_id (subtree) scoping.',
     schema: v.strictObject({
       ...commonDocArgs,
+      id: v.optional(v.string()),
+      root_id: v.optional(v.string()),
       grid: v.optional(v.number()),
+      gridSize: v.optional(v.number()),
     }),
   },
   {
@@ -310,7 +355,7 @@ export function registerTokensMcpTools(
     args: Record<string, unknown>,
   ) => Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }>,
 ): void {
-  for (const tool of TOKENS_MCP_TOOLS) {
+  for (const tool of [...TOKENS_MCP_TOOLS, ...SELECTION_MCP_TOOLS]) {
     mcpServer.registerTool(
       tool.name,
       {

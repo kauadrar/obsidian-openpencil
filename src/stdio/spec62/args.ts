@@ -142,6 +142,9 @@ export interface RawSpacingResult {
   offGridGaps: number[]
   offGridPaddings: number[]
   scope?: { id: string; name: string; type: string } | null
+  spacing?: { values: number[]; bound: number; unbound: number; coverage_pct: number | null }
+  radii?: { values: number[]; bound: number; unbound: number; coverage_pct: number | null }
+  numeric_variable_binding?: { bound: number; unbound: number; coverage_pct: number | null }
 }
 
 function normalizeSpacingList(items: readonly RawSpacingValue[], grid: number): RawSpacingValue[] {
@@ -180,6 +183,7 @@ interface MinimalSpacingNode {
   id: string
   name: string
   type: string
+  parent?: MinimalSpacingNode | null
   layoutMode?: string
   layoutWrap?: string
   itemSpacing?: number | null
@@ -188,10 +192,46 @@ interface MinimalSpacingNode {
   paddingRight?: number | null
   paddingBottom?: number | null
   paddingLeft?: number | null
+  cornerRadius?: number | null
+  topLeftRadius?: number | null
+  topRightRadius?: number | null
+  bottomLeftRadius?: number | null
+  bottomRightRadius?: number | null
+  boundVariables?: Record<string, string | undefined>
   children?: readonly MinimalSpacingNode[]
 }
 
+const RADIUS_FIELDS = [
+  'cornerRadius',
+  'topLeftRadius',
+  'topRightRadius',
+  'bottomLeftRadius',
+  'bottomRightRadius',
+] as const
+
 const NON_CONTAINER_TYPES = new Set(['TEXT', 'VECTOR', 'LINE', 'STAR', 'POLYGON', 'ELLIPSE', 'RECTANGLE', 'ROUNDED_RECTANGLE'])
+
+function computePct(bound: number, unbound: number): number | null {
+  const total = bound + unbound
+  if (total === 0) return null
+  return Math.round((bound / total) * 1000) / 10
+}
+
+function isWithinSubtree(candidate: MinimalSpacingNode, root: MinimalSpacingNode): boolean {
+  if (candidate.id === root.id) return true
+  const stack: MinimalSpacingNode[] = [root]
+  const visited = new Set<string>()
+  while (stack.length > 0) {
+    const node = stack.pop()!
+    if (visited.has(node.id)) continue
+    visited.add(node.id)
+    if (node.id === candidate.id) return true
+    if (node.children) {
+      for (const child of node.children) stack.push(child)
+    }
+  }
+  return false
+}
 
 function addCount(map: Map<number, number>, value: number | null | undefined): void {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -201,8 +241,8 @@ function addCount(map: Map<number, number>, value: number | null | undefined): v
 }
 
 /**
- * Spec 62 Items 2.3 & 8: Subtree-scoped `analyze_spacing` with `root_id`/`id` and `grid`/`gridSize`
- * aliases plus float rounding.
+ * Spec 62 / Spec 66 R3: Subtree-scoped `analyze_spacing` with `root_id`/`id` scoping,
+ * `grid`/`gridSize` alias, float rounding, radii, and numeric variable binding coverage.
  */
 export function analyzeSpacingScoped(
   figma: {
@@ -211,47 +251,93 @@ export function analyzeSpacingScoped(
   },
   rawArgs: ScopedSpacingArgs,
 ): RawSpacingResult | { code: string; error: string } {
-  const aliased = resolveAliases('analyze_spacing', rawArgs as Record<string, unknown>)
-  if (!aliased.ok) return aliased.error
-
-  const grid = aliased.args.grid !== undefined ? Number(aliased.args.grid) : 8
+  const rawGrid = rawArgs.grid ?? rawArgs.gridSize
+  const grid = rawGrid !== undefined ? Number(rawGrid) : 8
   if (!Number.isFinite(grid) || grid <= 0) {
-    return { code: 'INVALID_ARGUMENT', error: `'grid' must be a positive number; got ${String(aliased.args.grid)}` }
+    return { code: 'INVALID_ARGUMENT', error: `'grid' must be a positive number; got ${String(rawGrid)}` }
   }
 
-  const rootId = typeof aliased.args.root_id === 'string' ? aliased.args.root_id : undefined
+  const hasId = typeof rawArgs.id === 'string' && rawArgs.id.length > 0
+  const hasRootId = typeof rawArgs.root_id === 'string' && rawArgs.root_id.length > 0
+
   let root: MinimalSpacingNode = figma.currentPage
+  let singleNodeOnly = false
   let scope: { id: string; name: string; type: string } | null = null
 
-  if (rootId !== undefined) {
-    const found = figma.getNodeById(rootId)
-    if (!found) {
-      return { code: 'NODE_NOT_FOUND', error: `Node not found: ${rootId}` }
+  if (hasRootId) {
+    const foundRoot = figma.getNodeById(rawArgs.root_id!)
+    if (!foundRoot) {
+      return { code: 'NODE_NOT_FOUND', error: `Node not found: ${rawArgs.root_id!}` }
     }
-    if (NON_CONTAINER_TYPES.has(found.type) && (!found.children || found.children.length === 0)) {
-      return { code: 'NOT_A_CONTAINER', error: `Node '${rootId}' (${found.type}) is not a container.` }
+    if (hasId) {
+      const foundId = figma.getNodeById(rawArgs.id!)
+      if (!foundId) {
+        return { code: 'NODE_NOT_FOUND', error: `Node not found: ${rawArgs.id!}` }
+      }
+      if (!isWithinSubtree(foundId, foundRoot)) {
+        return { code: 'SCOPE_MISMATCH', error: `Node "${foundId.id}" is not inside root_id "${foundRoot.id}"` }
+      }
+      root = foundId
+      singleNodeOnly = true
+      scope = { id: foundId.id, name: foundId.name, type: foundId.type }
+    } else {
+      if (NON_CONTAINER_TYPES.has(foundRoot.type) && (!foundRoot.children || foundRoot.children.length === 0)) {
+        return { code: 'NOT_A_CONTAINER', error: `Node '${rawArgs.root_id!}' (${foundRoot.type}) is not a container.` }
+      }
+      root = foundRoot
+      scope = { id: foundRoot.id, name: foundRoot.name, type: foundRoot.type }
     }
-    root = found
-    scope = { id: found.id, name: found.name, type: found.type }
+  } else if (hasId) {
+    const foundId = figma.getNodeById(rawArgs.id!)
+    if (!foundId) {
+      return { code: 'NODE_NOT_FOUND', error: `Node not found: ${rawArgs.id!}` }
+    }
+    root = foundId
+    singleNodeOnly = true
+    scope = { id: foundId.id, name: foundId.name, type: foundId.type }
   }
 
   const gapMap = new Map<number, number>()
   const paddingMap = new Map<number, number>()
+  const spacingValues = new Set<number>()
+  const radiiValues = new Set<number>()
+  let spacingBound = 0
+  let spacingUnbound = 0
+  let radiiBound = 0
+  let radiiUnbound = 0
   let totalNodes = 0
+
+  const trackSpacing = (field: string, value: number | null | undefined, map: Map<number, number>, boundVars: Record<string, string | undefined>) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return
+    const rounded = roundSpacing(value)
+    spacingValues.add(rounded)
+    if (boundVars[field]) spacingBound++
+    else spacingUnbound++
+    addCount(map, rounded)
+  }
 
   const stack: MinimalSpacingNode[] = [root]
   while (stack.length > 0) {
     const node = stack.pop()!
     totalNodes++
+    const boundVars = node.boundVariables ?? {}
     if (node.layoutMode && node.layoutMode !== 'NONE') {
-      addCount(gapMap, node.itemSpacing)
-      if (node.layoutWrap === 'WRAP') addCount(gapMap, node.counterAxisSpacing)
-      addCount(paddingMap, node.paddingTop)
-      addCount(paddingMap, node.paddingRight)
-      addCount(paddingMap, node.paddingBottom)
-      addCount(paddingMap, node.paddingLeft)
+      trackSpacing('itemSpacing', node.itemSpacing, gapMap, boundVars)
+      if (node.layoutWrap === 'WRAP') trackSpacing('counterAxisSpacing', node.counterAxisSpacing, gapMap, boundVars)
+      trackSpacing('paddingTop', node.paddingTop, paddingMap, boundVars)
+      trackSpacing('paddingRight', node.paddingRight, paddingMap, boundVars)
+      trackSpacing('paddingBottom', node.paddingBottom, paddingMap, boundVars)
+      trackSpacing('paddingLeft', node.paddingLeft, paddingMap, boundVars)
     }
-    if (node.children) {
+    for (const field of RADIUS_FIELDS) {
+      const val = node[field]
+      if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+        radiiValues.add(roundSpacing(val))
+        if (boundVars[field]) radiiBound++
+        else radiiUnbound++
+      }
+    }
+    if (!singleNodeOnly && node.children) {
       for (const child of node.children) stack.push(child)
     }
   }
@@ -262,11 +348,30 @@ export function analyzeSpacingScoped(
   const paddings = [...paddingMap.entries()]
     .sort((a, b) => b[1] - a[1])
     .map(([value, count]) => ({ value, count, onGrid: isOnGrid(value, grid) }))
+  const numericBound = spacingBound + radiiBound
+  const numericUnbound = spacingUnbound + radiiUnbound
 
   return {
     scope,
     totalNodes,
     gridSize: grid,
+    spacing: {
+      values: [...spacingValues].sort((a, b) => a - b),
+      bound: spacingBound,
+      unbound: spacingUnbound,
+      coverage_pct: computePct(spacingBound, spacingUnbound),
+    },
+    radii: {
+      values: [...radiiValues].sort((a, b) => a - b),
+      bound: radiiBound,
+      unbound: radiiUnbound,
+      coverage_pct: computePct(radiiBound, radiiUnbound),
+    },
+    numeric_variable_binding: {
+      bound: numericBound,
+      unbound: numericUnbound,
+      coverage_pct: computePct(numericBound, numericUnbound),
+    },
     gaps,
     paddings,
     offGridGaps: gaps.filter((g) => !g.onGrid).map((g) => g.value),

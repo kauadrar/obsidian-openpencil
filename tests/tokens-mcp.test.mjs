@@ -9,6 +9,7 @@ import {
   isTokensMutatingCommand,
 } from '../src/editor/tokens/mcp/handle.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, TOKENS_MCP_TOOLS } from '../src/editor/tokens/mcp/tools.ts'
+import { ENHANCED_SELECTION_TOOLS } from '../src/editor/tokens/mcp/selection.ts'
 import { LIVE_ONLY_TOOLS, routeTool } from '../src/stdio/route.ts'
 
 function makeEnv() {
@@ -206,12 +207,13 @@ test('P0-B: batch_bind_variables all-or-nothing, dry_run equivalence, limits, lo
       { node_id: target.id, field: 'fills/0/color', variable_id: numVar.id },
     ],
   })
-  assert.equal(rejected.code, 'BATCH_REJECTED')
-  assert.equal(rejected.applied, false)
-  assert.equal(rejected.rejections[0].code, 'TYPE_MISMATCH')
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.code, 'BATCH_VALIDATION_FAILED')
+  assert.equal(rejected.applied, 0)
+  assert.equal(rejected.errors[0].code, 'TYPE_MISMATCH')
   assert.equal(graph.getNode(target.id).boundVariables['cornerRadius'], undefined)
 
-  // Locked node is rejected with READ_ONLY
+  // Locked node is rejected with INVALID_VALUE
   const locked = graph.createNode('RECTANGLE', page.id, {
     name: 'Locked',
     width: 10,
@@ -221,8 +223,9 @@ test('P0-B: batch_bind_variables all-or-nothing, dry_run equivalence, limits, lo
   const lockedRes = await run('batch_bind_variables', {
     operations: [{ node_id: locked.id, field: 'cornerRadius', variable_id: numVar.id }],
   })
-  assert.equal(lockedRes.code, 'BATCH_REJECTED')
-  assert.equal(lockedRes.rejections[0].code, 'READ_ONLY')
+  assert.equal(lockedRes.ok, false)
+  assert.equal(lockedRes.code, 'BATCH_VALIDATION_FAILED')
+  assert.equal(lockedRes.errors[0].code, 'INVALID_VALUE')
 
   // Limit > 10,000 returns LIMIT_EXCEEDED
   const tooMany = Array.from({ length: 10001 }, () => ({
@@ -427,9 +430,16 @@ test('P1-B: analyze_spacing, analyze_colors, and list_collections report binding
   assert.equal(g16.count, 2)
   assert.equal(g16.boundCount, 1)
   assert.equal(g16.onGrid, true)
-  const r8 = spacing.radii.find((r) => r.value === 8)
-  assert.equal(r8.boundCount, 1)
-  assert.equal(r8.onGrid, true)
+  assert.deepEqual(spacing.radii.values, [8, 12])
+  assert.equal(spacing.radii.bound, 1)
+  assert.equal(spacing.radii.unbound, 1)
+  assert.equal(spacing.radii.coverage_pct, 50)
+  assert.deepEqual(spacing.spacing.values, [16])
+  assert.equal(spacing.spacing.bound, 1)
+  assert.equal(spacing.spacing.unbound, 1)
+  assert.equal(spacing.numeric_variable_binding.bound, 2)
+  assert.equal(spacing.numeric_variable_binding.unbound, 2)
+  assert.equal(spacing.numeric_variable_binding.coverage_pct, 50)
 
   const colors = await run('analyze_colors', {})
   assert.equal(colors.boundNodes, 1)
@@ -567,6 +577,7 @@ test('mobile read-only refuses mutating token tools but allows dry runs and read
 test('registration, predicates, and stdio routing for Spec 60 tools', () => {
   assert.ok(TOKENS_MCP_TOOLS.length >= 20)
   for (const enhanced of ENHANCED_CORE_TOKEN_TOOLS) {
+    if (ENHANCED_SELECTION_TOOLS.includes(enhanced)) continue
     assert.equal(isTokensMcpCommand(enhanced), true, enhanced)
   }
   assert.equal(isTokensMutatingCommand('list_collections'), false)
