@@ -31,7 +31,7 @@ let hostFonts: Promise<void> | null = null
  * Windows: the stdio bridge runs in Node, which has no `window.queryLocalFonts`, so the SDK listed Inter alone.
  * Reading the system font folders works in both Node and the Obsidian renderer, and the listing is cached.
  */
-function prepareHostFonts(): Promise<void> {
+export function prepareHostFonts(): Promise<void> {
   hostFonts ??= (async () => {
     const catalog = await loadSystemFonts()
     publishHostFonts({ faces: catalog.faces, note: catalog.note })
@@ -43,6 +43,24 @@ function prepareHostFonts(): Promise<void> {
 }
 
 const TOOLS_BY_NAME = new Map<string, ToolDef>(ALL_TOOLS.map((tool) => [tool.name, tool]))
+
+/** Parses a .fig or .pen buffer into a scene graph + wired FigmaAPI (single parse for reuse across checks). */
+export async function loadHeadlessDocument(
+  data: Uint8Array,
+  extension: 'fig' | 'pen',
+): Promise<{ graph: Awaited<ReturnType<typeof parseFigFile>>; figma: FigmaAPI }> {
+  await prepareHostFonts()
+  let graph
+  if (extension === 'fig') {
+    graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+  } else {
+    if (!penFormat.readDocument) throw new Error('OpenPencil cannot read .pen files.')
+    graph = (await penFormat.readDocument({ data })).graph
+  }
+  const figma = new FigmaAPI(graph)
+  wireExportImage(figma, graph)
+  return { graph, figma }
+}
 
 export async function executeHeadlessTool(
   data: Uint8Array,
@@ -56,16 +74,7 @@ export async function executeHeadlessTool(
   const isSpec62 = isSpec62McpCommand(command)
   const tool = isTokenTool || isComponentTool || isSpec62 ? undefined : TOOLS_BY_NAME.get(command)
   if (!isTokenTool && !isComponentTool && !isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
-  await prepareHostFonts()
-  let graph
-  if (extension === 'fig') {
-    graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
-  } else {
-    if (!penFormat.readDocument) throw new Error('OpenPencil cannot read .pen files.')
-    graph = (await penFormat.readDocument({ data })).graph
-  }
-  const figma = new FigmaAPI(graph)
-  wireExportImage(figma, graph)
+  const { graph, figma } = await loadHeadlessDocument(data, extension)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
   if (isTokenTool) {

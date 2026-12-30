@@ -1,7 +1,8 @@
-// The stdio MCP entry point (spec 34 / spec 57). Clients launch it with command and args. It lists the OpenPencil
-// tools, routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and never sends
-// an auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
-import { configuredPort, pluginDirFromBin } from './paths'
+// The stdio MCP entry point (spec 34 / spec 57 / spec 63). Clients launch it with command and args. It lists the
+// OpenPencil tools, routes each call to the running plugin or to the .fig on disk (see route.ts and bridge.ts), and
+// never sends an auth header. Node-only: bundled into bin/openpencil-mcp.mjs.
+import { join } from 'node:path'
+import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
@@ -22,6 +23,8 @@ import { liveReachable } from './bridge'
 import { routeTool } from './route'
 import { createLiveStateTracker, routeRpc, type RouterDeps } from './router'
 import { callLive } from './session'
+import { resolveExportRoots } from './export-paths'
+import { registerExportAndVerifyTools, wrapExportToolRegistration } from './export-tools'
 
 const MUTATING_TOOLS = new Set(ALL_TOOLS.filter((t) => t.mutates).map((t) => t.name))
 const liveness = createLiveStateTracker()
@@ -98,14 +101,30 @@ async function main(): Promise<void> {
   installFontTool()
   installSpec62ToolPatches()
 
+  // Allowed write roots: [vaultRoot, ...exportRoots (from data.json & OPENPENCIL_MCP_ROOT), <tmp>/openpencil-exports].
+  const allowedRoots = resolveExportRoots(vaultRoot, {
+    configuredRoots: configuredExportRoots(pluginDir),
+    envRoot: process.env.OPENPENCIL_MCP_ROOT,
+  })
+  const spec63Ctx = {
+    vaultRoot,
+    allowedRoots,
+    isLive: () => liveReachable(port),
+  }
+
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
-  // sendRPC, which routes it to the live plugin or to the file on disk.
+  // sendRPC, which routes it to the live plugin or to the file on disk. export_image & export_pdf are wrapped
+  // with Spec 63 scale disclosure, safe path writes, and inline PDF guard.
   const sendRPC = async (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
-  registerTools(server, {
+  const wrappedServer = wrapExportToolRegistration(server, spec63Ctx)
+  registerTools(wrappedServer, {
     policy: stdioPolicy(),
-    mcpRoot: vaultRoot,
+    mcpRoot: allowedRoots,
     sendRPC,
   })
+
+  // Spec 63 batch export & screen verification gate tools.
+  registerExportAndVerifyTools(server, spec63Ctx)
 
   // Spec 55 prototype_* tools and Spec 57 transaction tools share definitions with the HTTP endpoint.
   const callDocTool = async (command: string, args: Record<string, unknown>) => {
