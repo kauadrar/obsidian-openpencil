@@ -47,6 +47,10 @@ import { installFontTool } from '../font-tool.ts'
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
 import BatchRenameDialog from './BatchRenameDialog.vue'
+import { executePrototypeMcpCommand, isPrototypeMcpCommand, type PrototypeMcpContext } from './prototype/mcp/handle.ts'
+import { registerPrototypeMcpTools } from './prototype/mcp/tools.ts'
+import { registerPresentOpener, unregisterPresentOpener } from './prototype/present/controller.ts'
+import { removeWiresTo } from './prototype/persist.ts'
 
 // OpenPencil compresses a .fig save in a Web Worker loaded from this bundle's folder. Inside
 // Obsidian that folder is served from another origin than the page, so the Worker cannot start
@@ -287,6 +291,7 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
   })
   const app: VueApp = createApp(Root)
   app.mount(el)
+  registerPresentOpener(editor, () => shellRef.value?.runCommand('app.present'))
 
   const exportFig = async (documentName?: string) =>
     // CanvasKit is already loaded by the canvas; it draws the file's thumbnail.png.
@@ -325,6 +330,7 @@ export async function mountEditor(el: HTMLElement, opts: MountOptions): Promise<
     destroy() {
       offHistory()
       themeObserver.disconnect()
+      unregisterPresentOpener(editor)
       app.unmount()
       editor.dispose()
     },
@@ -442,13 +448,19 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
     },
     () => callDocTool('list_recent_documents', {}),
   )
+
+  registerPrototypeMcpTools(mcpServer, callDocTool)
 }
 
 export async function executeEditorTool(
   editor: Editor,
   command: string,
   args: Record<string, unknown>,
+  ctx?: PrototypeMcpContext,
 ): Promise<{ output: unknown; mutates: boolean }> {
+  if (isPrototypeMcpCommand(command)) {
+    return await executePrototypeMcpCommand(editor, command, args, ctx)
+  }
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
   const figma = new FigmaAPI(editor.graph)
@@ -459,7 +471,30 @@ export async function executeEditorTool(
     return { output: await tool.execute(figma, args), mutates: false }
   }
 
-  const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => await tool.execute(figma, args))
+  const pageIds = editor.graph.getPages().map((p) => p.id)
+  const beforeIds = new Set<string>()
+  for (const pageId of pageIds) {
+    const stack = [...editor.graph.getChildren(pageId).map((n) => n.id)]
+    while (stack.length > 0) {
+      const id = stack.pop()!
+      beforeIds.add(id)
+      const node = editor.graph.getNode(id)
+      if (node) stack.push(...node.childIds)
+    }
+  }
+  const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => {
+    const res = await tool.execute(figma, args)
+    const deletedIds = new Set<string>()
+    for (const id of beforeIds) {
+      if (!editor.graph.getNode(id)) deletedIds.add(id)
+    }
+    if (deletedIds.size > 0) {
+      for (const pageId of pageIds) {
+        if (editor.graph.getNode(pageId)) removeWiresTo(editor.graph, pageId, deletedIds)
+      }
+    }
+    return res
+  })
   editor.requestRender()
   return { output, mutates: true }
 }

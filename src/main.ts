@@ -440,9 +440,15 @@ export default class OpenPencilPlugin extends Plugin {
           return await targetView.executeMcpTool(command, args)
         }
         if (!documentPath) {
+          if (command.startsWith('prototype_')) {
+            throw new Error(`DOC_NOT_OPEN: document must be open in an OpenPencil tab to run "${command}"`)
+          }
           throw new Error('No active design document. Pass document_id/path or open a .fig/.pen file.')
         }
         const normalized = normalizePath(documentPath)
+        if (command.startsWith('prototype_')) {
+          throw new Error(`DOC_NOT_OPEN: "${normalized}" must be open in an OpenPencil tab to run "${command}"`)
+        }
         const file = this.app.vault.getAbstractFileByPath(normalized)
         if (!(file instanceof TFile)) {
           throw new Error(`Design file not found: ${normalized}`)
@@ -558,7 +564,11 @@ class DesignView extends FileView {
       throw new Error('Editor is not mounted yet')
     }
     const mod = await this.plugin.loadEditor()
-    const { output, mutates } = await mod.executeEditorTool(this.mounted.editor, command, args)
+    const { output, mutates } = await mod.executeEditorTool(this.mounted.editor, command, args, {
+      readOnly: !this.mounted.canWrite,
+      mobile: Platform.isMobile,
+      documentPath: this.file?.path,
+    })
     if (mutates) {
       this.markDirty()
     }
