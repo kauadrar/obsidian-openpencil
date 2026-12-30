@@ -98,7 +98,11 @@ test('apply: renames the changed rows in one undo step that restores the old nam
       getNode: (id) => (names.has(id) ? { id } : undefined),
       updateNode: (id, patch) => names.set(id, patch.name),
     },
-    undo: { push: (entry) => entries.push(entry) },
+    recordEdit: (options, run) => {
+      const before = new Map(names)
+      run()
+      entries.push({ label: options.label, selection: options.selection, before })
+    },
   }
   const rows = [
     { id: 'a', from: 'Box', to: 'Card 1', duplicate: false },
@@ -109,6 +113,6 @@ test('apply: renames the changed rows in one undo step that restores the old nam
   assert.deepEqual([...names.values()], ['Card 1', 'Card 2', 'Other'])
   assert.equal(entries.length, 1)
   assert.equal(entries[0].label, 'Rename layers')
-  entries[0].inverse()
-  assert.deepEqual([...names.values()], ['Box', 'Box', 'Other'])
+  assert.equal(entries[0].selection, 'keep')
+  assert.deepEqual([...entries[0].before.values()], ['Box', 'Box', 'Other'])
 })

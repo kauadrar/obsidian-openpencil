@@ -143,17 +143,19 @@ test('dist/main.js embedded editor payload contains is-preview and op-preview-pa
   const headerLength = raw.readUInt32LE(0)
   const header = JSON.parse(raw.subarray(4, 4 + headerLength).toString('utf8'))
   let offset = 4 + headerLength
-  let editorJs = null
+  let hasEditorJs = false
+  let bundleJs = ''
   for (const entry of header) {
-    if (entry.path === 'editor.js') {
-      editorJs = raw.subarray(offset, offset + entry.size).toString('utf8')
-      break
+    const chunk = raw.subarray(offset, offset + entry.size).toString('utf8')
+    if (entry.path === 'editor.js') hasEditorJs = true
+    if (entry.path === 'editor.js' || (entry.path.startsWith('chunks/') && entry.path.endsWith('.js'))) {
+      bundleJs += chunk
     }
     offset += entry.size
   }
-  assert.ok(editorJs, 'editor.js must be present in embedded payload')
-  assert.ok(editorJs.includes('is-preview'), 'editor.js must contain is-preview')
-  assert.ok(editorJs.includes('op-preview-page'), 'editor.js must contain op-preview-page')
+  assert.ok(hasEditorJs, 'editor.js must be present in embedded payload')
+  assert.ok(bundleJs.includes('is-preview'), 'embedded editor bundle must contain is-preview')
+  assert.ok(bundleJs.includes('op-preview-page'), 'embedded editor bundle must contain op-preview-page')
 })
 
 test('preview page popover stays above bottom 120px of viewport for 1, 5, and 20 pages', () => {

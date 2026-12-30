@@ -99,11 +99,6 @@ export function applyBatchRename(editor: Editor, rows: readonly BatchRenameRow[]
   const setNames = (pick: (row: BatchRenameRow) => string) => {
     for (const row of changed) editor.graph.updateNode(row.id, { name: pick(row) })
   }
-  setNames((row) => row.to)
-  editor.undo.push({
-    label: 'Rename layers',
-    forward: () => setNames((row) => row.to),
-    inverse: () => setNames((row) => row.from),
-  })
+  editor.recordEdit({ label: 'Rename layers', selection: 'keep' }, () => setNames((row) => row.to))
   return changed.length
 }

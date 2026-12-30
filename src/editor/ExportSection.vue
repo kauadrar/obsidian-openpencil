@@ -21,7 +21,7 @@ const designName = inject(DESIGN_NAME, 'Design')
 
 /** The formats the plugin can write; OpenPencil's PDF, PPTX and draw.io need the desktop app. */
 const ADAPTERS: Record<string, IOFormatAdapter> = { png: pngFormat, jpg: jpgFormat, webp: webpFormat, svg: svgFormat }
-const formatOptions = computed(() => ex.formatOptions.filter((o) => o.value in ADAPTERS))
+const formatOptions = computed(() => ex.formatOptions.value.filter((o) => o.value in ADAPTERS))
 
 const settings = computed(() => ex.activeSettings.value)
 const busy = ref(false)

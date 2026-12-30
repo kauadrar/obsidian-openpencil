@@ -962,7 +962,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
                 @change="(e: Event) => strokeControls.updateAlign((e.target as HTMLSelectElement).value as Stroke['align'])"
               >
                 <option v-if="typeof strokeAlign !== 'string'" value="" disabled>Mixed</option>
-                <option v-for="o in strokeControls.alignOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                <option v-for="o in strokeControls.alignOptions.value" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
             </label>
             <NumField label="≡" title="Stroke weight" :min="0" :value="strokeWeight"
@@ -1027,7 +1027,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
                         @change="(e: Event) => strokeControls.setCap((e.target as HTMLSelectElement).value as Stroke['cap'] & string)"
                       >
                         <option v-if="typeof strokeControls.cap.value !== 'string'" value="" disabled>Mixed</option>
-                        <option v-for="o in strokeControls.capOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                        <option v-for="o in strokeControls.capOptions.value" :key="o.value" :value="o.value">{{ o.label }}</option>
                       </select>
                     </div>
                     <div class="op-stroke-row">
@@ -1039,7 +1039,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
                         @change="(e: Event) => strokeControls.setJoin((e.target as HTMLSelectElement).value as Stroke['join'] & string)"
                       >
                         <option v-if="typeof strokeControls.join.value !== 'string'" value="" disabled>Mixed</option>
-                        <option v-for="o in strokeControls.joinOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+                        <option v-for="o in strokeControls.joinOptions.value" :key="o.value" :value="o.value">{{ o.label }}</option>
                       </select>
                     </div>
                     <div class="op-stroke-row">
@@ -1048,7 +1048,7 @@ const lengthUnit = (v: unknown): 'PIXELS' | 'PERCENT' =>
                         :min="1"
                         :digits="2"
                         :value="typeof strokeControls.miterLimit.value === 'number' ? strokeControls.miterLimit.value : strokeControls.miterLimit.value"
-                        @commit="(v: number) => { strokeControls.updateMiterLimit(v); strokeControls.commitMiterLimit(v) }"
+                        @commit="(v: number) => { strokeControls.updateMiterLimit(v); strokeControls.commitMiterLimit() }"
                       />
                     </div>
                   </div>

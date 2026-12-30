@@ -30,7 +30,8 @@ import { setPageBackgrounds, FigmaAPI } from '@open-pencil/core/figma-api'
 import { wireExportImage } from '../stdio/export-image.ts'
 import { ALL_TOOLS, CODEGEN_PROMPT, toolStandardJSONSchema, type ToolDef } from '@open-pencil/core/tools'
 import type { McpServer } from '@modelcontextprotocol/server'
-import { registerTools, type RPCSender } from '../../node_modules/@open-pencil/mcp/src/tool/registration'
+import { registerTools } from '../../node_modules/@open-pencil/mcp/src/tool/registration'
+import type { RPCSender } from '../../node_modules/@open-pencil/mcp/src/tool/rpc'
 import * as v from 'valibot'
 import { exportFigFile, parseFigFile, setFigCanvasCompressor } from '@open-pencil/core/io/formats/fig'
 import { buildFigKiwi, loadFigDataCompressor } from '@open-pencil/kiwi/fig/container'
@@ -449,35 +450,8 @@ export async function executeEditorTool(
     return { output: await tool.execute(figma, args), mutates: false }
   }
 
-  const pageId = editor.state.currentPageId
-  const beforeBytes = await exportFigFile(editor.graph, { documentName: 'undo-snapshot' })
-  const output = await tool.execute(figma, args)
-  const afterBytes = await exportFigFile(editor.graph, { documentName: 'redo-snapshot' })
-
-  const restoreBytes = async (bytes: Uint8Array) => {
-    const restored = await parseFigFile(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
-    const targetPage = editor.graph.getNode(pageId)
-    const sourcePage = restored.getNode(pageId) ?? restored.getPages()[0]
-    if (targetPage && sourcePage) {
-      for (const childId of [...targetPage.childIds]) {
-        editor.graph.deleteNode(childId)
-      }
-      for (const childId of sourcePage.childIds) {
-        const node = restored.getNode(childId)
-        if (node) {
-          editor.graph.createNode(node.type, pageId, node)
-        }
-      }
-    }
-    editor.requestRender()
-  }
-
-  editor.undo.push({
-    label: `MCP: ${tool.name}`,
-    inverse: () => void restoreBytes(beforeBytes),
-    forward: () => void restoreBytes(afterBytes),
-  })
-
+  const output = await editor.recordEditAsync({ label: `MCP: ${tool.name}` }, async () => await tool.execute(figma, args))
+  editor.requestRender()
   return { output, mutates: true }
 }
 

@@ -50,11 +50,13 @@ test('open_document with the plugin answering calls the plugin, and succeeds', {
     await s.initialize()
     const r = await s.tool('open_document', { path: 'Notes/a.fig' })
     assert.equal(r.isError, false, r.text)
-    assert.equal(seen.length, 1, 'one call reached the plugin')
-    assert.equal(seen[0].name, 'open_document')
+    // @open-pencil/mcp 0.19.0 may send list_documents first to resolve the document kind.
+    const calls = seen.filter((c) => c.name === 'open_document')
+    assert.equal(calls.length, 1, 'one call reached the plugin')
+    assert.equal(calls[0].name, 'open_document')
     // The SDK resolves the path to an absolute one on this computer; the plugin strips the vault folder itself.
-    assert.ok(path.isAbsolute(seen[0].args.path), 'path sent to the plugin is absolute')
-    assert.ok(seen[0].args.path.endsWith(path.join('Notes', 'a.fig')))
+    assert.ok(path.isAbsolute(calls[0].args.path), 'path sent to the plugin is absolute')
+    assert.ok(calls[0].args.path.endsWith(path.join('Notes', 'a.fig')))
     assert.match(r.text, /"opened":\s*true/, 'a live open that succeeded reports opened: true')
   } finally {
     s.stop()

@@ -10,7 +10,6 @@ import type { OkHCLControls } from '@open-pencil/vue/controls/color-model'
 import { ColorPickerRoot } from '@open-pencil/vue/primitives/ColorPicker'
 import { FillRoot } from '@open-pencil/vue/primitives/Fill'
 import { GradientEditorBar, GradientEditorRoot } from '@open-pencil/vue/primitives/GradientEditor'
-import { useColorVariableBinding } from '@open-pencil/vue/controls/color-variable-binding'
 import BindableValueRow from './BindableValueRow.vue'
 import ColorPickerBody from './ColorPickerBody.vue'
 import { PICK_IMAGE } from './context'
@@ -34,8 +33,7 @@ const emit = defineEmits<{
 }>()
 
 const editor = useEditor()
-const colorBinding = useColorVariableBinding(props.paint)
-const colorPath = computed(() => colorBinding.bindingPath(props.index))
+const colorPath = computed(() => `${props.paint}/${props.index}/color`)
 const pickVaultImage = inject(PICK_IMAGE, null)
 const bodyRef = ref<InstanceType<typeof ColorPickerBody> | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)

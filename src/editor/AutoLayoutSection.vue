@@ -214,7 +214,7 @@ watch(
   { immediate: true },
 )
 
-const SIZING_LABELS: Record<LayoutSizing, string> = { FIXED: 'Fixed', HUG: 'Hug', FILL: 'Fill' }
+const SIZING_LABELS: Record<string, string> = { FIXED: 'Fixed', HUG: 'Hug', FILL: 'Fill', RELATIVE: 'Relative' }
 </script>
 
 <template>
