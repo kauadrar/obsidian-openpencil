@@ -7,6 +7,7 @@ import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig'
 import { penFormat } from '@open-pencil/core/io'
 import { installHostFonts } from '../host-font-install.ts'
 import { installFontTool } from '../font-tool.ts'
+import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, executeSpec62Command } from './spec62/index.ts'
 import { loadSystemFonts, readFontFile } from '../host-font-scan.ts'
 import { installHostFonts as publishHostFonts } from '../host-fonts.ts'
 import { wireExportImage } from './export-image.ts'
@@ -27,6 +28,7 @@ function prepareHostFonts(): Promise<void> {
     publishHostFonts({ faces: catalog.faces, note: catalog.note })
     installHostFonts(readFontFile)
     installFontTool()
+    installSpec62ToolPatches()
   })()
   return hostFonts
 }
@@ -39,8 +41,9 @@ export async function executeHeadlessTool(
   command: string,
   args: Record<string, unknown>,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isSpec62 = isSpec62McpCommand(command)
+  const tool = isSpec62 ? undefined : TOOLS_BY_NAME.get(command)
+  if (!isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   await prepareHostFonts()
   let graph
   if (extension === 'fig') {
@@ -53,12 +56,20 @@ export async function executeHeadlessTool(
   wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
-  await tool.loadFonts(figma, args)
-  const output = await tool.execute(figma, args)
-  if (!tool.mutates) return { output }
+  let output: unknown
+  let mutates = false
+  if (isSpec62) {
+    output = await executeSpec62Command(figma, command, args)
+    mutates = isSpec62MutatingCommand(command)
+  } else {
+    await tool!.loadFonts(figma, args)
+    output = await tool!.execute(figma, args)
+    mutates = tool!.mutates
+  }
+  if (!mutates) return { output }
   const afterCount = currentPage ? currentPage.childIds.length : 0
-  if (beforeCount > 0 && afterCount === 0 && !tool.name.includes('delete')) {
-    throw new Error(`Refusing to overwrite non-empty page with empty page from ${tool.name}`)
+  if (beforeCount > 0 && afterCount === 0 && !command.includes('delete')) {
+    throw new Error(`Refusing to overwrite non-empty page with empty page from ${command}`)
   }
   if (extension === 'fig') return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
   if (!penFormat.writeDocument) throw new Error('OpenPencil cannot write .pen files.')

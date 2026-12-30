@@ -43,6 +43,7 @@ import type { OpenPencilSettings } from '../settings'
 import { installHostFonts } from '../host-font-install.ts'
 import { installHostFonts as publishHostFonts, type HostFontCatalog } from '../host-fonts.ts'
 import { installFontTool } from '../font-tool.ts'
+import { installSpec62ToolPatches, isSpec62McpCommand, isSpec62MutatingCommand, executeSpec62Command, registerSpec62McpTools } from '../stdio/spec62/index.ts'
 
 import Shell from './Shell.vue'
 import VariablesDialog from './VariablesDialog.vue'
@@ -433,6 +434,7 @@ export function getCodegenPrompt(): string {
 export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void {
   // The font tool lists this computer's installed fonts, and says so when it cannot (spec 49).
   installFontTool()
+  installSpec62ToolPatches()
   registerTools(mcpServer, {
     policy: {
       disabledTools: [],
@@ -478,6 +480,7 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
   )
 
   registerPrototypeMcpTools(mcpServer, callDocTool)
+  registerSpec62McpTools(mcpServer, callDocTool)
 }
 
 export async function executeEditorTool(
@@ -495,6 +498,19 @@ export async function executeEditorTool(
       }
     }
     return res
+  }
+  if (isSpec62McpCommand(command)) {
+    const figma = new FigmaAPI(editor.graph)
+    wireExportImage(figma, editor.graph)
+    const mutates = isSpec62MutatingCommand(command)
+    if (!mutates) {
+      return { output: await executeSpec62Command(figma, command, args), mutates: false }
+    }
+    const output = await editor.recordEditAsync({ label: `MCP: ${command}` }, () =>
+      executeSpec62Command(figma, command, args),
+    )
+    editor.requestRender()
+    return { output, mutates: true }
   }
   const tool = CORE_TOOLS_BY_NAME.get(command)
   if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
@@ -556,9 +572,11 @@ export async function executeHeadlessTool(
   command: string,
   args: Record<string, unknown>,
 ): Promise<{ output: unknown; updatedBytes?: Uint8Array }> {
-  const tool = CORE_TOOLS_BY_NAME.get(command)
-  if (!tool) throw new Error(`Unknown MCP tool: ${command}`)
+  const isSpec62 = isSpec62McpCommand(command)
+  const tool = isSpec62 ? undefined : CORE_TOOLS_BY_NAME.get(command)
+  if (!isSpec62 && !tool) throw new Error(`Unknown MCP tool: ${command}`)
   installFontTool()
+  installSpec62ToolPatches()
   let graph
   if (extension === 'fig') {
     graph = await parseFigFile(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
@@ -570,14 +588,22 @@ export async function executeHeadlessTool(
   wireExportImage(figma, graph)
   const currentPage = graph.getPages()[0]
   const beforeCount = currentPage ? currentPage.childIds.length : 0
-  await tool.loadFonts(figma, args)
-  const output = await tool.execute(figma, args)
-  if (!tool.mutates) {
+  let output: unknown
+  let mutates = false
+  if (isSpec62) {
+    output = await executeSpec62Command(figma, command, args)
+    mutates = isSpec62MutatingCommand(command)
+  } else {
+    await tool!.loadFonts(figma, args)
+    output = await tool!.execute(figma, args)
+    mutates = tool!.mutates
+  }
+  if (!mutates) {
     return { output }
   }
   const afterCount = currentPage ? currentPage.childIds.length : 0
-  if (beforeCount > 0 && afterCount === 0 && !tool.name.includes('delete')) {
-    throw new Error(`Refusing to overwrite non-empty page with empty page from ${tool.name}`)
+  if (beforeCount > 0 && afterCount === 0 && !command.includes('delete')) {
+    throw new Error(`Refusing to overwrite non-empty page with empty page from ${command}`)
   }
   if (extension === 'fig') {
     return { output, updatedBytes: await exportFigFile(graph, { documentName: 'design' }) }
