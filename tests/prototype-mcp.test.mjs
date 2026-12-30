@@ -19,7 +19,6 @@ import {
 import {
   PROTOTYPE_MCP_TOOLS,
 } from '../src/editor/prototype/mcp/tools.ts'
-import { toolStandardJSONSchema } from '@open-pencil/core/tools'
 import {
   executePrototypeMcpCommand,
   isPrototypeMcpCommand,
@@ -27,7 +26,6 @@ import {
   PROTOTYPE_READ_COMMANDS,
   PROTOTYPE_WRITE_COMMANDS,
 } from '../src/editor/prototype/mcp/handle.ts'
-import { PROTOTYPE_MCP_TOOLS } from '../src/editor/prototype/mcp/tools.ts'
 import {
   ProtoMcpError,
 } from '../src/editor/prototype/mcp/validate.ts'

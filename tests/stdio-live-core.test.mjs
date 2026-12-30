@@ -11,8 +11,17 @@ import http from 'node:http'
 import { LIVE_ONLY_TOOLS } from '../src/stdio/route.ts'
 import { freePort, pluginVault, startBin } from './support/stdio-vault.mjs'
 
-/** Document commands: answered by the document path, not by a core tool. */
-const DOCUMENT_TOOLS = new Set(['create_document', 'open_document', 'save_document', 'close_document', 'list_documents', 'list_recent_documents'])
+/** Document commands & local stdio-only tools: answered locally, not forwarded as a core tool. */
+const DOCUMENT_TOOLS = new Set([
+  'create_document',
+  'open_document',
+  'save_document',
+  'close_document',
+  'list_documents',
+  'list_recent_documents',
+  'export_frames',
+  'verify_screens',
+])
 
 const built = fs.existsSync(new URL('../bin/openpencil-mcp.mjs', import.meta.url))
 const skip = !built && 'run npm run build:stdio first'

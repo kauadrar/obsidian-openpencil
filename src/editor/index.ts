@@ -530,11 +530,19 @@ export function registerMcpTools(mcpServer: McpServer, sendRPC: RPCSender): void
     () => callDocTool('list_recent_documents', {}),
   )
 
+  const callTextDocTool = async (command: string, args: Record<string, unknown>) => {
+    const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
+    if (res.ok === false) {
+      return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+    }
+    return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+  }
+
   registerPrototypeMcpTools(mcpServer, callDocTool)
-  registerTransactionMcpTools(mcpServer, callDocTool)
-  registerTokensMcpTools(mcpServer, callDocTool)
-  registerComponentMcpTools(mcpServer, callDocTool)
-  registerSpec62McpTools(mcpServer, callDocTool)
+  registerTransactionMcpTools(mcpServer, callTextDocTool)
+  registerTokensMcpTools(mcpServer, callTextDocTool)
+  registerComponentMcpTools(mcpServer, callTextDocTool)
+  registerSpec62McpTools(mcpServer, callTextDocTool)
 }
 
 export async function parseDesignCounts(

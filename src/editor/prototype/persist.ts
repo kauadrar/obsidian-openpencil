@@ -5,7 +5,6 @@
 //   settings are stored on graph.rootId keyed by pageId under pluginId 'open-pencil'.
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
-  DEFAULT_PRESENTATION_SETTINGS,
   usesDirection,
   type PagePrototypeData,
   type PresentationSettings,

@@ -13,7 +13,7 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { registerTools } from '@open-pencil/mcp'
 import { installFontTool } from '../font-tool.ts'
-import { installSpec62ToolPatches, registerSpec62McpTools } from './spec62/index.ts'
+import { createGraphGlyphChecker, installSpec62ToolPatches, registerSpec62McpTools } from './spec62/index.ts'
 import { registerPrototypeMcpTools } from '../editor/prototype/mcp/tools.ts'
 import { registerTransactionMcpTools } from '../mcp/transaction-tools.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from '../editor/tokens/mcp/tools.ts'
@@ -110,6 +110,7 @@ async function main(): Promise<void> {
     vaultRoot,
     allowedRoots,
     isLive: () => liveReachable(port),
+    glyphChecker: createGraphGlyphChecker(),
   }
 
   // The same registration as the plugin's MCP server, so the tool names and schemas match. Each call goes to
@@ -150,11 +151,25 @@ async function main(): Promise<void> {
       }
     }
   }
+  const callTextDocTool = async (command: string, args: Record<string, unknown>) => {
+    try {
+      const res = (await sendRPC({ command, args })) as { ok?: boolean; result?: unknown; error?: string }
+      if (res.ok === false) {
+        return { content: [{ type: 'text' as const, text: res.error ?? 'Unknown error' }], isError: true }
+      }
+      return { content: [{ type: 'text' as const, text: JSON.stringify(res.result ?? {}) }] }
+    } catch (err) {
+      return {
+        content: [{ type: 'text' as const, text: err instanceof Error ? err.message : String(err) }],
+        isError: true,
+      }
+    }
+  }
   registerPrototypeMcpTools(server, callDocTool)
-  registerTransactionMcpTools(server, callDocTool)
-  registerTokensMcpTools(server, callDocTool)
-  registerComponentMcpTools(server, callDocTool)
-  registerSpec62McpTools(server, callDocTool)
+  registerTransactionMcpTools(server, callTextDocTool)
+  registerTokensMcpTools(server, callTextDocTool)
+  registerComponentMcpTools(server, callTextDocTool)
+  registerSpec62McpTools(server, callTextDocTool)
 
   const transport = new StdioServerTransport()
   await server.connect(transport)

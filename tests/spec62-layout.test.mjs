@@ -8,6 +8,7 @@ import {
   collectMissingGlyphWarning,
   compactNodeResult,
   compileGlob,
+  createGraphGlyphChecker,
   diagnoseXPathSelector,
   enhanceQueryError,
   enhanceQueryResult,
@@ -645,4 +646,33 @@ test('executeSpec62Command dispatches spec62_check_glyphs cleanly', async () => 
   assert.equal(res.warnings.length, 1)
   assert.equal(res.lint_issues.length, 1)
   assert.equal(res.lint_issues[0].ruleId, 'missing-glyph')
+})
+
+test('createGraphGlyphChecker scopes descendant text nodes under frame ids and emits Spec 63 GlyphIssues', async () => {
+  const nodes = new Map([
+    ['frame-1', { id: 'frame-1', name: 'Login', type: 'FRAME', visible: true, childIds: ['txt-1', 'txt-hidden'] }],
+    ['txt-1', { id: 'txt-1', name: 'Title', type: 'TEXT', visible: true, text: 'Ж', childIds: [] }],
+    ['txt-hidden', { id: 'txt-hidden', name: 'Hidden', type: 'TEXT', visible: false, text: 'Ж', childIds: [] }],
+    ['txt-outside', { id: 'txt-outside', name: 'Outside', type: 'TEXT', visible: true, text: 'Ж', childIds: [] }],
+  ])
+  const graph = { getNode: (id) => nodes.get(id) }
+  const checker = createGraphGlyphChecker({
+    shapeTextNodes: async (_g, entries) =>
+      entries.map(({ node, path }) => ({
+        id: node.id,
+        name: node.name,
+        path,
+        text: node.text,
+        fontFamily: 'Inter',
+        fontStyle: 'Regular',
+        lines: [{ textRange: { last: 2 }, runs: [{ glyphs: new Uint16Array([0]), offsets: new Uint32Array([0]) }] }],
+      })),
+  })
+  const result = await checker(graph, ['frame-1'])
+  assert.equal(result.status, 'fail')
+  assert.equal(result.issues.length, 1)
+  assert.equal(result.issues[0].check, 'glyph')
+  assert.equal(result.issues[0].severity, 'error')
+  assert.equal(result.issues[0].nodeId, 'txt-1')
+  assert.equal(result.issues[0].path, 'Login / Title')
 })

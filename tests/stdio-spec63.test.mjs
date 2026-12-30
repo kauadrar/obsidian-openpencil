@@ -262,17 +262,17 @@ test('verify_screens runs composite checks and marks unavailable glyph explicitl
     })
     const frameId = JSON.parse(frame.text).id
 
-    // Default checks: glyph is unavailable but does not fail default set; diff is skipped.
+    // Default checks: glyph check runs via wired Spec 62 checker (passes on clean frame); diff is skipped.
     const defRes = await s.tool('verify_screens', { document_id: 'design/verify.fig', ids: [frameId] })
     assert.equal(defRes.isError, false, defRes.text)
     const defJson = JSON.parse(defRes.text)
     assert.equal(defJson.frames, 1)
     assert.equal(defJson.checks.diff.status, 'skipped')
-    assert.equal(defJson.checks.glyph.status, 'unavailable')
-    assert.equal(defJson.checks.glyph.code, 'GLYPH_CHECK_UNAVAILABLE')
+    assert.equal(defJson.checks.glyph.status, 'pass')
+    assert.equal(defJson.checks.glyph.code, undefined)
     assert.equal(defRes.text.includes('base64'), false)
 
-    // Explicit glyph request fails when Spec 62 detector is absent.
+    // Explicit glyph request executes the real Spec 62 checker and passes on a frame with no missing glyphs.
     const glyphRes = await s.tool('verify_screens', {
       document_id: 'design/verify.fig',
       ids: [frameId],
@@ -280,8 +280,9 @@ test('verify_screens runs composite checks and marks unavailable glyph explicitl
     })
     assert.equal(glyphRes.isError, false, glyphRes.text)
     const glyphJson = JSON.parse(glyphRes.text)
-    assert.equal(glyphJson.pass, false)
-    assert.equal(glyphJson.checks.glyph.status, 'unavailable')
+    assert.equal(glyphJson.pass, true)
+    assert.equal(glyphJson.checks.glyph.status, 'pass')
+    assert.deepEqual(glyphJson.checks.glyph.issues, [])
   } finally {
     s.stop()
     removeTempDir(vault)
