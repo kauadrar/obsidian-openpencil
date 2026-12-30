@@ -501,18 +501,20 @@ try {
         await nextFrame()
       }
 
-      mounted.applySettings({ snapToGeometry: true, snapToObjects: true, snapToPixelGrid: true, zoomSpeed: 1 })
+      // applySettings takes the whole settings object, as the plugin passes it.
+      const rest = { iconifyImport: true, agentEditAnimationEnabled: true, agentEditHighlightColor: '' }
+      mounted.applySettings({ snapToGeometry: true, snapToObjects: true, snapToPixelGrid: true, zoomSpeed: 1, ...rest })
       ed.state.zoom = 1
       await wheel()
       const deltaAt1 = Math.abs(ed.state.zoom - 1)
 
-      mounted.applySettings({ snapToGeometry: false, snapToObjects: false, snapToPixelGrid: false, zoomSpeed: 2 })
+      mounted.applySettings({ snapToGeometry: false, snapToObjects: false, snapToPixelGrid: false, zoomSpeed: 2, ...rest })
       const prefsOff = { ...ed.state.snappingPreferences }
       ed.state.zoom = 1
       await wheel()
       const deltaAt2 = Math.abs(ed.state.zoom - 1)
 
-      mounted.applySettings({ snapToGeometry: true, snapToObjects: true, snapToPixelGrid: true, zoomSpeed: 1 })
+      mounted.applySettings({ snapToGeometry: true, snapToObjects: true, snapToPixelGrid: true, zoomSpeed: 1, ...rest })
       const prefsOn = { ...ed.state.snappingPreferences }
       return { prefsOff, prefsOn, deltaAt1, deltaAt2 }
     })

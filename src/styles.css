@@ -3060,9 +3060,6 @@
   color: #18181b;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
 }
-.op-shell .op-present-root.is-actual {
-  overflow: auto;
-}
 .op-shell .op-present-stage {
   display: flex;
   align-items: center;

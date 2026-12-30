@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Present layout check</title>
+  <link rel="stylesheet" href="../src/styles.css" />
+  <style>
+    body { margin: 0; font-family: system-ui }
+    #host { width: 100vw; height: 100vh }
+  </style>
+</head>
+<body>
+  <div id="host" class="openpencil-host"></div>
+  <script type="module">
+    const mod = await import(new URL('../build/editor/editor.js', location.href).href)
+    const data = new Uint8Array(await (await fetch(`/present.fig${location.search}`)).arrayBuffer())
+    await mod.mountEditor(document.getElementById('host'), {
+      data, fileName: 'present.fig', extension: 'fig',
+      onChange() {}, onSaveRequest() {}, showContextMenu() {}, notify() {},
+    })
+    window.ready = true
+  </script>
+</body>
+</html>

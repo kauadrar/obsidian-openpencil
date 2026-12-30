@@ -185,6 +185,17 @@ const scale = computed(() => {
   return Math.min(1, availW / vp.width, availH / vp.height)
 })
 
+/**
+ * The part of the device screen that is on screen. At 100% a pane smaller than the device shows less than all of
+ * it, and the screen then scrolls inside that part, so its top stays reachable and pinned layers stay in sight.
+ */
+const screenViewport = computed(() => {
+  const { width, height } = viewport.value
+  const { w, h } = stageSize.value
+  if (zoomMode.value !== 'actual' || w <= 0 || h <= 0) return { width, height }
+  return { width: Math.min(width, w), height: Math.min(height, h) }
+})
+
 interface Hotspot {
   nodeId: string
   name: string
@@ -225,7 +236,7 @@ function collectHotspots(frameId: string): Hotspot[] {
 
 const pins = computed(() => {
   void graphRev.value
-  return currentFrame.value ? pinnedChildren(viewGraph.value, currentFrame.value.id, viewport.value) : []
+  return currentFrame.value ? pinnedChildren(viewGraph.value, currentFrame.value.id, screenViewport.value) : []
 })
 
 const layering = computed(() => frameLayers(pins.value, currentScrollOffset.value))
@@ -276,8 +287,8 @@ const currentOverflowDirection = computed(() => {
     readOverflowDirection(viewGraph.value, currentFrame.value.id),
     currentFrame.value.width,
     currentFrame.value.height,
-    viewport.value.width,
-    viewport.value.height,
+    screenViewport.value.width,
+    screenViewport.value.height,
   )
 })
 
@@ -288,8 +299,8 @@ const framePlacement = computed(() => {
   return computeFramePlacement(
     currentFrame.value.width,
     currentFrame.value.height,
-    viewport.value.width,
-    viewport.value.height,
+    screenViewport.value.width,
+    screenViewport.value.height,
   )
 })
 
@@ -362,7 +373,7 @@ function setFrameParts(frameId: string, parts: FrameParts | undefined) {
 }
 
 async function renderFrameParts(graph: typeof props.editor.graph, frameId: string, exportScale: number) {
-  const pinned = pinnedChildren(graph, frameId, viewport.value)
+  const pinned = pinnedChildren(graph, frameId, screenViewport.value)
   if (pinned.length === 0) return undefined
   const bases: Record<string, string> = {}
   for (const lifted of liftableSets(pinned)) {
@@ -590,16 +601,16 @@ function executeAction(
           readOverflowDirection(viewGraph.value, frameId),
           frameNode.width,
           frameNode.height,
-          viewport.value.width,
-          viewport.value.height,
+          screenViewport.value.width,
+          screenViewport.value.height,
         )
       : readOverflowDirection(viewGraph.value, frameId)
     const nextOffset = computeScrollToOffset(
       viewGraph.value,
       frameId,
       act.destinationId,
-      viewport.value.width,
-      viewport.value.height,
+      screenViewport.value.width,
+      screenViewport.value.height,
       overflow,
       nav.value.scroll[frameId] ?? { x: 0, y: 0 },
     )
@@ -769,6 +780,23 @@ watch(() => nav.value.currentFrameId, (id) => {
   scheduleDelays(id)
 }, { immediate: true })
 
+// The screen shows the stored offset after a restart, Back or a zoom change, and the stored offset is one the
+// screen can hold at its size.
+watch(
+  [() => nav.value.currentFrameId, currentScrollOffset, screenViewport],
+  () => {
+    const el = viewportEl.value
+    if (!el || !currentFrame.value) return
+    const { x, y } = currentScrollOffset.value
+    el.scrollLeft = x
+    el.scrollTop = y
+    if (el.scrollLeft !== x || el.scrollTop !== y) {
+      nav.value = setFrameScroll(nav.value, currentFrame.value.id, { x: el.scrollLeft, y: el.scrollTop })
+    }
+  },
+  { flush: 'post' },
+)
+
 function updateStageSize() {
   const el = stageEl.value
   if (!el) return
@@ -935,7 +963,7 @@ const controller: PresentController = {
     if (!frame || frame.width <= 0 || frame.height <= 0) {
       protoError('CAPTURE_FAILED', 'frame has no size')
     }
-    const vp = viewport.value
+    const vp = screenViewport.value
     const longest = Math.max(vp.width, vp.height)
     let appliedScale = options?.scale ?? 1
     while (appliedScale > 1 && longest * appliedScale > 4096) {
@@ -1084,7 +1112,7 @@ onUnmounted(() => {
     ref="rootEl"
     tabindex="-1"
     class="op-present-root"
-    :class="{ 'is-actual': zoomMode === 'actual', 'is-mobile': Boolean(mobile) }"
+    :class="{ 'is-mobile': Boolean(mobile) }"
     role="dialog"
     aria-modal="true"
     :style="backgroundColor ? { backgroundColor } : undefined"
@@ -1094,7 +1122,7 @@ onUnmounted(() => {
     <div v-if="noticeText" class="op-present-toast" role="status" aria-live="polite" @click.stop="noticeText = null">
       {{ noticeText }}
     </div>
-    <div ref="stageEl" v-if="currentFrame" class="op-present-stage" :class="{ 'is-actual': zoomMode === 'actual' }">
+    <div ref="stageEl" v-if="currentFrame" class="op-present-stage">
       <div
         ref="viewportEl"
         class="op-present-viewport"
@@ -1104,8 +1132,8 @@ onUnmounted(() => {
           'overflows-y': viewportOverflowsY,
         }"
         :style="{
-          width: `${viewport.width}px`,
-          height: `${viewport.height}px`,
+          width: `${screenViewport.width}px`,
+          height: `${screenViewport.height}px`,
           transform: zoomMode === 'fit' && scale < 1 ? `scale(${scale})` : undefined,
         }"
         @scroll="(e) => {
