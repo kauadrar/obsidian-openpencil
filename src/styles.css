@@ -2996,3 +2996,46 @@
   text-align: center;
   color: var(--op-text-muted);
 }
+
+/* Prototype & Presentation (spec 54) */
+.op-shell .op-design-tab-group { display: flex; align-items: center; gap: 12px; }
+.op-shell .op-design-header-actions { display: flex; align-items: center; gap: 4px; }
+.op-shell button.op-design-tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--op-text-muted); font: inherit; cursor: pointer; }
+.op-shell button.op-design-tab.is-active { color: var(--op-text); border-bottom-color: var(--op-accent); }
+.op-shell .op-proto-layer { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
+.op-shell .op-proto-svg { position: absolute; inset: 0; overflow: visible; }
+.op-shell .op-proto-wire { fill: none; stroke: #0d99ff; stroke-width: 2; pointer-events: stroke; cursor: pointer; }
+.op-shell .op-proto-wire.is-missing { stroke: #e03e3e; stroke-dasharray: 5 4; }
+.op-shell .op-proto-wire.is-selected { stroke-width: 3; }
+.op-shell .op-proto-wire.is-dragging { stroke-dasharray: 4 3; pointer-events: none; }
+.op-shell .op-proto-handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; padding: 0; border: 2px solid #fff; border-radius: 999px; background: #0d99ff; pointer-events: auto; cursor: crosshair; }
+.op-shell .op-proto-flow-pill { position: absolute; padding: 2px 7px; border-radius: 999px; background: #0d99ff; color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; white-space: nowrap; }
+.op-shell .op-proto-flow-add { position: absolute; padding: 1px 6px; border: 1px solid #0d99ff; border-radius: 999px; background: var(--op-bg-raised); color: #0d99ff; font-size: 10px; pointer-events: auto; cursor: pointer; }
+.op-shell .op-proto-panel { display: flex; flex-direction: column; }
+.op-shell .op-proto-head { display: flex; align-items: center; justify-content: space-between; }
+.op-shell .op-proto-card { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 8px; border: 1px solid var(--op-border); border-radius: 6px; background: var(--op-bg-raised); }
+.op-shell .op-proto-card-row { display: flex; align-items: flex-end; gap: 6px; }
+.op-shell .op-proto-field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--op-text-muted); flex: 1 1 auto; }
+.op-shell .op-proto-field select, .op-shell .op-proto-field input { height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-proto-missing { color: #e03e3e; font-size: 11px; }
+.op-shell .op-proto-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--op-text); }
+.op-shell .op-proto-flow-row { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.op-shell .op-proto-flow-name { flex: 1 1 auto; height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
+.op-shell .op-present-root { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; overflow: auto; }
+.op-shell .op-present-stage { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+.op-shell .op-present-stage:not(.is-actual) .op-present-frame { max-width: 100%; max-height: 100%; }
+.op-shell .op-present-frame { position: relative; flex: none; }
+.op-shell .op-present-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.op-shell .op-present-hotspot { position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.op-shell .op-present-hotspot.is-flashing { background: rgba(13, 153, 255, 0.25); outline: 2px solid #0d99ff; }
+.op-shell .op-present-overlays { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 65; }
+.op-shell .op-present-overlay-backdrop { position: absolute; inset: 0; }
+.op-shell .op-present-overlay-card { position: relative; z-index: 1; max-width: 90%; max-height: 90%; overflow: auto; box-shadow: var(--op-shadow); }
+.op-shell .op-present-overlay-card img { display: block; max-width: 100%; max-height: 100%; }
+.op-shell .op-present-confirm { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); }
+.op-shell .op-present-confirm-box { width: 340px; max-width: calc(100% - 32px); padding: 16px; border-radius: 10px; background: var(--op-bg-raised); color: var(--op-text); box-shadow: var(--op-shadow); display: flex; flex-direction: column; gap: 10px; }
+.op-shell .op-present-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.op-shell .op-present-controls { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 68; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(24, 24, 24, 0.9); color: #fff; box-shadow: var(--op-shadow); transition: opacity 180ms ease; }
+.op-shell .op-present-controls.is-hidden { opacity: 0; }
+.op-shell .op-present-controls:hover { opacity: 1; }
+.op-shell .op-present-controls button, .op-shell .op-present-controls select { height: 26px; padding: 0 8px; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; background: transparent; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
