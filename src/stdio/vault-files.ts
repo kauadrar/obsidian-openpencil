@@ -1,7 +1,8 @@
 // Document files for the stdio bin (spec 34), on disk under the vault root. The bin works on .fig and .pen files
 // anywhere in the vault: no Design folder. Nothing here needs Obsidian running. Node-only.
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { resolveVaultWriteTarget, writeExportFile } from './export-paths.ts'
 
 const DESIGN_EXTENSIONS = new Set(['.fig', '.pen'])
 
@@ -63,11 +64,11 @@ export function listRecentDesignFiles(vaultRoot: string): RecentFile[] {
 /** Creates an empty document file if it is not there. Returns its vault-relative path. Throws if it already exists. */
 export function createDocumentFile(vaultRoot: string, name: string, bytes: Uint8Array): string {
   const withExt = /\.(fig|pen)$/i.test(name) ? name : `${name}.fig`
-  const file = vaultFile(vaultRoot, withExt)
+  const file = resolveVaultWriteTarget(vaultRoot, withExt)
   if (existsSync(file)) throw new Error(`File already exists: ${withExt}`)
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, bytes)
-  return relative(resolve(vaultRoot), file).split(sep).join('/')
+  writeExportFile(file, bytes)
+  // The SDK passes the path already resolved through links, so the vault is compared the same way.
+  return relative(realpathSync(vaultRoot), file).split(sep).join('/')
 }
 
 /** Reads a document file that exists. Throws a clear error when it does not. */
@@ -77,7 +78,7 @@ export function readDocumentFile(vaultRoot: string, name: unknown): { file: stri
   return { file, data: new Uint8Array(readFileSync(file)) }
 }
 
-/** Writes a document file's bytes, in place. The file must exist. */
-export function writeDocumentFile(file: string, data: Uint8Array): void {
-  writeFileSync(file, data)
+/** Replaces an existing document file's bytes, atomically. Refuses `.obsidian/`, `.git/`, links and outside the vault. */
+export function writeDocumentFile(vaultRoot: string, file: string, data: Uint8Array): void {
+  writeExportFile(resolveVaultWriteTarget(vaultRoot, file), data)
 }

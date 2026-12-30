@@ -380,9 +380,10 @@ export function resolveExportPath(
   }
 
   // Case-insensitive forbidden segment check (`.obsidian/`, `.git/`) on resolved realpath relative to matching root / vault root.
+  // Roots are matched case-insensitively too: a root above the vault must not hide the vault typed in another case.
   for (const root of normalizedRoots) {
-    if (!isInsideRoot(finalReal, root, platform)) continue
-    const rel = p.relative(root, finalReal)
+    if (!isInsideRoot(finalReal.toLowerCase(), root.toLowerCase(), platform)) continue
+    const rel = p.relative(root.toLowerCase(), finalReal.toLowerCase())
     const firstSeg = rel.split(/[\\/]+/).filter(Boolean)[0]
     if (firstSeg && isForbiddenTopSegment(firstSeg)) {
       throw new ExportError(
@@ -394,6 +395,24 @@ export function resolveExportPath(
   }
 
   return finalReal
+}
+
+/**
+ * The path guard for a writer outside the export tools (documents, tool outputs): `resolveExportPath`, with a refusal
+ * that carries its reply payload, so stdio keeps `code` on the error.
+ */
+export function resolveWriteTarget(inputPath: string, allowedRoots: readonly string[]): string {
+  try {
+    return resolveExportPath(inputPath, allowedRoots)
+  } catch (err) {
+    if (err instanceof ExportError) throw Object.assign(err, { payload: err.toPayload() })
+    throw err
+  }
+}
+
+/** The same guard for a file inside the vault, whatever links lead to the vault itself. */
+export function resolveVaultWriteTarget(vaultRoot: string, inputPath: string): string {
+  return resolveWriteTarget(inputPath, [realpathSync(vaultRoot)])
 }
 
 /**
@@ -575,7 +594,7 @@ export function readImageHeaderSize(bytes: Uint8Array, format: ExportFormat): { 
 }
 
 /** Atomically writes a PNG/binary file under an already-validated path (temp file + rename, cleanup on failure). */
-export function writeExportFile(targetPath: string, data: Uint8Array): void {
+export function writeExportFile(targetPath: string, data: Uint8Array | string): void {
   const parentDir = path.dirname(targetPath)
   mkdirSync(parentDir, { recursive: true })
   const baseName = path.basename(targetPath)
@@ -603,7 +622,8 @@ export function createNodeBatchIo(allowedRoots: readonly string[]): BatchIo {
     isDirectory: (target) => statSync(target).isDirectory(),
     mkdir: (dir) => void mkdirSync(dir, { recursive: true }),
     readFile: (file) => readFileSync(file),
-    writeFile: (file, data) => writeFileSync(file, data),
+    // verify_screens' report and diff images: the file itself is checked too, not only artifacts_dir.
+    writeFile: (file, data) => writeExportFile(resolveExportPath(file, allowedRoots), data),
     writeExportFile,
     readImageHeaderSize,
     sanitizeFrameName,

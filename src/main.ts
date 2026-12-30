@@ -393,6 +393,11 @@ export default class OpenPencilPlugin extends Plugin {
         if (this.app.vault.getAbstractFileByPath(normalized)) {
           throw new Error(`File already exists: ${normalized}`)
         }
+        const root = Platform.isDesktopApp ? vaultBase(this) : null
+        if (root) {
+          const { resolveVaultWriteTarget } = await import('./stdio/export-paths')
+          resolveVaultWriteTarget(root, normalized)
+        }
         const mod = await this.loadEditor()
         const bytes = await mod.createEmptyDesignBytes('fig')
         const file = await this.app.vault.createBinary(normalized, bytes.buffer as ArrayBuffer)

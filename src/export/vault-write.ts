@@ -12,7 +12,8 @@ import {
 } from './spec69.ts'
 
 export interface VaultWriteOptions {
-  format: Spec69ExportFormat
+  /** Checked against the path's extension; omit for an output without one of these formats. */
+  format?: Spec69ExportFormat
   overwrite?: boolean
   /** Vault-relative export root directories. Default [""] (vault root). Empty array also means vault root. */
   exportRoots?: readonly string[]

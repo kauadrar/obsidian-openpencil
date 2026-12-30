@@ -205,12 +205,12 @@ export function normalizeSpec69Format(format: unknown): Spec69ExportFormat | nul
  * Pure Spec 69 R2 validation steps 1 & 2 (syntax & format match), plus forbidden `.obsidian`/`.git` check.
  * Order (first failure wins):
  * 1. string, 1-512 chars, no NUL byte, no `\`, not absolute (leading `/` or drive letter), no `..` segment -> PATH_TRAVERSAL.
- * 2. extension matches format -> PATH_FORMAT_MISMATCH.
+ * 2. extension matches format, when one is given (get_jsx has none) -> PATH_FORMAT_MISMATCH.
  * 3. (partial) paths under `.obsidian/` or `.git/` -> PATH_OUTSIDE_EXPORT_ROOTS.
  */
 export function validateVaultRelativePathSyntax(
   rawPath: unknown,
-  format: Spec69ExportFormat,
+  format?: Spec69ExportFormat,
 ): { ok: true; path: string; segments: string[] } | Spec69ErrorPayload {
   if (typeof rawPath !== 'string' || rawPath.length < 1 || rawPath.length > 512) {
     return spec69Error('PATH_TRAVERSAL', 'Export path must be a string between 1 and 512 characters.')
@@ -233,8 +233,8 @@ export function validateVaultRelativePathSyntax(
   const last = cleanSegments[cleanSegments.length - 1]
   const dotIdx = last.lastIndexOf('.')
   const ext = dotIdx > 0 ? last.slice(dotIdx).toLowerCase() : ''
-  const allowedExts = FORMAT_EXT_MAP[format]
-  if (!ext || !allowedExts.includes(ext)) {
+  const allowedExts = format && FORMAT_EXT_MAP[format]
+  if (allowedExts && (!ext || !allowedExts.includes(ext))) {
     return spec69Error(
       'PATH_FORMAT_MISMATCH',
       `Extension "${ext || '(none)'}" does not match format "${format}" (expected ${allowedExts.join(', ')}).`,

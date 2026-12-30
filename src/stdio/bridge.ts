@@ -1,7 +1,7 @@
 // The stdio MCP bridge (spec 34): one process a client launches with command and args. A tool call goes to the
 // running Obsidian plugin when its endpoint answers (no auth header, 127.0.0.1 only); otherwise it runs on the .fig
 // file on disk. Node-only: it is the bin entry, not part of the plugin bundle.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 export interface BridgeOptions {
@@ -46,18 +46,4 @@ export function documentPath(root: string, name: unknown): string {
   }
   if (!existsSync(full)) throw new Error(`Design file not found: ${name}`)
   return full
-}
-
-/** Runs one tool on a .fig file on disk, through the core's headless executor. Writes the file back when it changed. */
-export async function runOnDisk(
-  tool: string,
-  args: Record<string, unknown>,
-  file: string,
-  execute: (data: Uint8Array, ext: 'fig' | 'pen', command: string, args: Record<string, unknown>) => Promise<{ output: unknown; updatedBytes?: Uint8Array }>,
-): Promise<unknown> {
-  const data = new Uint8Array(readFileSync(file))
-  const ext = file.toLowerCase().endsWith('.pen') ? 'pen' : 'fig'
-  const result = await execute(data, ext, tool, args)
-  if (result.updatedBytes) writeFileSync(file, result.updatedBytes)
-  return result.output
 }

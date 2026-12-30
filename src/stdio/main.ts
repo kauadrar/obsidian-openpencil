@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { configuredExportRoots, configuredPort, pluginDirFromBin } from './paths'
 import { createDocumentFile, listDesignFiles, listRecentDesignFiles, readDocumentFile, resolveVaultRoot, writeDocumentFile } from './vault-files'
 import { blankFigBytes } from './blank-fig'
+import { guardFileOutputs } from './file-outputs'
 import { setCanvasKitLocator } from '@open-pencil/core/canvaskit'
 import { ALL_TOOLS, toolStandardJSONSchema } from '@open-pencil/core/tools'
 import * as v from 'valibot'
@@ -74,7 +75,7 @@ function routerDeps(vaultRoot: string): RouterDeps {
       listRecentFiles: () => listRecentDesignFiles(vaultRoot),
       createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
       readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
-      writeDocumentFile,
+      writeDocumentFile: (file, data) => writeDocumentFile(vaultRoot, file, data),
     },
     executeTool: (data, ext, tool, args, documentPath) => {
       let savedAt: string | undefined
@@ -159,7 +160,8 @@ async function main(): Promise<void> {
   // Both must run before any tool is registered: they keep `code` and details on the error replies. addErrorCodes
   // goes first, so it sees each reply last.
   addErrorCodes(server)
-  const sendRPC = keepErrorPayloads(server, (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body))
+  const route = (body: Record<string, unknown>) => routeRpc(routerDeps(vaultRoot), port, body)
+  const sendRPC = keepErrorPayloads(server, guardFileOutputs({ vaultRoot, allowedRoots, exportRoots }, route))
   const wrappedServer = wrapSpec62ToolRegistration(wrapExportToolRegistration(server, spec63Ctx), sendRPC)
   const origWrapRegister = wrappedServer.registerTool.bind(wrappedServer)
   const stdioServerForCore = Object.create(wrappedServer) as McpServer

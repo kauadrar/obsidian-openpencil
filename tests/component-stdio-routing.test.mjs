@@ -39,7 +39,7 @@ test('stdio routeRpc handles Spec 61 component & cross-file library tools on dis
         listRecentFiles: () => listRecentDesignFiles(vaultRoot),
         createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
         readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
-        writeDocumentFile,
+        writeDocumentFile: (file, data) => writeDocumentFile(vaultRoot, file, data),
       },
       executeTool: (data, ext, tool, args, documentPath) =>
         executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),
@@ -143,7 +143,7 @@ test('P2-A1, P2-A2, P2-A6: combine_as_variants schema owns name in COMPONENT_MCP
         listRecentFiles: () => listRecentDesignFiles(vaultRoot),
         createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
         readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
-        writeDocumentFile,
+        writeDocumentFile: (file, data) => writeDocumentFile(vaultRoot, file, data),
       },
       executeTool: (data, ext, tool, args, documentPath) =>
         executeHeadlessTool(data, ext, tool, args, { vaultRoot, documentPath }),

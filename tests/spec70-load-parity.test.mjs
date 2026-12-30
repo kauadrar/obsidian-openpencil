@@ -94,7 +94,7 @@ function makeHttpDeps(vaultRoot, docPath) {
     listRecentFiles: () => listRecentDesignFiles(vaultRoot),
     createDocumentFile: (name, bytes) => createDocumentFile(vaultRoot, name, bytes),
     readDocumentFile: (name) => readDocumentFile(vaultRoot, name),
-    writeDocumentFile,
+    writeDocumentFile: (file, data) => writeDocumentFile(vaultRoot, file, data),
   }
   const sendRPC = createMcpRpcSender({
     listDocuments: () => [{ path: docPath, name: path.basename(docPath), open: true, active: true, dirty: false }],
