@@ -3111,3 +3111,140 @@
 .op-shell .op-present-controls select option { background: #1e1e1e; color: #fff; }
 .op-shell .op-present-controls button:hover, .op-shell .op-present-controls select:hover { background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }
 .op-shell .op-present-controls button:focus-visible, .op-shell .op-present-controls select:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }
+
+/* Agent edit marker (spec 56) */
+.op-shell {
+  --op-agent-accent: #8b5cf6;
+  --op-agent-accent-light: rgba(139, 92, 246, 0.32);
+  --op-agent-inner-stroke: transparent;
+  --op-agent-shimmer: rgba(255, 255, 255, 0.42);
+}
+.theme-light .op-shell {
+  --op-agent-accent: #7c3aed;
+  --op-agent-accent-light: rgba(124, 58, 237, 0.24);
+  --op-agent-inner-stroke: rgba(124, 58, 237, 0.28);
+  --op-agent-shimmer: rgba(255, 255, 255, 0.55);
+}
+
+.op-shell .op-agent-edit-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+.op-shell .op-agent-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.op-shell .op-agent-outline {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: var(--op-agent-stroke, 1px) solid var(--op-agent-accent);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.op-shell .op-agent-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+.op-shell .op-agent-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 2px solid var(--op-agent-inner-stroke);
+  background: radial-gradient(circle at 50% 50%, transparent 45%, var(--op-agent-accent-light) 100%);
+  opacity: 0.12;
+  pointer-events: none;
+  animation: op-agent-glow-breathe 2.4s ease-in-out infinite;
+}
+.op-shell .op-agent-shimmer {
+  position: absolute;
+  top: -25%;
+  bottom: -25%;
+  left: 0;
+  width: 60%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    transparent 25%,
+    var(--op-agent-shimmer) 50%,
+    transparent 75%,
+    transparent 100%
+  );
+  opacity: 0.9;
+  pointer-events: none;
+  transform: translateX(-140%);
+  animation: op-agent-shimmer-sweep 1.6s linear infinite;
+}
+.op-shell .op-agent-marker.is-active .op-agent-glow,
+.op-shell .op-agent-marker.is-active .op-agent-shimmer,
+.op-shell .op-agent-marker.is-active .op-agent-sparkle-sub {
+  will-change: transform, opacity;
+}
+.op-shell .op-agent-marker.is-fading-out .op-agent-glow,
+.op-shell .op-agent-marker.is-fading-out .op-agent-shimmer,
+.op-shell .op-agent-marker.is-fading-out .op-agent-sparkle-sub {
+  will-change: auto;
+}
+.op-shell .op-agent-sparkle {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--op-agent-accent);
+  pointer-events: none;
+}
+.op-shell .op-agent-sparkle-main {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.op-shell .op-agent-sparkle-sub {
+  position: absolute;
+  top: -1px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  opacity: 0.7;
+  transform-origin: center;
+  animation: op-agent-twinkle 1.1s ease-in-out infinite 0.35s;
+}
+
+@keyframes op-agent-shimmer-sweep {
+  0% { transform: translateX(-140%); }
+  100% { transform: translateX(270%); }
+}
+@keyframes op-agent-glow-breathe {
+  0%, 100% { opacity: 0.12; }
+  50% { opacity: 0.28; }
+}
+@keyframes op-agent-twinkle {
+  0%, 100% { opacity: 0.4; transform: scale(0.6); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .op-shell .op-agent-glow,
+  .op-shell .op-agent-shimmer {
+    display: none;
+    animation: none;
+  }
+  .op-shell .op-agent-sparkle-sub {
+    animation: none;
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}
