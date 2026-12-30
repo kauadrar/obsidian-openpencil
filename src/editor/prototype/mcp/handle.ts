@@ -991,8 +991,10 @@ async function dispatchPrototypeCommand(
         if (reason) notCopied.push({ nodeId: sourceNode.id, interactionId: ix.id, reason })
         else copyable.push(ix)
       }
-      // With no source link to copy (none, or all skipped) targets keep their own: replace must not just erase them.
-      const nothingToCopy = !optionalIx && copyable.length === 0
+      // With every source link skipped there is nothing to put in place of a target's own, so none is written.
+      const nothingToCopy = copyable.length === 0 && notCopied.length > 0
+      // A source with no links never clears a target's: each matched target is reported as skipped instead.
+      const sourceHasNone = !optionalIx && sourceInteractions.length === 0
 
       /** The interactions to write on one target; a supplied one is validated against that target. */
       const clonesFor = (targetNodeId: string): PrototypeInteraction[] => {
@@ -1058,6 +1060,10 @@ async function dispatchPrototypeCommand(
         let replaced = 0
         for (const targetNodeId of matchedIds) {
           if (nothingToCopy) break
+          if (sourceHasNone) {
+            skippedReasons.push({ nodeId: targetNodeId, reason: 'NO_SOURCE_INTERACTIONS' })
+            continue
+          }
           const existing = readNodeInteractions(editor.graph, targetNodeId)
           const clones = clonesFor(targetNodeId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
@@ -1084,7 +1090,7 @@ async function dispatchPrototypeCommand(
             {
               matched: matchedIds.length,
               candidateIds: matchedIds,
-              propagatedTo: nothingToCopy ? 0 : matchedIds.length,
+              propagatedTo: nothingToCopy || sourceHasNone ? 0 : matchedIds.length,
               skipped: allSkipped.length,
               skippedReasons: allSkipped,
               created,
@@ -1156,6 +1162,10 @@ async function dispatchPrototypeCommand(
             skipped.push({ instanceId: rootId, reason: 'ROOT_CONTAINER' })
             continue
           }
+          if (sourceHasNone) {
+            skipped.push({ instanceId: rootId, reason: 'NO_SOURCE_INTERACTIONS' })
+            continue
+          }
           const existing = readNodeInteractions(editor.graph, rootId)
           const clones = clonesFor(rootId)
           const next = mode === 'append' ? [...existing, ...clones] : clones
@@ -1175,6 +1185,10 @@ async function dispatchPrototypeCommand(
           continue
         }
         const targetNodeId = matches[0]
+        if (sourceHasNone) {
+          skipped.push({ instanceId: targetNodeId, reason: 'NO_SOURCE_INTERACTIONS' })
+          continue
+        }
         const existing = readNodeInteractions(editor.graph, targetNodeId)
         const clones = clonesFor(targetNodeId)
         const next = mode === 'append' ? [...existing, ...clones] : clones

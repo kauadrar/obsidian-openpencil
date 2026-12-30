@@ -1385,11 +1385,25 @@ test('propagate from a source with no interactions leaves the targets as they ar
   const twin = graph.createNode('RECTANGLE', holder.id, { name: btn.name })
   await executePrototypeMcpCommand(editor, 'prototype_add_interaction', { sourceNodeId: twin.id, trigger: { type: 'ON_CLICK' }, action: { type: 'BACK' } })
   const before = readNodeInteractions(graph, twin.id)
-  for (const form of [{ targetScope: [holder.id], matchBy: 'type' }, { targetScope: { nodeIds: [twin.id] } }, { targetScope: { nodeIds: [twin.id] }, matchBy: 'nodeId' }]) {
+  const page = graph.getPages()[0].id
+  // A page scope reaches only its direct children, and root frames are excluded, so it needs a loose layer.
+  const loose = graph.createNode('RECTANGLE', page, { name: 'Loose', width: 10, height: 10 })
+  await executePrototypeMcpCommand(editor, 'prototype_add_interaction', { sourceNodeId: loose.id, trigger: { type: 'ON_CLICK' }, action: { type: 'BACK' } })
+  const looseBefore = readNodeInteractions(graph, loose.id)
+  for (const form of [
+    { targetScope: [holder.id] },
+    { targetScope: [holder.id], matchBy: 'type' },
+    { targetScope: { nodeIds: [twin.id] } },
+    { targetScope: { nodeIds: [twin.id] }, matchBy: 'nodeId' },
+    { targetScope: { pageId: page }, matchBy: 'nodeId' },
+  ]) {
     for (const mode of ['replace', 'append']) {
       const { output, mutates } = await executePrototypeMcpCommand(editor, 'prototype_propagate_interactions', { sourceNodeId: btn.id, mode, ...form })
       assert.deepEqual([output.propagatedTo, output.created, output.replaced, mutates], [0, 0, 0, false])
       assert.deepEqual(readNodeInteractions(graph, twin.id), before)
+      const skippedTwin = output.skippedReasons.filter((s) => s.reason === 'NO_SOURCE_INTERACTIONS')
+      assert.deepEqual(skippedTwin.map((s) => s.nodeId), [form.targetScope.pageId ? loose.id : twin.id], JSON.stringify(output))
+      assert.deepEqual(readNodeInteractions(graph, loose.id), looseBefore)
     }
   }
 })
