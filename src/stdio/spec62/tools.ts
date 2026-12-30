@@ -9,6 +9,8 @@ import { compactNodeResult } from './compact.ts'
 import { findNodesEnhanced, type FindNodesEnhancedArgs } from './find.ts'
 import { resizeNodeWithReflow, type ResizeReflowArgs } from './reflow.ts'
 import { checkMissingGlyphs, lintMissingGlyphIssues, type ShapedTextNodeInput } from './glyphs.ts'
+import type { SceneGraph } from '@open-pencil/scene-graph'
+import { computeSpacingCoverage } from '../../editor/tokens/mcp/coverage.ts'
 
 const commonDocArgs = {
   document_id: v.optional(v.string()),
@@ -118,7 +120,7 @@ export async function executeSpec62Command(
   figma: unknown,
   command: string,
   args: Record<string, unknown>,
-  options?: { readOnlyPlatform?: boolean },
+  options?: { readOnlyPlatform?: boolean; graph?: SceneGraph; pageId?: string },
 ): Promise<unknown> {
   const api = figma as {
     currentPage: any
@@ -164,8 +166,21 @@ export async function executeSpec62Command(
     case 'spec62_resize_reflow':
       return resizeNodeWithReflow(api, args as unknown as ResizeReflowArgs)
 
-    case 'spec62_analyze_spacing':
+    case 'spec62_analyze_spacing': {
+      if (options?.graph) {
+        const rawGrid = args.grid ?? args.gridSize
+        const gridSize = typeof rawGrid === 'number' && rawGrid > 0 ? rawGrid : 8
+        const pageId =
+          (typeof args.page_id === 'string' && args.page_id) ||
+          options.pageId ||
+          options.graph.getPages()[0]?.id ||
+          ''
+        const id = typeof args.id === 'string' && args.id.length > 0 ? args.id : undefined
+        const rootId = typeof args.root_id === 'string' && args.root_id.length > 0 ? args.root_id : undefined
+        return computeSpacingCoverage(options.graph, pageId, gridSize, { id, root_id: rootId })
+      }
       return analyzeSpacingScoped(api, args)
+    }
 
     case 'spec62_check_glyphs': {
       const nodes = Array.isArray(args.nodes) ? (args.nodes as ShapedTextNodeInput[]) : []

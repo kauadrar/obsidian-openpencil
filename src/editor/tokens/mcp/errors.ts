@@ -5,6 +5,12 @@ import { lookupCollection, lookupMode } from '@open-pencil/scene-graph/variables
 
 export type TokenErrorCode =
   | 'NOT_FOUND'
+  | 'NODE_NOT_FOUND'
+  | 'VARIABLE_NOT_FOUND'
+  | 'UNKNOWN_FIELD'
+  | 'SCOPE_NOT_ALLOWED'
+  | 'SCOPE_MISMATCH'
+  | 'SELECTION_ID_NOT_FOUND'
   | 'AMBIGUOUS'
   | 'DUPLICATE_NAME'
   | 'INVALID_NAME'
@@ -13,6 +19,7 @@ export type TokenErrorCode =
   | 'LAST_MODE'
   | 'DEFAULT_MODE'
   | 'BATCH_REJECTED'
+  | 'BATCH_VALIDATION_FAILED'
   | 'LIMIT_EXCEEDED'
   | 'CONFLICT'
   | 'READ_ONLY'

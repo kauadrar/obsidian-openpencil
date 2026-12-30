@@ -63,6 +63,7 @@ import {
   isTokensMutatingCommand,
 } from './tokens/mcp/handle.ts'
 import { ENHANCED_CORE_TOKEN_TOOLS, registerTokensMcpTools } from './tokens/mcp/tools.ts'
+import { selectionResponse, validateSelectionIds } from './tokens/mcp/selection.ts'
 import { executeComponentMcpCommand, isComponentMcpCommand, type ComponentMcpContext } from './components/mcp/handle.ts'
 import { registerComponentMcpTools } from './components/mcp/tools.ts'
 import { clearReplacedIds, findReplacedIdInArgs } from './components/mcp/errors.ts'
@@ -623,6 +624,45 @@ export async function executeEditorTool(
   }
   // Reuse the same per-editor FIFO queue as prototype_* tools (Spec 57 R2.3) so concurrent calls on one document never interleave.
   return await enqueueEditorOp(editor, async () => {
+    // Spec 66 R2: Single shared selection state per open document session.
+    if (command === 'set_selection') {
+      const validated = validateSelectionIds(editor.graph, editor.state.currentPageId, args.ids)
+      if (!validated.ok) {
+        return {
+          output: {
+            ok: false,
+            code: validated.code,
+            field: validated.field,
+            reason: validated.reason,
+            error: validated.error,
+          },
+          mutates: false,
+        }
+      }
+      if (validated.ids.length === 0) {
+        editor.clearSelection()
+      } else {
+        editor.select(validated.ids)
+      }
+      editor.requestRender()
+      return { output: selectionResponse([...editor.state.selectedIds]), mutates: false }
+    }
+    if (command === 'get_selection') {
+      return { output: selectionResponse([...editor.state.selectedIds]), mutates: false }
+    }
+    if (command === 'switch_page') {
+      const pageRef = typeof args.page === 'string' ? args.page : ''
+      const pages = editor.graph.getPages()
+      const target = pages.find((p) => p.name === pageRef) ?? pages.find((p) => p.id === pageRef)
+      if (!target) {
+        return { output: { error: `Page "${pageRef}" not found` }, mutates: false }
+      }
+      await editor.switchPage(target.id)
+      editor.clearSelection()
+      editor.requestRender()
+      return { output: { page: target.name, id: target.id }, mutates: false }
+    }
+
     if (isTokensMcpCommand(command)) {
       const figma = new FigmaAPI(editor.graph)
       const explicitPageId = applyTargetPage(editor.graph, figma, args, {
@@ -647,8 +687,8 @@ export async function executeEditorTool(
       const failed =
         output !== null &&
         typeof output === 'object' &&
-        'error' in output &&
-        typeof (output as { error: unknown }).error === 'string'
+        (('ok' in output && (output as { ok?: unknown }).ok === false) ||
+          ('error' in output && typeof (output as { error: unknown }).error === 'string'))
       if (!failed) {
         editor.requestRender()
         const nodeIds = collectMcpNodeIds(args, output)
@@ -688,7 +728,11 @@ export async function executeEditorTool(
       wireExportImage(figma, editor.graph)
       const mutates = isSpec62MutatingCommand(command)
       if (!mutates) {
-        const output = await executeSpec62Command(figma, command, args, { readOnlyPlatform: ctx?.mobile })
+        const output = await executeSpec62Command(figma, command, args, {
+          readOnlyPlatform: ctx?.mobile,
+          graph: editor.graph,
+          pageId: editor.state.currentPageId,
+        })
         if (output && typeof output === 'object' && 'code' in output && (output as { code?: unknown }).code === 'NODE_NOT_FOUND') {
           const hit = findReplacedIdInArgs(ctx?.docKey ?? editor, args)
           if (hit) {
@@ -842,8 +886,8 @@ export async function executeHeadlessTool(
     const failed =
       output !== null &&
       typeof output === 'object' &&
-      'error' in output &&
-      typeof (output as { error: unknown }).error === 'string'
+      (('ok' in output && (output as { ok?: unknown }).ok === false) ||
+        ('error' in output && typeof (output as { error: unknown }).error === 'string'))
     if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
       return { output }
     }

@@ -113,8 +113,8 @@ export async function executeHeadlessTool(
     const failed =
       output !== null &&
       typeof output === 'object' &&
-      'error' in output &&
-      typeof (output as { error: unknown }).error === 'string'
+      (('ok' in output && (output as { ok?: unknown }).ok === false) ||
+        ('error' in output && typeof (output as { error: unknown }).error === 'string'))
     if (failed || !isTokensMutatingCommand(command) || isTokensDryRun(command, args)) {
       return { output }
     }
@@ -157,8 +157,11 @@ export async function executeHeadlessTool(
   let output: unknown
   let mutates = false
   if (isSpec62) {
-    applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
-    output = await executeSpec62Command(figma, command, args)
+    const explicitPageId = applyTargetPage(graph, figma, args, { documentId: options?.documentPath })
+    output = await executeSpec62Command(figma, command, args, {
+      graph,
+      pageId: explicitPageId ?? figma.currentPage?.id ?? currentPage?.id,
+    })
     mutates = isSpec62MutatingCommand(command)
   } else if (command === 'switch_page') {
     const target = resolveSwitchPageTarget(graph, args, options?.documentPath)
