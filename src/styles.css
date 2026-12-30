@@ -2866,3 +2866,133 @@
   background: var(--op-hover);
   color: var(--op-text);
 }
+
+/* Command palette (spec 51) */
+.op-shell .op-cmdk-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 64px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.op-shell .op-cmdk-dialog {
+  width: 520px;
+  max-width: calc(100% - 32px);
+  max-height: min(460px, calc(100% - 96px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--op-border);
+  background: var(--op-bg-raised);
+  color: var(--op-text);
+  box-shadow: var(--op-shadow);
+}
+.op-shell .op-cmdk-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.op-shell .op-cmdk-back {
+  padding: 6px 10px 0;
+}
+.op-shell .op-cmdk-back button {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--op-accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.op-shell .op-cmdk-search-wrap {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--op-border);
+}
+.op-shell .op-cmdk-search {
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--op-text);
+  font: inherit;
+  font-size: 13px;
+  padding: 0;
+}
+.op-shell .op-cmdk-search::placeholder {
+  color: var(--op-text-muted);
+}
+.op-shell .op-cmdk-content {
+  overflow-y: auto;
+  padding: 6px;
+}
+.op-shell .op-cmdk-group + .op-cmdk-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--op-border);
+}
+.op-shell .op-cmdk-label {
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--op-text-muted);
+}
+.op-shell .op-cmdk-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--op-text);
+  cursor: pointer;
+}
+.op-shell .op-cmdk-item[data-highlighted] {
+  background: var(--op-selected);
+}
+.op-shell .op-cmdk-item[data-disabled],
+.op-shell .op-cmdk-item[aria-disabled='true'] {
+  color: var(--op-text-muted);
+  opacity: 0.5;
+  cursor: default;
+}
+.op-shell .op-cmdk-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.op-shell .op-cmdk-item-desc {
+  flex: none;
+  font-size: 11px;
+  color: var(--op-text-muted);
+}
+.op-shell .op-cmdk-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.op-shell .op-cmdk-key {
+  min-width: 18px;
+  padding: 1px 4px;
+  border: 1px solid var(--op-border);
+  border-radius: 4px;
+  background: var(--op-bg);
+  color: var(--op-text-muted);
+  font-family: inherit;
+  font-size: 10px;
+  text-align: center;
+}
+.op-shell .op-cmdk-empty {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--op-text-muted);
+}

@@ -2,7 +2,7 @@
 // The editor shell, laid out like OpenPencil's own window: a sidebar with pages and layers,
 // the canvas with rulers, and a floating icon toolbar. Built from @open-pencil/vue's unstyled
 // primitives; the look lives in styles.css under .op-shell.
-import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, type Ref } from 'vue'
+import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue'
 import { EDIT_VIEW, EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
 import SplitCanvas from './SplitCanvas.vue'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
@@ -20,6 +20,7 @@ import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
 import PreviewPill from './PreviewPill.vue'
+import CommandPalette from './CommandPalette.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
 import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
 import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
@@ -50,6 +51,8 @@ const props = defineProps<{
 const emit = defineEmits<{ save: [] }>()
 
 const notify = inject(NOTIFY, null)
+const paletteOpen = ref(false)
+const recentPageIds = ref<string[]>([])
 const previewing = ref(false)
 const previewRevision = ref(0)
 let sidebarBeforePreview = true
@@ -99,11 +102,23 @@ function isPreviewing(): boolean {
 useEditorKeyboard({
   active: () => !props.previewOnly && props.active.value,
   shortcuts: [
+    {
+      id: 'command-palette',
+      keys: 'Mod+K',
+      run: () => {
+        if (props.previewOnly) return false
+        openCommandPalette()
+      },
+    },
     { id: 'toggle-preview', keys: 'Mod+Alt+Enter', run: () => togglePreview() },
     {
       id: 'exit-preview',
       keys: 'Escape',
       run: () => {
+        if (paletteOpen.value) {
+          paletteOpen.value = false
+          return
+        }
         if (!previewing.value) return false
         exitPreview()
       },
@@ -121,7 +136,25 @@ const writeExport = inject(WRITE_EXPORT, null)
 const resolveDropFiles = inject(RESOLVE_DROP_FILES, null)
 const designName = props.fileName.replace(/\.[^.]+$/, '')
 provide(DESIGN_NAME, designName)
-function openCommandPalette(): void {}
+function openCommandPalette(): void {
+  if (props.previewOnly) return
+  paletteOpen.value = true
+}
+
+watch(
+  () => props.editor.state.currentPageId,
+  (nextId, prevId) => {
+    if (prevId && prevId !== nextId) {
+      recentPageIds.value = [prevId, ...recentPageIds.value.filter((id) => id !== prevId && id !== nextId)].slice(0, 5)
+    }
+  },
+)
+watch(
+  () => props.active.value,
+  (isActive) => {
+    if (!isActive && paletteOpen.value) paletteOpen.value = false
+  },
+)
 provide(TOGGLE_PREVIEW, togglePreview)
 const { canvasMenu } = useMenuModel()
 const { commands: editorCommands, runCommand: runSdkCommand } = useEditorCommands()
@@ -768,6 +801,12 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       <button v-if="!previewing" class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
       <ZoomMenu v-if="!previewing && zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
       <PreviewPill v-if="previewing && !previewOnly" :name="designName" @reset="resetPreview" @exit="exitPreview" />
+      <CommandPalette
+        v-if="!previewOnly && paletteOpen"
+        :editor="editor"
+        :recent-page-ids="recentPageIds"
+        @close="paletteOpen = false"
+      />
 
       <PageListRoot v-if="previewOnly" v-slot="{ pages, currentPageId, isDivider, actions }">
         <template v-if="pages.filter((p) => !isDivider(p)).length > 1">
