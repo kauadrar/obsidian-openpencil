@@ -648,9 +648,7 @@ class DesignView extends FileView {
     if (source === 'more-options' && this.file && Array.isArray(itemsBefore) && itemsBefore.length === 0) {
       this.app.workspace.trigger('file-menu', menu, this.file, 'more-options', this.leaf)
     }
-    const previewing = this.mounted?.isPreviewing() ?? false
     const paletteHint = Platform.isMacOS ? '⌘K' : 'Ctrl+K'
-    const previewHint = Platform.isMacOS ? '⌥⌘↵' : 'Ctrl+Alt+Enter'
     const saveHint = Platform.isMacOS ? '⌘S' : 'Ctrl+S'
     const existingItems = (menu as { items?: unknown[] }).items
     if (!Array.isArray(existingItems) || existingItems.length > 0) {
@@ -662,13 +660,6 @@ class DesignView extends FileView {
         .setIcon('search')
         .setDisabled(!this.mounted)
         .onClick(() => this.mounted?.openCommandPalette())
-    })
-    menu.addItem((item) => {
-      item
-        .setTitle(menuTitle(previewing ? 'Leave preview' : 'Preview', previewHint))
-        .setIcon(previewing ? 'x' : 'play')
-        .setDisabled(!this.mounted)
-        .onClick(() => this.mounted?.togglePreview())
     })
     menu.addSeparator()
     menu.addItem((item) => {

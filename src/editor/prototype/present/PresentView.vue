@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Fullscreen Presentation player for Spec 54 flows (distinct from Spec 52 Preview mode).
+// Fullscreen Presentation player for Spec 54 flows.
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
@@ -378,6 +378,7 @@ onUnmounted(() => {
 <template>
   <div
     class="op-present-root"
+    :class="{ 'is-actual': zoomMode === 'actual', 'is-mobile': Boolean(mobile) }"
     role="dialog"
     aria-label="Present"
     :style="{ backgroundColor }"
@@ -440,14 +441,14 @@ onUnmounted(() => {
     </div>
 
     <div v-if="chromeVisible" class="op-present-controls" :class="{ 'is-hidden': !controlsAwake }" @click.stop>
-      <select v-if="flows.length > 1" :value="selectedFlowId" @change="(e) => switchFlow((e.target as HTMLSelectElement).value)">
+      <select v-if="flows.length > 1" aria-label="Flow" :value="selectedFlowId" @change="(e) => switchFlow((e.target as HTMLSelectElement).value)">
         <option v-for="f in flows" :key="f.id" :value="f.id">{{ f.name }}</option>
       </select>
-      <button type="button" :disabled="nav.backStack.length === 0" title="Back" @click="nav = goBack(nav)">←</button>
-      <button type="button" :disabled="nav.forwardStack.length === 0" title="Forward" @click="nav = goForward(nav)">→</button>
-      <button type="button" title="Restart (R)" @click="restartFlow">Restart</button>
-      <button type="button" title="Toggle Fit / 100%" @click="zoomMode = zoomMode === 'fit' ? 'actual' : 'fit'">{{ zoomMode === 'fit' ? 'Fit' : '100%' }}</button>
-      <button type="button" title="Exit Present (Esc)" @click="emit('close')">×</button>
+      <button type="button" :disabled="nav.backStack.length === 0" title="Back" aria-label="Back" @click="nav = goBack(nav)">←</button>
+      <button type="button" :disabled="nav.forwardStack.length === 0" title="Forward" aria-label="Forward" @click="nav = goForward(nav)">→</button>
+      <button type="button" title="Restart (R)" aria-label="Restart" @click="restartFlow">Restart</button>
+      <button type="button" title="Toggle Fit / 100%" aria-label="Toggle Fit or 100%" @click="zoomMode = zoomMode === 'fit' ? 'actual' : 'fit'">{{ zoomMode === 'fit' ? 'Fit' : '100%' }}</button>
+      <button type="button" title="Exit Present (Esc)" aria-label="Exit Present" @click="emit('close')">×</button>
     </div>
   </div>
 </template>

@@ -72,8 +72,34 @@
 .op-shell.is-collapsed {
   grid-template-columns: minmax(0, 1fr) 248px;
 }
-.op-shell.is-preview {
+.op-shell.is-preview,
+.op-shell.is-presenting {
   grid-template-columns: minmax(0, 1fr);
+}
+.op-shell .op-preview-present-btn {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--op-bg-raised);
+  color: var(--op-text);
+  box-shadow: var(--op-shadow);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.op-shell .op-preview-present-btn:active {
+  background: var(--op-selected);
+  color: var(--op-accent);
 }
 .op-shell .op-preview-page-btn {
   position: absolute;
@@ -2791,92 +2817,6 @@
   outline-offset: 1px;
 }
 
-/* Preview mode (spec 52) */
-.op-shell.op-preview-mode {
-  grid-template-columns: minmax(0, 1fr);
-}
-.op-shell .op-preview-pill {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 20;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: calc(100% - 24px);
-  height: 36px;
-  padding: 0 8px 0 10px;
-  border-radius: 10px;
-  background: var(--op-bg-raised);
-  color: var(--op-text);
-  box-shadow: var(--op-shadow);
-  font-size: 12px;
-}
-.op-shell .op-preview-pill-logo {
-  flex: none;
-  color: var(--op-accent);
-}
-.op-shell .op-preview-pill-name {
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.op-shell .op-preview-pill-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 999px;
-  background: var(--op-selected);
-  color: var(--op-accent);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.op-shell .op-preview-pill-reset {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--op-border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--op-text);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.op-shell .op-preview-pill-reset:hover {
-  background: var(--op-hover);
-}
-.op-shell .op-preview-pill-reset:focus-visible {
-  outline: 2px solid var(--op-accent);
-  outline-offset: 1px;
-}
-.op-shell .op-preview-pill-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--op-text-muted);
-  cursor: pointer;
-}
-.op-shell .op-preview-pill-close:hover {
-  background: var(--op-hover);
-  color: var(--op-text);
-}
-.op-shell .op-preview-pill-close:focus-visible {
-  outline: 2px solid var(--op-accent);
-  outline-offset: 1px;
-}
-
 /* Command palette (spec 51) */
 .op-shell .op-cmdk-backdrop {
   position: absolute;
@@ -3080,24 +3020,160 @@
 .op-shell .op-proto-flow-name { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 6px; border: 1px solid var(--op-border); border-radius: 4px; background: var(--op-bg); color: var(--op-text); font: inherit; font-size: 12px; }
 .op-shell .op-proto-flow-name:hover { border-color: var(--op-text-muted); }
 .op-shell .op-proto-flow-name:focus-visible { outline: 2px solid var(--op-accent); outline-offset: -1px; border-color: var(--op-accent); }
-.op-shell .op-present-root { position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; overflow: auto; }
-.op-shell .op-present-stage { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
-.op-shell .op-present-stage:not(.is-actual) .op-present-frame { max-width: 100%; max-height: 100%; }
-.op-shell .op-present-frame { position: relative; flex: none; }
-.op-shell .op-present-img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.op-shell .op-present-hotspot { position: absolute; padding: 0; border: 0; background: transparent; cursor: pointer; }
-.op-shell .op-present-hotspot.is-flashing { background: rgba(13, 153, 255, 0.25); outline: 2px solid #0d99ff; }
-.op-shell .op-present-overlays { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 65; }
-.op-shell .op-present-overlay-backdrop { position: absolute; inset: 0; }
-.op-shell .op-present-overlay-card { position: relative; z-index: 1; max-width: 90%; max-height: 90%; overflow: auto; box-shadow: var(--op-shadow); }
-.op-shell .op-present-overlay-card img { display: block; max-width: 100%; max-height: 100%; }
-.op-shell .op-present-confirm { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.45); }
-.op-shell .op-present-confirm-box { width: 340px; max-width: calc(100% - 32px); padding: 16px; border-radius: 10px; background: var(--op-bg-raised); color: var(--op-text); box-shadow: var(--op-shadow); display: flex; flex-direction: column; gap: 10px; }
-.op-shell .op-present-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.op-shell .op-present-controls { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 68; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; background: rgba(24, 24, 24, 0.9); color: #fff; box-shadow: var(--op-shadow); transition: opacity 180ms ease; }
+.op-shell .op-present-root {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.op-shell .op-present-root.is-actual {
+  overflow: auto;
+}
+.op-shell .op-present-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(68px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  box-sizing: border-box;
+}
+.op-shell .op-present-stage:not(.is-actual) .op-present-frame {
+  max-width: 100%;
+  max-height: 100%;
+}
+.op-shell .op-present-frame {
+  position: relative;
+  flex: none;
+}
+.op-shell .op-present-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.op-shell .op-present-hotspot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.op-shell .op-present-hotspot.is-flashing {
+  background: rgba(13, 153, 255, 0.25);
+  outline: 2px solid #0d99ff;
+}
+.op-shell .op-present-overlays {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 65;
+}
+.op-shell .op-present-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+}
+.op-shell .op-present-overlay-card {
+  position: relative;
+  z-index: 1;
+  max-width: 90%;
+  max-height: 90%;
+  overflow: auto;
+  box-shadow: var(--op-shadow);
+}
+.op-shell .op-present-overlay-card img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+.op-shell .op-present-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+.op-shell .op-present-confirm-box {
+  width: 340px;
+  max-width: calc(100% - 32px);
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--op-bg-raised);
+  color: var(--op-text);
+  box-shadow: var(--op-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.op-shell .op-present-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.op-shell .op-present-controls {
+  position: absolute;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 68;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(24, 24, 26, 0.88);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  transition: opacity 180ms ease;
+  box-sizing: border-box;
+}
+.theme-light .op-shell .op-present-controls {
+  border-color: rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.94);
+  color: #18181b;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
 .op-shell .op-present-controls.is-hidden { opacity: 0; }
 .op-shell .op-present-controls:hover { opacity: 1; }
-.op-shell .op-present-controls button, .op-shell .op-present-controls select { height: 26px; padding: 0 8px; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; background: transparent; color: #fff; font: inherit; font-size: 12px; cursor: pointer; }
+.op-shell .op-present-controls button,
+.op-shell .op-present-controls select {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.theme-light .op-shell .op-present-controls button,
+.theme-light .op-shell .op-present-controls select {
+  border-color: rgba(15, 23, 42, 0.16);
+}
+.op-shell .op-present-controls button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .op-shell .op-present-controls select {
   appearance: none;
   -webkit-appearance: none;
@@ -3108,9 +3184,41 @@
   background-position: right 6px center;
   background-size: 12px 12px;
 }
+.theme-light .op-shell .op-present-controls select {
+  background-color: rgba(15, 23, 42, 0.05);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2318181b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+}
 .op-shell .op-present-controls select option { background: #1e1e1e; color: #fff; }
-.op-shell .op-present-controls button:hover, .op-shell .op-present-controls select:hover { background-color: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.35); }
-.op-shell .op-present-controls button:focus-visible, .op-shell .op-present-controls select:focus-visible { outline: 2px solid var(--op-accent); outline-offset: 1px; }
+.theme-light .op-shell .op-present-controls select option { background: #ffffff; color: #18181b; }
+.op-shell .op-present-controls button:hover:not(:disabled),
+.op-shell .op-present-controls select:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.theme-light .op-shell .op-present-controls button:hover:not(:disabled),
+.theme-light .op-shell .op-present-controls select:hover {
+  background-color: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.28);
+}
+.op-shell .op-present-controls button:focus-visible,
+.op-shell .op-present-controls select:focus-visible {
+  outline: 2px solid var(--op-accent);
+  outline-offset: 1px;
+}
+.op-shell .op-present-root.is-mobile .op-present-controls {
+  gap: 4px;
+  padding: 6px;
+}
+.op-shell .op-present-root.is-mobile .op-present-controls button,
+.op-shell .op-present-root.is-mobile .op-present-controls select {
+  min-height: 36px;
+  padding: 0 8px;
+}
+.op-shell .op-present-root.is-mobile .op-present-controls select {
+  max-width: 112px;
+  padding-right: 22px;
+  text-overflow: ellipsis;
+}
 
 /* Agent edit marker (spec 56 v5 — static 1px Claude terracotta border + soft sheen + bare 2-star sparkle) */
 

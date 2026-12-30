@@ -6,7 +6,7 @@
 import { defineComponent, h, ref, watchEffect, type Ref } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import type { ViewportTransform } from '@open-pencil/core/geometry'
-import { PlayIslands, useCanvasInput } from '@open-pencil/vue/canvas'
+import { useCanvasInput } from '@open-pencil/vue/canvas'
 import { useCanvas } from '@open-pencil/vue/canvas/surface'
 import { useTextEdit } from '@open-pencil/vue/canvas/text-edit'
 import { toolCursor } from '@open-pencil/vue/editor/tool-cursor'
@@ -15,7 +15,6 @@ const props = defineProps<{
   editor: Editor
   showRulers: boolean
   previewOnly?: boolean
-  previewing?: boolean
   zoomSpeed: Ref<number>
 }>()
 
@@ -34,7 +33,6 @@ const emit = defineEmits<{
 }>()
 
 const sceneCanvasRef = ref<HTMLCanvasElement | null>(null)
-const overlayEl = ref<HTMLCanvasElement | null>(null)
 const drawnFrame = ref<ViewportTransform | null>(null)
 const sceneReady = ref(false)
 const overlayReady = ref(false)
@@ -95,10 +93,9 @@ const OverlayLayer = defineComponent({
       )
       useTextEdit(overlayCanvasRef, props.editor)
       watchEffect(() => {
-        overlayEl.value = overlayCanvasRef.value
         const el = overlayCanvasRef.value
         if (!el) return
-        el.style.cursor = props.previewing ? 'grab' : (toolCursor(props.editor.state.activeTool, cursorOverride.value) ?? '')
+        el.style.cursor = toolCursor(props.editor.state.activeTool, cursorOverride.value) ?? ''
       })
     }
 
@@ -136,6 +133,5 @@ const OverlayLayer = defineComponent({
   <div class="op-canvas-stack">
     <OverlayLayer :key="showRulers ? 'rulers' : 'no-rulers'" :show-rulers="showRulers" />
     <canvas ref="sceneCanvasRef" class="op-surface-scene" aria-hidden="true" />
-    <PlayIslands v-if="previewing" :view="editor.state" :canvas="overlayEl" :drawn="drawnFrame" />
   </div>
 </template>

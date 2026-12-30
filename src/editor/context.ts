@@ -36,9 +36,6 @@ export const OPEN_VARIABLES: InjectionKey<() => void> = Symbol('openpencil-open-
 /** Opens the batch rename dialog (spec 47) for the selected layers from the canvas context menu. */
 export const OPEN_BATCH_RENAME: InjectionKey<() => void> = Symbol('openpencil-open-batch-rename')
 
-/** Toggles Preview mode (spec 52/53) from the right-panel header button. */
-export const TOGGLE_PREVIEW: InjectionKey<() => void> = Symbol('openpencil-toggle-preview')
-
 /** Opens fullscreen Presentation player (spec 54). */
 export const OPEN_PRESENT: InjectionKey<() => void> = Symbol('openpencil-open-present')
 

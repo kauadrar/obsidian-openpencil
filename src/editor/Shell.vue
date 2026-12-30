@@ -3,7 +3,7 @@
 // the canvas with rulers, and a floating icon toolbar. Built from @open-pencil/vue's unstyled
 // primitives; the look lives in styles.css under .op-shell.
 import { computed, defineComponent, h, inject, onMounted, onUnmounted, provide, ref, watch, type Ref } from 'vue'
-import { EDIT_VIEW, EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
+import { EDITOR_TOOLS, type Editor, type Tool } from '@open-pencil/core'
 import type { ViewportTransform } from '@open-pencil/core/geometry'
 import SplitCanvas from './SplitCanvas.vue'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
@@ -20,11 +20,10 @@ import { useEditorKeyboard } from '@open-pencil/vue/editor/keyboard'
 import { useMenuModel, type MenuEntry } from '@open-pencil/vue/editor/menu-model'
 import DesignPanel from './DesignPanel.vue'
 import ZoomMenu from './ZoomMenu.vue'
-import PreviewPill from './PreviewPill.vue'
 import CommandPalette from './CommandPalette.vue'
 import { copySelection, copySelectionAsPNG, copySelectionAsSVG, cutSelection, exportSelection, pasteProperties, pasteSelection, pasteToReplace, setPointerCanvasPoint } from './clipboard'
 import { clipboardMenuEntries, renameMenuEntries } from './clipboard-menu'
-import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, OPEN_PRESENT, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, TOGGLE_PREVIEW, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
+import { DESIGN_NAME, NOTIFY, OPEN_BATCH_RENAME, OPEN_PRESENT, RESOLVE_DROP_FILES, SHOW_CONTEXT_MENU, WRITE_EXPORT, toContextEntries, type ContextMenuEntry } from './context'
 import ConnectionLayer from './prototype/ConnectionLayer.vue'
 import PresentView from './prototype/present/PresentView.vue'
 import AgentEditOverlay from './agent-edit/AgentEditOverlay.vue'
@@ -59,51 +58,12 @@ const paletteOpen = ref(false)
 const prototypeMode = ref(false)
 const presentOpen = ref(false)
 const recentPageIds = ref<string[]>([])
-const previewing = ref(false)
-const previewRevision = ref(0)
 const drawnFrame = ref<ViewportTransform | null>(null)
-let sidebarBeforePreview = true
 
-function nextPlayView() {
-  previewRevision.value += 1
-  return { id: 'play' as const, revision: previewRevision.value, motion: { startedAt: performance.now() / 1000, pausedAt: null, started: true } }
-}
-
-function enterPreview(): void {
-  if (props.previewOnly || previewing.value) return
+function openPresent(): void {
   const activeEl = document.activeElement
-  if (activeEl instanceof HTMLElement && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable)) {
-    activeEl.blur()
-  }
-  if (props.editor.state.editingTextId) {
-    props.editor.commitTextEdit()
-  }
-  sidebarBeforePreview = sidebarOpen.value
-  previewing.value = true
-  props.editor.state.canvasView = nextPlayView()
-  props.editor.requestRender()
-}
-
-function exitPreview(): void {
-  if (!previewing.value) return
-  previewing.value = false
-  props.editor.state.canvasView = EDIT_VIEW
-  sidebarOpen.value = sidebarBeforePreview
-  props.editor.requestRender()
-}
-
-function togglePreview(): void {
-  if (previewing.value) exitPreview()
-  else enterPreview()
-}
-
-function resetPreview(): void {
-  if (!previewing.value) return
-  props.editor.state.canvasView = nextPlayView()
-}
-
-function isPreviewing(): boolean {
-  return previewing.value
+  if (activeEl instanceof HTMLElement) activeEl.blur()
+  presentOpen.value = true
 }
 
 useEditorKeyboard({
@@ -118,26 +78,20 @@ useEditorKeyboard({
       },
     },
     { id: 'toggle-prototype-mode', keys: 'Shift+E', run: () => { if (props.previewOnly) return false; prototypeMode.value = !prototypeMode.value } },
-    { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { presentOpen.value = !presentOpen.value } },
-    { id: 'toggle-preview', keys: 'Mod+Alt+Enter', view: true, run: () => togglePreview() },
+    { id: 'open-present', keys: 'Mod+Shift+Enter', run: () => { if (presentOpen.value) presentOpen.value = false; else openPresent() } },
     {
-      id: 'exit-preview',
+      id: 'close-palette',
       keys: 'Escape',
-      view: true,
       run: () => {
-        if (paletteOpen.value) {
-          paletteOpen.value = false
-          return
-        }
-        if (!previewing.value) return false
-        exitPreview()
+        if (!paletteOpen.value) return false
+        paletteOpen.value = false
       },
     },
     ...createAppShortcuts(props.editor, () => emit('save'), notify ?? undefined),
   ],
 })
 const showRulers = computed(
-  () => !props.previewOnly && !previewing.value && (props.editor.state as typeof props.editor.state & { showRulers?: boolean }).showRulers !== false,
+  () => !props.previewOnly && (props.editor.state as typeof props.editor.state & { showRulers?: boolean }).showRulers !== false,
 )
 
 const showContextMenu = inject(SHOW_CONTEXT_MENU, null)
@@ -165,8 +119,7 @@ watch(
     if (!isActive && paletteOpen.value) paletteOpen.value = false
   },
 )
-provide(TOGGLE_PREVIEW, togglePreview)
-provide(OPEN_PRESENT, () => { presentOpen.value = true })
+provide(OPEN_PRESENT, openPresent)
 const { canvasMenu } = useMenuModel()
 const { commands: editorCommands, runCommand: runSdkCommand } = useEditorCommands()
 const typography = useTypography()
@@ -492,7 +445,6 @@ function canRunCommand(id: string): boolean {
     case 'app.toggleRulers':
     case 'app.togglePixelGrid':
     case 'app.toggleSnapPixelGrid':
-    case 'app.togglePreview':
     case 'app.togglePrototypeMode':
     case 'app.present':
       return true
@@ -541,14 +493,11 @@ function runCommand(id: string): void {
     case 'app.toggleSnapPixelGrid':
       props.editor.state.snappingPreferences.pixelGrid = !props.editor.state.snappingPreferences.pixelGrid
       break
-    case 'app.togglePreview':
-      togglePreview()
-      break
     case 'app.togglePrototypeMode':
       prototypeMode.value = !prototypeMode.value
       break
     case 'app.present':
-      presentOpen.value = true
+      openPresent()
       break
     case 'app.copyAsSVG':
       void copySelectionAsSVG(props.editor, notify ?? undefined)
@@ -591,12 +540,12 @@ function placeFiles(files: File[], cx?: number, cy?: number): Promise<boolean> {
   return placeDroppedFiles(props.editor, files, center.x, center.y, notify)
 }
 
-defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewing, openCommandPalette })
+defineExpose({ canRunCommand, runCommand, placeFiles, openCommandPalette })
 </script>
 
 <template>
-  <div class="op-shell" :class="{ 'is-collapsed': !sidebarOpen || previewing, 'is-preview': previewOnly, 'op-preview-mode': previewing }">
-    <aside v-if="!previewOnly && !previewing && sidebarOpen" class="op-sidebar">
+  <div class="op-shell" :class="{ 'is-collapsed': !sidebarOpen, 'is-preview': previewOnly, 'is-presenting': presentOpen }">
+    <aside v-if="!previewOnly && sidebarOpen" v-show="!presentOpen" class="op-sidebar">
       <header class="op-doc">
         <span class="op-doc-name" :title="fileName">{{ fileName }}</span>
         <button class="op-icon-btn" title="Hide sidebar" @click="sidebarOpen = false">
@@ -749,12 +698,11 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       </section>
     </aside>
 
-    <main class="op-canvas">
+    <main v-show="!presentOpen" class="op-canvas">
       <SplitCanvas
         :editor="editor"
         :show-rulers="showRulers"
         :preview-only="previewOnly"
-        :previewing="previewing"
         :zoom-speed="zoomSpeed"
         @ready="onReady"
         @failed="onFailed"
@@ -768,14 +716,14 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         @touchend="onPreviewTouchEnd"
       />
 
-      <button v-if="!previewOnly && !previewing && !sidebarOpen" class="op-icon-btn op-sidebar-toggle" title="Show sidebar" @click="sidebarOpen = true">
+      <button v-if="!previewOnly && !sidebarOpen" class="op-icon-btn op-sidebar-toggle" title="Show sidebar" @click="sidebarOpen = true">
         <svg class="op-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
           <rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M6 2.5v11" />
         </svg>
       </button>
 
       <ToolbarRoot
-        v-if="!previewOnly && !previewing"
+        v-if="!previewOnly"
         :tools="designTools"
         v-slot="{ tools, activeTool, flyoutSelections, expandedFlyout, actions }"
       >
@@ -818,18 +766,27 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       </ToolbarRoot>
 
       <!-- Bottom-left: the top-right of a view is where other Obsidian plugins draw status overlays. -->
-      <button v-if="!previewing" class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
-      <ZoomMenu v-if="!previewing && zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
-      <PreviewPill v-if="previewing && !previewOnly" :name="designName" @reset="resetPreview" @exit="exitPreview" />
-      <ConnectionLayer v-if="!previewOnly && !previewing && prototypeMode" :editor="editor" />
-      <AgentEditOverlay v-if="!previewOnly && !previewing" :editor="editor" :drawn="drawnFrame" />
-      <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="presentOpen = false" />
+      <button class="op-zoom" title="Zoom" @click="zoomMenuOpen = !zoomMenuOpen">{{ Math.round(editor.state.zoom * 100) }}%</button>
+      <ZoomMenu v-if="zoomMenuOpen" :editor="editor" @close="zoomMenuOpen = false" />
+      <ConnectionLayer v-if="!previewOnly && prototypeMode" :editor="editor" />
+      <AgentEditOverlay v-if="!previewOnly" :editor="editor" :drawn="drawnFrame" />
       <CommandPalette
         v-if="!previewOnly && paletteOpen"
         :editor="editor"
         :recent-page-ids="recentPageIds"
         @close="paletteOpen = false"
       />
+
+      <button
+        v-if="previewOnly"
+        type="button"
+        class="op-preview-present-btn"
+        aria-label="Present"
+        @click="openPresent"
+      >
+        <svg width="14" height="14" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M3 1.75l7.25 4.25L3 10.25V1.75z" /></svg>
+        <span>Present</span>
+      </button>
 
       <PageListRoot v-if="previewOnly" v-slot="{ pages, currentPageId, isDivider, actions }">
         <template v-if="pages.filter((p) => !isDivider(p)).length > 1">
@@ -861,7 +818,7 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
         </template>
       </PageListRoot>
 
-      <div v-if="readOnly && !previewOnly && !previewing" class="op-banner">
+      <div v-if="readOnly && !previewOnly" class="op-banner">
         OpenPencil can't write this file format. Run “Save as .fig” to keep your edits.
       </div>
       <div v-if="status === 'loading'" class="op-overlay">Starting OpenPencil…</div>
@@ -870,6 +827,8 @@ defineExpose({ canRunCommand, runCommand, placeFiles, togglePreview, isPreviewin
       </div>
     </main>
 
-    <DesignPanel v-if="!previewOnly && !previewing" />
+    <DesignPanel v-if="!previewOnly" v-show="!presentOpen" />
+
+    <PresentView v-if="presentOpen" :editor="editor" :mobile="Boolean(previewOnly)" @close="presentOpen = false" />
   </div>
 </template>
