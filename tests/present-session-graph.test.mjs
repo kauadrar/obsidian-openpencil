@@ -85,4 +85,6 @@ test('Present draws frames, hotspots and screenshots from the session graph', ()
   assert.match(view, /projectSessionGraph\(props\.editor\.graph, \[frameId\], session\)/)
   assert.match(view, /exportFrameBytes\(frame\.id, appliedScale, graph\)/)
   assert.match(view, /const graph = viewGraph\.value\n  const frame = graph\.getNode\(frameId\)/)
+  // A state change redraws the frames on screen.
+  assert.match(view, /watch\(sessionRev, \(\) => \{[\s\S]*?for \(const frameId of shown\) void ensureFrameImage\(frameId, true\)/)
 })
