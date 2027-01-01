@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.6.2-beta.9](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.8...0.6.2-beta.9) (2026-12-31)
+
+Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
+
+### Features
+
+* **performance:** the `.fig` parse worker and the ELK Arrange worker run off the main thread in Obsidian, with safe deadlines and fallbacks. Fixed an ELK worker crash when `exports` is undefined.
+* **fonts:** CJK font fallback, including macOS `.ttc` files (Heiti, Hiragino Sans, Apple SD Gothic Neo), in the editor, Present and PNG export. The stored `fontName` is not changed.
+* **export:** exporting SVG or JSX over an existing file now requires explicit `overwrite` confirmation. **Behavior change.**
+
+### Bug Fixes
+
+* **layout:** unconnected Flow and Tree layouts follow the TB or LR direction.
+* **variables:** CONDITIONAL deleted-variable checks in propagate work for both scope forms.
+* **connectors:** an empty-source propagate no longer wipes target links.
+* **styles:** empty-style create and apply are protected.
+* **undo:** fixed the O(n²) selection-panel recopy on undo and redo. A 500-layer undo went from about 18s to about 0.14s–0.6s. A 2,000-layer undo went from about 286s to about 2s.
+* **tests:** connector roundtrip coverage added (connectors stay connectors through `.fig` save and reopen).
+
+### Known limits for this beta
+
+* 2,000-layer Arrange final write still blocks for about 3s, and undo about 2s.
+* `find_nodes` type filter rejects `CONNECTOR`. Use `get_node` by ID instead.
+* GUI QA was run on macOS only.
+* Obsidian mobile device mode and the DevTools console were not checked.
+
 ## [0.6.2-beta.8](https://github.com/kauadrar/obsidian-openpencil/compare/0.6.2-beta.7...0.6.2-beta.8) (2026-12-30)
 
 Beta prerelease. Not the stable release; 0.6.1 remains the stable version.
